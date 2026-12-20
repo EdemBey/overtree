@@ -1,14 +1,21 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import cytoscape from "cytoscape";
 import { basicSetup } from "codemirror";
 import { EditorView, keymap } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { StreamLanguage } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
+import * as pdfjs from "pdfjs-dist";
+import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { open } from "@tauri-apps/plugin-dialog";
 
 type Project = { name: string; url: string; path: string; tags: string[] };
 type TexError = { file: string; line: number; message: string };
+type Commit = { sha: string; summary: string; author: string; time: number };
+type DiffLine = [string, number | null, number | null, string];
+type FileDiff = { old_path: string | null; new_path: string | null; lines: DiffLine[] };
+type Rect = { page: number; x: number; y: number; w: number; h: number };
 type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: string };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,24 +26,102 @@ function say(text: string, error = false) {
   $("msg").className = error ? "error" : "";
 }
 
+let tagFilter: string | null = null;
+let graph: cytoscape.Core | null = null;
+
+function chip(text: string, cls: string, onclick: () => void) {
+  const b = document.createElement("button");
+  b.className = `chip ${cls}`;
+  b.textContent = text;
+  b.onclick = onclick;
+  return b;
+}
+
+function setFilter(tag: string | null) {
+  tagFilter = tag;
+  refresh().catch((e) => say(String(e), true));
+}
+
 async function refresh() {
-  const projects = await invoke<Project[]>("list_projects");
+  const [projects, authors] = await Promise.all([
+    invoke<Project[]>("list_projects"),
+    invoke<Record<string, string[]>>("all_authors"),
+  ]);
+  const has = (p: Project, t: string) => [...(authors[p.path] ?? []), ...p.tags].some((x) => x.toLowerCase() === t.toLowerCase());
+  $("filter").hidden = !tagFilter;
+  $("ftag").textContent = tagFilter ?? "";
   $("list").replaceChildren(
-    ...projects.map((p) => {
-      const li = document.createElement("li");
-      li.innerHTML = `<b></b> <span class="muted"></span> <button>Open</button> <button>Forget</button>`;
-      li.querySelector("b")!.textContent = p.name;
-      li.querySelector("span")!.textContent = p.path;
-      const [openBtn, forget] = li.querySelectorAll("button");
-      openBtn.onclick = () => openProject(p).catch((e) => say(String(e), true));
-      forget.onclick = async () => {
-        await invoke("remove_project", { path: p.path });
-        refresh();
-      };
-      return li;
+    ...projects
+      .filter((p) => !tagFilter || has(p, tagFilter))
+      .map((p) => {
+        const li = document.createElement("li");
+        li.innerHTML = `<b></b> <span class="muted"></span> <button>Open</button> <button>Forget</button><div class="tags"></div>`;
+        li.querySelector("b")!.textContent = p.name;
+        li.querySelector("span")!.textContent = p.path;
+        const [openBtn, forget] = li.querySelectorAll("button");
+        openBtn.onclick = () => openProject(p).catch((e) => say(String(e), true));
+        forget.onclick = async () => {
+          await invoke("remove_project", { path: p.path });
+          refresh();
+        };
+        const setTags = (tags: string[]) =>
+          invoke("set_tags", { path: p.path, tags }).then(refresh).catch((e) => say(String(e), true));
+        const tags = li.querySelector<HTMLElement>(".tags")!;
+        for (const a of authors[p.path] ?? []) tags.append(chip(a, "auto", () => setFilter(a)));
+        for (const t of p.tags) {
+          const c = chip(t, "", () => setFilter(t));
+          const x = chip("×", "x", () => setTags(p.tags.filter((y) => y !== t)));
+          x.setAttribute("aria-label", `Remove tag ${t}`);
+          tags.append(c, x);
+        }
+        const input = Object.assign(document.createElement("input"), { placeholder: "+ tag", className: "addtag" });
+        input.setAttribute("aria-label", `Add tag to ${p.name}`);
+        input.onkeydown = (e) => {
+          if (e.key === "Enter" && input.value.trim()) setTags([...p.tags, input.value.trim()]);
+        };
+        tags.append(input);
+        return li;
+      }),
+  );
+  if (!$("graph").hidden) drawGraph(projects, authors);
+}
+
+/** Projects as nodes; an edge wherever two projects share an author (case-insensitive). */
+function drawGraph(projects: Project[], authors: Record<string, string[]>) {
+  const edges: cytoscape.ElementDefinition[] = [];
+  projects.forEach((p, i) =>
+    projects.slice(i + 1).forEach((q) => {
+      const theirs = new Set((authors[q.path] ?? []).map((a) => a.toLowerCase()));
+      const shared = (authors[p.path] ?? []).filter((a) => theirs.has(a.toLowerCase()));
+      if (shared.length)
+        edges.push({ data: { id: `${p.path}|${q.path}`, source: p.path, target: q.path, label: shared.join(", "), w: shared.length } });
     }),
   );
+  graph?.destroy();
+  graph = cytoscape({
+    container: $("graph"),
+    elements: [...projects.map((p) => ({ data: { id: p.path, label: p.name } })), ...edges],
+    layout: { name: "cose", animate: false, nodeRepulsion: () => 8000 },
+    style: [
+      { selector: "node", style: { label: "data(label)", "background-color": "#7a5cff", color: "#888", "font-size": 12, "text-valign": "bottom", "text-margin-y": 4 } },
+      { selector: "edge", style: { width: "mapData(w, 1, 5, 1, 6)", "line-color": "#8888", label: "data(label)", "font-size": 9, color: "#888", "text-rotation": "autorotate" } },
+    ],
+  });
+  graph.on("tap", "node", (e) => {
+    const p = projects.find((x) => x.path === e.target.id());
+    if (p) openProject(p).catch((err) => say(String(err), true));
+  });
 }
+
+$("fclear").onclick = () => setFilter(null);
+$("graphbtn").onclick = () => {
+  $("graph").hidden = !$("graph").hidden;
+  $("graphbtn").textContent = $("graph").hidden ? "Graph" : "List only";
+  if ($("graph").hidden) {
+    graph?.destroy();
+    graph = null;
+  } else refresh().catch((e) => say(String(e), true));
+};
 
 async function clone() {
   if (!parent) return say("Choose a folder first", true);
@@ -135,6 +220,8 @@ async function openFile(rel: string, line?: number) {
 async function openProject(p: Project) {
   project = p;
   file = "";
+  cmpRun++;
+  for (const id of ["diff", "pa", "pb"]) $(id).replaceChildren();
   errors = [];
   $("pname").textContent = p.name;
   $<HTMLIFrameElement>("pdf").removeAttribute("src");
@@ -197,9 +284,135 @@ $("setmain").onclick = () => {
 $("compile").onclick = compile;
 $("back").onclick = async () => {
   await save().catch((e) => status(String(e)));
+  showCompare(false);
   $("work").hidden = true;
   $("app").hidden = false;
   project = null;
+};
+
+// ---- compare ----
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
+const va = $<HTMLSelectElement>("va");
+const vb = $<HTMLSelectElement>("vb");
+let cmpRun = 0; // ignore results of a comparison the user already replaced
+
+function showCompare(on: boolean) {
+  $("cmpbar").hidden = $("cmp").hidden = !on;
+  $("edit").hidden = $("errors").hidden = on;
+  $("cmpbtn").textContent = on ? "Editor" : "Compare…";
+}
+
+$("cmpbtn").onclick = async () => {
+  if (!$("cmp").hidden) return showCompare(false);
+  try {
+    await save();
+    const commits = await invoke<Commit[]>("list_commits", { path: project!.path });
+    if (commits.length < 2) return status("Need at least two commits to compare");
+    const opts = () =>
+      commits.map((c) => {
+        const d = new Date(c.time * 1000).toLocaleString();
+        return new Option(`${c.sha.slice(0, 7)} ${c.summary} — ${c.author}, ${d}`, c.sha);
+      });
+    va.replaceChildren(...opts());
+    vb.replaceChildren(...opts());
+    va.selectedIndex = 1;
+    vb.selectedIndex = 0;
+    showCompare(true);
+  } catch (e) {
+    status(String(e));
+  }
+};
+
+function renderDiff(files: FileDiff[]) {
+  const out: HTMLElement[] = [];
+  if (!files.length) out.push(Object.assign(document.createElement("h4"), { textContent: "No .tex changes" }));
+  for (const f of files) {
+    const name = f.old_path === f.new_path ? f.new_path : `${f.old_path ?? "∅"} → ${f.new_path ?? "∅"}`;
+    out.push(Object.assign(document.createElement("h4"), { textContent: name }));
+    for (const [o, , , text] of f.lines) {
+      const cls = { "+": "add", "-": "del", "@": "hunk" }[o] ?? "";
+      out.push(Object.assign(document.createElement("div"), { className: cls, textContent: `${o === "@" ? "" : o} ${text}` }));
+    }
+  }
+  $("diff").replaceChildren(...out);
+}
+
+/** Draws every page of `pdf` into `col` and lays the SyncTeX boxes over it. */
+async function renderPdf(run: number, col: HTMLElement, pdf: string, rects: Rect[], cls: string) {
+  const data = await invoke<ArrayBuffer>("read_pdf", { path: project!.path, pdf });
+  const task = pdfjs.getDocument({ data: new Uint8Array(data) });
+  const doc = await task.promise;
+  const pages: HTMLElement[] = [];
+  const dpr = window.devicePixelRatio || 1;
+  // shortcut: renders all pages up front; switch to lazy rendering if long theses feel slow
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const scale = (col.clientWidth - 16) / page.getViewport({ scale: 1 }).width;
+    const vp = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = vp.width * dpr;
+    canvas.height = vp.height * dpr;
+    canvas.style.width = `${vp.width}px`;
+    canvas.style.height = `${vp.height}px`;
+    await page.render({ canvas, viewport: page.getViewport({ scale: scale * dpr }) }).promise;
+    const div = document.createElement("div");
+    div.className = "page";
+    div.style.width = `${vp.width}px`;
+    div.append(canvas);
+    for (const r of rects.filter((r) => r.page === i)) {
+      const m = document.createElement("div");
+      m.className = `mark ${cls}`;
+      Object.assign(m.style, { left: `${r.x * scale}px`, top: `${r.y * scale}px`, width: `${r.w * scale}px`, height: `${r.h * scale}px` });
+      div.append(m);
+    }
+    pages.push(div);
+  }
+  await task.destroy(); // frees the worker side; pages stay drawn on the canvases
+  if (run === cmpRun) col.replaceChildren(...pages);
+}
+
+/** Builds (or takes from cache) one version, finds its changed lines in the PDF, shows it. */
+async function showVersion(run: number, col: HTMLElement, sha: string, files: FileDiff[], side: "-" | "+") {
+  const note = (t: string) => col.replaceChildren(Object.assign(document.createElement("div"), { className: "note", textContent: t }));
+  note(`Building ${sha.slice(0, 7)}…`);
+  const path = project!.path;
+  const b = await invoke<Build>("build_version", {
+    path,
+    sha,
+    main: localStorage.getItem(mainKey()),
+    engine: engineSel.value,
+  });
+  if (run !== cmpRun) return;
+  if (!b.pdf) return note(`${sha.slice(0, 7)} did not build:\n${b.errors.map((e) => `${e.file}:${e.line}: ${e.message}`).join("\n") || b.log}`);
+  const rects: Rect[] = [];
+  for (const f of files) {
+    const file = side === "-" ? f.old_path : f.new_path;
+    const lines = f.lines.filter((l) => l[0] === side).map((l) => (side === "-" ? l[1] : l[2])!);
+    if (file && lines.length) rects.push(...(await invoke<Rect[]>("synctex_boxes", { path, pdf: b.pdf, file, lines })));
+  }
+  if (run !== cmpRun) return;
+  await renderPdf(run, col, b.pdf, rects, side === "-" ? "del" : "add");
+}
+
+$("runcmp").onclick = async () => {
+  const [a, b] = [va.value, vb.value];
+  if (a === b) return ($("cmpstatus").textContent = "Pick two different commits");
+  const run = ++cmpRun;
+  const btn = $<HTMLButtonElement>("runcmp");
+  btn.disabled = true; // two builds of one sha would share .cache/wt/<sha>
+  try {
+    const files = await invoke<FileDiff[]>("diff_tex", { path: project!.path, a, b });
+    renderDiff(files);
+    $("cmpstatus").textContent = "Building PDFs…";
+    const res = await Promise.allSettled([showVersion(run, $("pa"), a, files, "-"), showVersion(run, $("pb"), b, files, "+")]);
+    if (run !== cmpRun) return;
+    const bad = res.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+    $("cmpstatus").textContent = bad ? String(bad.reason) : "";
+  } catch (e) {
+    $("cmpstatus").textContent = String(e);
+  } finally {
+    btn.disabled = false;
+  }
 };
 
 refresh().catch((e) => say(String(e), true));

@@ -145,6 +145,51 @@ fn inside(project: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(project.join(r))
 }
 
+#[tauri::command]
+fn set_tags(path: PathBuf, tags: Vec<String>) -> Result<(), String> {
+    let mut cfg = load_config()?;
+    let p = cfg.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?;
+    p.tags.clear();
+    for t in tags.into_iter().map(|t| t.trim().to_string()) {
+        if !t.is_empty() && !p.tags.contains(&t) {
+            p.tags.push(t);
+        }
+    }
+    save_config(&cfg)
+}
+
+/// Commit authors of every project, keyed by path (names deduped case-insensitively).
+#[tauri::command]
+async fn all_authors() -> Result<std::collections::HashMap<PathBuf, Vec<String>>, String> {
+    let projects = load_config()?.projects;
+    tauri::async_runtime::spawn_blocking(move || {
+        projects
+            .into_iter()
+            .map(|p| {
+                let mut names: Vec<String> = vec![];
+                let mut add = |n: String| {
+                    let key = n.to_lowercase();
+                    if !n.is_empty() && !names.iter().any(|x| x.to_lowercase() == key) {
+                        names.push(n);
+                    }
+                };
+                if let Ok(repo) = git2::Repository::open(&p.path) {
+                    if let Ok(mut walk) = repo.revwalk() {
+                        if walk.push_head().is_ok() {
+                            for c in walk.flatten().filter_map(|id| repo.find_commit(id).ok()) {
+                                add(String::from_utf8_lossy(c.author().name_bytes()).trim().to_string());
+                            }
+                        }
+                    }
+                }
+                (p.path, names)
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 fn walk_tex(dir: &Path, root: &Path, out: &mut Vec<String>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -439,6 +484,15 @@ fn diff_tex(path: PathBuf, a: String, b: String) -> Result<Vec<FileDiff>, String
     Ok(files)
 }
 
+/// Raw PDF bytes for pdf.js (skips JSON encoding).
+#[tauri::command]
+fn read_pdf(path: PathBuf, pdf: PathBuf) -> Result<tauri::ipc::Response, String> {
+    if !pdf.starts_with(path.join(".cache")) || pdf.components().any(|c| c == Component::ParentDir) {
+        return Err("pdf outside project cache".into());
+    }
+    fs::read(pdf).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 struct Rect {
     page: u32,
@@ -452,7 +506,7 @@ struct Rect {
 /// the page's top-left). `pdf` must sit next to its `.synctex.gz`.
 #[tauri::command]
 async fn synctex_boxes(path: PathBuf, pdf: PathBuf, file: String, lines: Vec<u32>) -> Result<Vec<Rect>, String> {
-    if !pdf.starts_with(path.join(".cache")) {
+    if !pdf.starts_with(path.join(".cache")) || pdf.components().any(|c| c == Component::ParentDir) {
         return Err("pdf outside project cache".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -516,7 +570,10 @@ pub fn run() {
             build_version,
             list_commits,
             diff_tex,
-            synctex_boxes
+            synctex_boxes,
+            read_pdf,
+            set_tags,
+            all_authors
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

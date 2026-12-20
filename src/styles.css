@@ -16,3 +16,24 @@ li { padding: 6px 0; border-bottom: 1px solid #8884; }
 #editor { flex: 1; overflow: auto; border-right: 1px solid #8884; }
 #editor .cm-editor { height: 100%; }
 #pdf { flex: 1; border: 0; background: #888; }
+#cmpbar select { max-width: 32vw; }
+#diff { flex: 1; overflow: auto; font: 12px ui-monospace, monospace; border-right: 1px solid #8884; }
+#diff h4 { margin: 8px 6px 2px; font-family: -apple-system, system-ui, sans-serif; }
+#diff div { white-space: pre-wrap; padding: 0 6px; }
+#diff .add { background: #2a24; }
+#diff .del { background: #d334; }
+#diff .hunk { opacity: 0.5; }
+.pdfcol { flex: 1; overflow: auto; background: #888; border-right: 1px solid #8884; }
+.pdfcol .page { position: relative; margin: 6px auto; box-shadow: 0 1px 4px #0006; }
+.pdfcol canvas { display: block; }
+.pdfcol .mark { position: absolute; pointer-events: none; mix-blend-mode: multiply; }
+.pdfcol .mark.del { background: #f005; }
+.pdfcol .mark.add { background: #0c05; }
+.pdfcol .note { padding: 12px; color: #fff; white-space: pre-wrap; }
+.bar0 { display: flex; gap: 12px; align-items: center; }
+#graph { height: 55vh; border: 1px solid #8884; border-radius: 6px; margin: 8px 0; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
+.chip { border: 1px solid #8886; border-radius: 10px; padding: 1px 8px; font-size: 0.8em; background: none; color: inherit; cursor: pointer; }
+.chip.auto { border-style: dashed; opacity: 0.8; }
+.chip.x { border: 0; padding: 0 4px 0 0; margin-left: -4px; opacity: 0.6; }
+.addtag { width: 7em; font-size: 0.8em; }
