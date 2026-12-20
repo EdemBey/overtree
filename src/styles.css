@@ -1,0 +1,18 @@
+:root { font-family: -apple-system, system-ui, sans-serif; color-scheme: light dark; }
+main { padding: 16px; }
+form { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+#url { flex: 1; }
+.muted { opacity: 0.6; font-size: 0.9em; }
+.error { color: #d33; }
+ul { padding-left: 0; list-style: none; }
+li { padding: 6px 0; border-bottom: 1px solid #8884; }
+#work { display: flex; flex-direction: column; height: 100vh; }
+[hidden] { display: none !important; } /* form{display:flex} would otherwise show hidden forms */
+.bar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid #8884; }
+#errors { margin: 0; max-height: 25vh; overflow: auto; }
+#errors li { padding: 2px 8px; cursor: pointer; color: #d33; font-family: ui-monospace, monospace; font-size: 0.85em; }
+#errors pre { margin: 0; white-space: pre-wrap; }
+.split { flex: 1; display: flex; min-height: 0; }
+#editor { flex: 1; overflow: auto; border-right: 1px solid #8884; }
+#editor .cm-editor { height: 100%; }
+#pdf { flex: 1; border: 0; background: #888; }

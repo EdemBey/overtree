@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>overtree</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <main id="app">
+      <h1>overtree</h1>
+      <form id="add">
+        <input id="url" placeholder="https://github.com/you/paper.git" required />
+        <button type="button" id="pick">Folder…</button>
+        <span id="parent" class="muted">no folder chosen</span>
+        <button type="submit">Clone</button>
+      </form>
+      <form id="token" hidden>
+        <label>Token for <b id="host"></b> <input id="tok" type="password" required /></label>
+        <button type="submit">Save &amp; retry</button>
+      </form>
+      <p id="msg" role="status"></p>
+      <ul id="list"></ul>
+    </main>
+    <section id="work" hidden>
+      <div class="bar">
+        <button id="back">← Projects</button>
+        <b id="pname"></b>
+        <select id="file" aria-label="File"></select>
+        <button id="setmain" title="Use this file as the root document">Set as main</button>
+        <select id="engine" aria-label="Engine">
+          <option>pdflatex</option><option>xelatex</option><option>lualatex</option>
+        </select>
+        <button id="compile">Compile ⌘↵</button>
+        <span id="status" class="muted" role="status"></span>
+      </div>
+      <ul id="errors"></ul>
+      <div class="split">
+        <div id="editor"></div>
+        <iframe id="pdf" title="PDF preview"></iframe>
+      </div>
+    </section>
+  </body>
+</html>
