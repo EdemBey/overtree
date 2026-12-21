@@ -1,6 +1,7 @@
 use git2::{build::RepoBuilder, Cred, FetchOptions, RemoteCallbacks};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Component, Path, PathBuf},
     process::Command,
@@ -66,9 +67,16 @@ fn token_for(host: &str) -> Option<String> {
     load_tokens().remove(host)
 }
 
-/// Parses an https git URL into (host, repo name, URL without user:pass@).
+/// Parses an https git URL into (host, repo name, URL without user:pass@). A link to an Overleaf
+/// project page (www.overleaf.com/project/<id>, as the browser shows it) becomes its git address
+/// (git.overleaf.com/<id>): the git bridge needs nothing switched on in the project.
 fn parse_url(raw: &str) -> Result<(String, String, String), String> {
     let mut u = url::Url::parse(raw.trim()).map_err(|_| "not a valid URL".to_string())?;
+    if matches!(u.host_str(), Some("www.overleaf.com" | "overleaf.com")) {
+        let id = u.path_segments().and_then(|mut s| (s.next() == Some("project")).then(|| s.next()).flatten()).filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()));
+        let id = id.ok_or("this Overleaf link isn't a project: open the project and copy its address")?;
+        u = url::Url::parse(&format!("https://git.overleaf.com/{id}")).unwrap();
+    }
     if u.scheme() != "https" {
         return Err("only https:// git URLs are supported".into());
     }
@@ -85,9 +93,157 @@ fn parse_url(raw: &str) -> Result<(String, String, String), String> {
     Ok((host, name, u.to_string()))
 }
 
+/// Projects; one still named by its URL's id (Overleaf's hex) gets its document title instead.
 #[tauri::command]
 fn list_projects() -> Result<Vec<Project>, String> {
-    Ok(load_config()?.projects)
+    let mut cfg = load_config()?;
+    let mut changed = false;
+    for p in &mut cfg.projects {
+        let id = parse_url(&p.url).map(|(_, name, _)| name).unwrap_or_default();
+        if p.name == id {
+            if let Some(t) = project_title(&p.path) {
+                p.name = t;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        save_config(&cfg)?;
+    }
+    Ok(cfg.projects)
+}
+
+/// The document's title: `\title{}` if any file has one, else the biggest text on the title page
+/// (`\Huge`, then `\huge`, `\LARGE`). The root file is searched first.
+fn project_title(path: &Path) -> Option<String> {
+    let found = list_tex(path.to_path_buf());
+    let mut files: Vec<String> = found.files.into_iter().filter(|f| f.ends_with(".tex")).collect();
+    if let Some(m) = &found.main {
+        files.retain(|f| f != m);
+        files.insert(0, m.clone());
+    }
+    let texts: Vec<String> = files.iter().filter_map(|f| fs::read_to_string(path.join(f)).ok()).map(|t| strip_comments(&t)).collect();
+    let pick = |f: &dyn Fn(&str) -> Option<String>| texts.iter().find_map(|t| f(t)).filter(|t| t.chars().filter(|c| c.is_alphabetic()).count() >= 3);
+    pick(&|t| title_of(t))
+    .or_else(|| ["\\Huge", "\\huge", "\\LARGE"].iter().find_map(|cmd| pick(&|t| {
+        let i = t.find(cmd)?;
+        let after = &t[i + cmd.len()..];
+        if after.starts_with(|c: char| c.is_alphabetic()) {
+            return None;
+        }
+        Some(clean_tex(group_text(after)))
+    })))
+    .map(|t| t.chars().take(120).collect())
+}
+
+/// Text of `\title{…}`. A title that holds a whole title block (logo, course, date) gives its
+/// biggest line: the text after its largest font size command.
+fn title_of(t: &str) -> Option<String> {
+    let i = t.find("\\title")?;
+    let rest = t[i + 6..].trim_start();
+    if !rest.starts_with(['{', '[']) {
+        return None; // \titleformat, \titlespacing…
+    }
+    let rest = if rest.starts_with('[') { rest.split_once(']')?.1.trim_start() } else { rest };
+    // the whole {…} group: a \par inside a title block doesn't end the title
+    let body = rest.strip_prefix('{')?;
+    let mut depth = 0;
+    let end = body.char_indices().find(|&(_, c)| {
+        depth += (c == '{') as i32 - (c == '}') as i32;
+        depth < 0
+    });
+    let body = &body[..end.map_or(body.len(), |(i, _)| i)];
+    let big = ["\\Huge", "\\huge", "\\LARGE", "\\Large"].iter().find_map(|cmd| {
+        let after = &body[body.find(cmd)? + cmd.len()..];
+        (!after.starts_with(|c: char| c.is_alphabetic())).then(|| group_text(after.split("\\\\").next().unwrap_or(after)))
+    });
+    Some(clean_tex(big.unwrap_or(body)))
+}
+
+fn strip_comments(tex: &str) -> String {
+    tex.lines()
+        .map(|l| {
+            let cut = l.char_indices().find(|&(i, c)| c == '%' && !l[..i].ends_with('\\')).map_or(l.len(), |(i, _)| i);
+            &l[..cut]
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Text from here to the end of the enclosing `{...}` group or a `\par`, whichever is first.
+fn group_text(s: &str) -> &str {
+    let mut depth = 0i32;
+    for (i, c) in s.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return &s[..i],
+            '}' => depth -= 1,
+            _ if depth == 0 && s[i..].starts_with("\\par") && !s[i + 4..].starts_with(|c: char| c.is_alphabetic()) => return &s[..i],
+            _ => {}
+        }
+    }
+    s
+}
+
+/// LaTeX markup to plain text: line breaks and commands dropped (their {arguments} kept).
+fn clean_tex(s: &str) -> String {
+    let mut out = String::new();
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' => {
+                if it.peek() == Some(&'\\') {
+                    it.next();
+                    if it.peek() == Some(&'[') {
+                        it.by_ref().find(|&c| c == ']'); // \\[0.2cm]
+                    }
+                } else if it.peek().is_some_and(|c| c.is_alphabetic()) {
+                    let mut name = String::new();
+                    while let Some(&c) = it.peek().filter(|c| c.is_alphabetic()) {
+                        name.push(c);
+                        it.next();
+                    }
+                    // layout commands: their [options] and {arguments} are not text
+                    const NOT_TEXT: [&str; 14] = [
+                        "vspace", "hspace", "includegraphics", "label", "ref", "cite", "rule", "setlength",
+                        "color", "textcolor", "url", "thanks", "footnote", "raisebox",
+                    ];
+                    // \textcolor{red}{Text}: only the colour goes
+                    let mut skip = if name == "textcolor" { 1 } else if NOT_TEXT.contains(&name.as_str()) { usize::MAX } else { 0 };
+                    loop {
+                        while it.peek() == Some(&'*') || skip > 0 && it.peek().is_some_and(|c| c.is_whitespace()) {
+                            it.next();
+                        }
+                        match it.peek() {
+                            Some('[') => {
+                                it.by_ref().find(|&c| c == ']');
+                            }
+                            Some('{') if skip > 0 => {
+                                let mut depth = 0;
+                                for c in it.by_ref() {
+                                    depth += (c == '{') as i32 - (c == '}') as i32;
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                }
+                                skip -= 1;
+                            }
+                            _ => break,
+                        }
+                    }
+                } else if let Some(x) = it.next() {
+                    out.push(x); // \& \% \_
+                    continue;
+                }
+                out.push(' ');
+            }
+            '{' | '}' => out.push(' '), // "{gray}{John" must not glue into one word
+            '$' => {}
+            '~' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.replace("---", "—").replace("--", "–").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[tauri::command]
@@ -114,6 +270,18 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
     let (host, name, url) = parse_url(&url)?;
     let dest = parent.join(&name);
     if dest.exists() {
+        // a clone of this very project already there (e.g. after Forget): just list it again
+        let origin = git2::Repository::open(&dest).ok().and_then(|r| Some(String::from_utf8_lossy(r.find_remote("origin").ok()?.url_bytes()).into_owned()));
+        if origin.is_some_and(|o| parse_url(&o).is_ok_and(|(_, _, o)| o == url)) {
+            let mut cfg = load_config()?;
+            if let Some(p) = cfg.projects.iter().find(|p| p.path == dest) {
+                return Ok(p.clone());
+            }
+            let project = Project { name, url, path: dest, tags: vec![], seen: None };
+            cfg.projects.push(project.clone());
+            save_config(&cfg)?;
+            return Ok(project);
+        }
         return Err(format!("{} already exists", dest.display()));
     }
     let token = token_for(&host);
@@ -195,8 +363,27 @@ struct Overview {
     last: i64,
     /// Upstream tip if the branch has one, else HEAD: the newest version anyone pushed.
     tip: Option<String>,
-    /// Commits in `tip` the user hasn't seen yet, newest first (at most 50).
+    /// Commits in `tip` the user hasn't seen yet, newest first (at most 50). The user's own commits are left
+    /// out once the checked-out branch has them.
     new: Vec<Commit>,
+    /// Who made them: their git authors, and whoever Overleaf's history names for the same stretch.
+    who: Vec<String>,
+}
+
+/// `.cache/overleaf-new.json`: who edited on Overleaf's site between the commit the user last saw (`seen`) and
+/// origin's `tip`. `tip` also says where origin stood when the project's Overleaf history was last read.
+#[derive(Serialize, Deserialize, Default)]
+struct OlNew {
+    tip: String,
+    seen: String,
+    who: Vec<String>,
+}
+
+/// The user's name and email as git has them for this repository (either may be empty).
+fn me(repo: &git2::Repository) -> (String, String) {
+    let cfg = repo.config().ok();
+    let get = |key: &str| cfg.as_ref().and_then(|c| c.get_string(key).ok()).unwrap_or_default();
+    (get("user.name"), get("user.email"))
 }
 
 fn commit_info(c: &git2::Commit) -> Commit {
@@ -217,54 +404,501 @@ fn upstream(repo: &git2::Repository) -> Option<git2::Oid> {
 }
 
 fn overview_of(p: &Project) -> Overview {
-    let mut o = Overview { authors: vec![], last: 0, tip: None, new: vec![] };
+    let mut o = Overview { authors: vec![], last: 0, tip: None, new: vec![], who: vec![] };
     let Ok(repo) = git2::Repository::open(&p.path) else { return o };
     let head = repo.head().ok().and_then(|h| h.target());
     let tip = upstream(&repo).or(head);
     o.tip = tip.map(|t| t.to_string());
-    let mut pairs = vec![];
+    // people from Overleaf's own history (see `overleaf_people`): the git bridge books a whole
+    // group's edits on whoever pulled, so this is where the others show up
+    let mut own_last = 0; // newest commit not made by Overleaf's git bridge
+    let mut pairs: Vec<(String, String)> = fs::read_to_string(p.path.join(".cache/overleaf-authors.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
     if let Ok(mut walk) = repo.revwalk() {
         head.into_iter().chain(tip).for_each(|id| drop(walk.push(id)));
         for c in walk.flatten().filter_map(|id| repo.find_commit(id).ok()) {
             o.last = o.last.max(c.time().seconds());
+            if c.committer().name_bytes() != b"node" {
+                own_last = own_last.max(c.time().seconds());
+            }
             let a = c.author();
             pairs.push((String::from_utf8_lossy(a.name_bytes()).into_owned(), String::from_utf8_lossy(a.email_bytes()).into_owned()));
         }
     }
     o.authors = merge_authors(pairs);
+    // Overleaf's bridge stamps its commits with the time of the pull, not of the edits (a fresh
+    // clone looks "updated just now"); the real last edit comes from Overleaf's history
+    if let Some(t) = fs::read_to_string(p.path.join(".cache/overleaf-last")).ok().and_then(|s| s.trim().parse::<i64>().ok()) {
+        o.last = t.max(own_last);
+    }
     let seen = p.seen.as_deref().and_then(|s| git2::Oid::from_str(s).ok()).filter(|s| repo.find_commit(*s).is_ok());
     if let (Some(tip), Some(seen)) = (tip, seen) {
         if let Ok(mut walk) = repo.revwalk() {
             if walk.push(tip).is_ok() && walk.hide(seen).is_ok() {
-                o.new = walk.flatten().take(50).filter_map(|id| repo.find_commit(id).ok()).map(|c| commit_info(&c)).collect();
+                // the user's own commits are not news once the checked-out branch has them (made here, or pulled)
+                let (name, email) = me(&repo);
+                let own = |c: &git2::Commit| {
+                    let by = c.committer();
+                    let is = |mine: &str, theirs: &[u8]| !mine.is_empty() && mine.to_lowercase() == String::from_utf8_lossy(theirs).to_lowercase();
+                    (is(&name, by.name_bytes()) || is(&email, by.email_bytes())) && head.is_some_and(|h| h == c.id() || repo.graph_descendant_of(h, c.id()).unwrap_or(false))
+                };
+                o.new = walk.flatten().filter_map(|id| repo.find_commit(id).ok()).filter(|c| !own(c)).take(50).map(|c| commit_info(&c)).collect();
+            }
+        }
+    }
+    if !o.new.is_empty() {
+        // Overleaf's bridge puts one name on a snapshot several people may have edited: the others are in
+        // Overleaf's own history (see `read_overleaf`)
+        let ol: OlNew = fs::read_to_string(p.path.join(".cache/overleaf-new.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        if Some(&ol.tip) == o.tip.as_ref() && Some(&ol.seen) == p.seen.as_ref() {
+            o.who = ol.who;
+        }
+        for c in &o.new {
+            if !o.who.iter().any(|w| w.to_lowercase() == c.author.to_lowercase()) {
+                o.who.push(c.author.clone());
             }
         }
     }
     o
 }
 
-/// Authors, last activity and unseen commits of every project, keyed by path. With `fetch`,
-/// every project fetches from origin first (in parallel; offline ones just stay as they were).
-/// A project seen for the first time starts with nothing new.
+const OVERLEAF_SESSION: &str = "overleaf-session"; // key in tokens.toml: the www.overleaf.com Cookie header
+
+/// Opens overleaf.com in a window of its own (no access to the app's commands). Once the user is
+/// signed in and the project list loads, the site's cookies are saved as `OVERLEAF_SESSION`, the
+/// window closes and "overleaf-connected" is emitted. Already signed in: it closes right away.
 #[tauri::command]
-async fn overview(fetch: bool) -> Result<std::collections::HashMap<PathBuf, Overview>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        if fetch {
-            let projects = load_config()?.projects;
-            std::thread::scope(|s| {
-                for p in &projects {
-                    s.spawn(|| git_remote(&p.path, &["fetch", "--prune", "--quiet"]));
+async fn overleaf_connect(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::{Emitter, Manager};
+    if let Some(w) = app.get_webview_window("overleaf") {
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let url: url::Url = "https://www.overleaf.com/login".parse().unwrap();
+    let w = tauri::WebviewWindowBuilder::new(&app, "overleaf", tauri::WebviewUrl::External(url))
+        .title("Sign in to Overleaf — overtree")
+        .inner_size(960.0, 760.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    // watch the window: once it shows the project list the user is signed in. Polling, because
+    // page-load events don't fire reliably for the site's own redirects (SSO, single-page app).
+    // Cookies are read off the main thread (it blocks on WebView2; harmless elsewhere).
+    std::thread::spawn(move || {
+        // shortcut: a plain diagnostics file (paths and cookie names only, never values)
+        let log = |m: String| {
+            let p = config_path().map(|c| c.with_file_name("overleaf.log"));
+            if let Ok(p) = p {
+                let old = fs::read_to_string(&p).unwrap_or_default();
+                let _ = fs::write(p, format!("{old}{m}\n"));
+            }
+        };
+        log("connect: window opened".into());
+        let mut last = String::new();
+        for _ in 0..1800 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let u = match w.url() {
+                Ok(u) => u,
+                Err(e) => return log(format!("connect: window gone ({e})")),
+            };
+            let at = format!("{}{}", u.host_str().unwrap_or(""), u.path());
+            if at != last {
+                log(format!("connect: at {at}"));
+                last = at;
+            }
+            if u.host_str() != Some("www.overleaf.com") || !u.path().starts_with("/project") {
+                continue;
+            }
+            // cookies_for_url comes back empty on macOS here, so take the whole store and keep
+            // what overleaf.com would be sent
+            let cookies: Vec<_> = match w.cookies() {
+                Ok(c) => c
+                    .into_iter()
+                    .filter(|c| c.domain().is_some_and(|d| "www.overleaf.com".ends_with(d.trim_start_matches('.'))))
+                    .collect(),
+                Err(e) => {
+                    log(format!("connect: cannot read cookies: {e}"));
+                    continue;
                 }
-            });
+            };
+            if !cookies.iter().any(|c| c.name().starts_with("overleaf_session")) {
+                log(format!("connect: no session cookie among {:?}", cookies.iter().map(|c| c.name()).collect::<Vec<_>>()));
+                continue;
+            }
+            let header = cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; ");
+            if let Err(e) = set_token(OVERLEAF_SESSION.into(), header) {
+                log(format!("connect: cannot save the session: {e}"));
+                return;
+            }
+            log("connect: session saved".into());
+            let _ = w.app_handle().emit("overleaf-connected", ());
+            let _ = w.close();
+            return;
         }
-        let mut cfg = load_config()?; // read after the fetch, so edits made meanwhile survive
+    });
+    Ok(())
+}
+
+/// Everyone who edited the Overleaf project behind `url`, as (name, email), read from the history
+/// the Overleaf site itself shows (`GET /project/<id>/updates`, users filled in by the server;
+/// see services/web/app/src/Features/History in github.com/overleaf/overleaf). Needs the site's
+/// cookies from `overleaf_connect`; they go to curl on stdin, never on the command line.
+/// History older than `floor` (unix seconds) was read before and is not asked for again. Also returns the newest
+/// edit (unix seconds) and who edited on the site after `since`.
+fn overleaf_history_people(url: &str, cookie: &str, floor: Option<i64>, since: Option<i64>) -> Result<(Vec<(String, String)>, Option<i64>, Vec<(String, String)>), String> {
+    let (host, id, _) = parse_url(url)?;
+    if host != "git.overleaf.com" {
+        return Ok((vec![], None, vec![]));
+    }
+    if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(format!("odd Overleaf project id {id}"));
+    }
+    let cookie = cookie.trim();
+    if cookie.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
+        return Err("the saved Overleaf cookies have odd characters; connect Overleaf again".into());
+    }
+    let get = |path: &str| overleaf_get(&format!("https://www.overleaf.com/project/{id}/{path}"), cookie);
+    // everyone invited to the project, edits or not (GET /project/<id>/members, the list the
+    // Share dialog shows; see Features/Collaborators in the Overleaf source)
+    let mut people = parse_overleaf_members(&get("members")?)?;
+    let mut fresh = vec![];
+    let mut before: Option<i64> = None;
+    let mut last: Option<i64> = None; // newest edit, unix seconds
+    for _ in 0..100 {
+        // shortcut: at most 100 pages of history; a project with more is still mostly covered
+        let page = get(&match before {
+            Some(b) => format!("updates?min_count=200&before={b}"),
+            None => "updates?min_count=200".into(),
+        })?;
+        let page = parse_overleaf_updates(&page, since.unwrap_or(i64::MAX))?;
+        last = last.max(page.newest.map(|ms| ms / 1000));
+        for p in page.people {
+            if !people.contains(&p) {
+                people.push(p);
+            }
+        }
+        fresh.extend(page.fresh);
+        if floor.is_some_and(|f| page.oldest.is_none_or(|ms| ms / 1000 <= f)) {
+            break;
+        }
+        match page.next {
+            Some(n) if Some(n) != before => before = Some(n),
+            _ => break,
+        }
+    }
+    Ok((people, last, fresh))
+}
+
+/// GET `url` on overleaf.com with the saved cookies (handed to curl on stdin, never on its
+/// command line). 401/403 or a login page instead of JSON mean the session has expired.
+fn overleaf_get(url: &str, cookie: &str) -> Result<String, String> {
+    overleaf_curl(url, cookie, None)
+}
+
+/// curl to overleaf.com with the saved cookies; with `to`, the body is written to that file.
+fn overleaf_curl(url: &str, cookie: &str, to: Option<&Path>) -> Result<String, String> {
+    let mut c = cmd("curl");
+    // a version zip is assembled on demand and can take minutes
+    c.args(["-sS", "--fail", "--max-time", if to.is_some() { "420" } else { "30" }, "-K", "-"]);
+    if let Some(f) = to {
+        c.arg("-o").arg(f);
+    }
+    let mut child = c
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run curl: {e}"))?;
+    let cfg = format!("url = \"{url}\"\nheader = \"Cookie: {cookie}\"\nheader = \"Accept: application/json\"\n");
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), cfg.as_bytes()).map_err(|e| e.to_string())?;
+    drop(child.stdin.take());
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if err.contains("401") || err.contains("403") {
+            return Err("OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into());
+        }
+        return Err(format!("Overleaf: {err}"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// (name, email) of each entry in `{"members": [{first_name, last_name, email, …}]}`.
+fn parse_overleaf_members(body: &str) -> Result<Vec<(String, String)>, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|_| "OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".to_string())?;
+    Ok(v["members"].as_array().into_iter().flatten().filter_map(person).collect())
+}
+
+/// An Overleaf user object as (name, email); the name falls back to the email's local part.
+fn person(user: &serde_json::Value) -> Option<(String, String)> {
+    let name = format!("{} {}", user["first_name"].as_str().unwrap_or(""), user["last_name"].as_str().unwrap_or(""));
+    let email = user["email"].as_str().unwrap_or("").to_string();
+    let name = if name.trim().is_empty() { email.split('@').next().unwrap_or("").to_string() } else { name.trim().to_string() };
+    (!name.is_empty()).then_some((name, email))
+}
+
+/// One page of `/project/<id>/updates`, newest edit first.
+#[derive(Default, Debug)]
+struct HistoryPage {
+    /// Everyone on the page, as (name, email).
+    people: Vec<(String, String)>,
+    /// What the next, older page is asked for with (`nextBeforeTimestamp`; a version number, despite its name).
+    next: Option<i64>,
+    /// The newest and the oldest edit on the page, in ms.
+    newest: Option<i64>,
+    oldest: Option<i64>,
+    /// Who edited on the site itself after `since`. What came through the git bridge is in git, under its own author.
+    fresh: Vec<(String, String)>,
+}
+
+/// Reads one page of history; `since` is in unix seconds. A login page instead of JSON means the cookie has expired.
+fn parse_overleaf_updates(body: &str, since: i64) -> Result<HistoryPage, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|_| "OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".to_string())?;
+    let mut page = HistoryPage { next: v["nextBeforeTimestamp"].as_i64(), ..Default::default() };
+    for u in v["updates"].as_array().into_iter().flatten() {
+        let users: Vec<_> = u["meta"]["users"].as_array().into_iter().flatten().filter_map(person).collect();
+        let end = u["meta"]["end_ts"].as_i64();
+        page.newest = page.newest.max(end);
+        page.oldest = end.map(|t| page.oldest.map_or(t, |o| o.min(t))).or(page.oldest);
+        // whole seconds, like git's commit times: an edit in the very second of the commit is in the commit
+        if end.is_some_and(|t| t / 1000 > since) && u["meta"]["origin"]["kind"] != "git-bridge" {
+            page.fresh.extend(users.iter().cloned());
+        }
+        page.people.extend(users);
+    }
+    Ok(page)
+}
+
+#[derive(Serialize)]
+struct OlVersion {
+    v: i64,
+    time: i64,
+    authors: Vec<String>,
+}
+
+/// Overleaf's own history of a project as versions (newest first): the version number after each
+/// group of edits, when, and by whom. Lets Compare reach versions the git bridge never exported.
+#[tauri::command]
+async fn overleaf_versions(url: String) -> Result<Vec<OlVersion>, String> {
+    let cookie = token_for(OVERLEAF_SESSION).ok_or("NO_SESSION")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (host, id, _) = parse_url(&url)?;
+        if host != "git.overleaf.com" || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Ok(vec![]);
+        }
+        let mut out = vec![];
+        let mut before: Option<i64> = None;
+        // shortcut: the newest ~1000 history entries; older versions aren't listed
+        for _ in 0..5 {
+            let q = before.map_or("updates?min_count=200".to_string(), |b| format!("updates?min_count=200&before={b}"));
+            let body = overleaf_get(&format!("https://www.overleaf.com/project/{id}/{q}"), &cookie)?;
+            let (versions, next) = parse_overleaf_versions(&body)?;
+            out.extend(versions);
+            match next {
+                Some(n) if Some(n) != before => before = Some(n),
+                _ => break,
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn parse_overleaf_versions(body: &str) -> Result<(Vec<OlVersion>, Option<i64>), String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|_| "OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".to_string())?;
+    let versions = v["updates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|u| {
+            Some(OlVersion {
+                v: u["toV"].as_i64()?,
+                time: u["meta"]["end_ts"].as_i64()? / 1000,
+                authors: u["meta"]["users"].as_array().into_iter().flatten().filter_map(person).map(|p| p.0).collect(),
+            })
+        })
+        .collect();
+    Ok((versions, v["nextBeforeTimestamp"].as_i64()))
+}
+
+/// Turns Overleaf history version `v` into a local commit, so Compare, builds and SyncTeX treat it
+/// like any other: the version's zip is downloaded, committed on its own (no parent, no branch;
+/// kept alive by refs/overtree/overleaf/v<v>) with the version's time and authors. Cached.
+#[tauri::command]
+async fn overleaf_version_commit(path: PathBuf, url: String, v: i64, time: i64, authors: Vec<String>) -> Result<String, String> {
+    let cookie = token_for(OVERLEAF_SESSION).ok_or("NO_SESSION")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let refname = format!("refs/overtree/overleaf/v{v}");
+        if let Ok(sha) = run_git(git(&path).args(["rev-parse", "--verify", "--quiet", &format!("{refname}^{{commit}}")])) {
+            return Ok(sha);
+        }
+        let (host, id, _) = parse_url(&url)?;
+        if host != "git.overleaf.com" || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("not an Overleaf project".into());
+        }
+        let cache = prepare_cache(&path)?;
+        let dir = cache.join("overleaf").join(format!("v{v}"));
+        let zip = dir.with_extension("zip");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        overleaf_curl(&format!("https://www.overleaf.com/project/{id}/version/{v}/zip"), &cookie, Some(&zip))?;
+        let out = cmd("ditto").args(["-x", "-k"]).arg(&zip).arg(&dir).output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(format!("cannot unpack Overleaf version {v}: {}", String::from_utf8_lossy(&out.stderr)));
+        }
+        // a zip that wraps everything in one folder: commit that folder's contents
+        let mut root = dir.clone();
+        let entries: Vec<_> = fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().filter(|e| e.file_name() != "__MACOSX").collect();
+        if entries.len() == 1 && entries[0].path().is_dir() {
+            root = entries[0].path();
+        }
+        // commit the folder with a private index, leaving the user's index and branches alone
+        let index = cache.join("overleaf").join(format!("v{v}.index"));
+        let with_index = |args: &[&str]| {
+            let mut c = git(&path);
+            c.env("GIT_INDEX_FILE", &index).arg("--work-tree").arg(&root).args(args);
+            run_git(&mut c)
+        };
+        with_index(&["add", "-A", "-f", "."])?;
+        let tree = with_index(&["write-tree"])?;
+        let who = if authors.is_empty() { "Overleaf".to_string() } else { authors.join(", ") };
+        let date = format!("@{time} +0000");
+        let mut c = git(&path);
+        c.args(["commit-tree", &tree, "-m", &format!("Overleaf history version {v}")])
+            .env("GIT_AUTHOR_NAME", &who)
+            .env("GIT_AUTHOR_EMAIL", "overleaf-history@overtree.local")
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_NAME", "overtree")
+            .env("GIT_COMMITTER_EMAIL", "overleaf-history@overtree.local")
+            .env("GIT_COMMITTER_DATE", &date);
+        let sha = run_git(&mut c)?;
+        run_git(git(&path).args(["update-ref", &refname, &sha]))?;
+        let _ = fs::remove_file(&index);
+        let _ = fs::remove_dir_all(&dir); // the commit holds the files now; the zip stays as the download cache
+        Ok(sha)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Reads one project's history on Overleaf, unless origin's tip is where it was at the last reading (or `force`).
+/// Everyone in it goes to `.cache/overleaf-authors.json`, which `overview` merges with the git authors; the newest
+/// edit to `.cache/overleaf-last`; who edited since the commit the user last saw to `.cache/overleaf-new.json`.
+/// A later reading stops where the one before it began. Returns how many people the project has.
+fn read_overleaf(p: &Project, cookie: &str, force: bool) -> Result<usize, String> {
+    if !parse_url(&p.url).is_ok_and(|(host, ..)| host == "git.overleaf.com") {
+        return Ok(0);
+    }
+    let cache = p.path.join(".cache");
+    let file = |name: &str| fs::read_to_string(cache.join(name)).ok();
+    let mut people: Vec<(String, String)> = file("overleaf-authors.json").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let o = overview_of(p);
+    let tip = o.tip.unwrap_or_default();
+    let read: OlNew = file("overleaf-new.json").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if !force && !tip.is_empty() && read.tip == tip {
+        return Ok(people.len());
+    }
+    if force {
+        people.clear();
+    }
+    // history up to the last reading is in `people` already
+    let floor = file("overleaf-last").and_then(|s| s.trim().parse::<i64>().ok()).filter(|_| !people.is_empty());
+    // news is what Overleaf's history has after the commit the user last saw was made
+    let since = p.seen.as_deref().filter(|_| !o.new.is_empty()).and_then(|s| {
+        let repo = git2::Repository::open(&p.path).ok()?;
+        Some(repo.find_commit(git2::Oid::from_str(s).ok()?).ok()?.time().seconds())
+    });
+    let (found, last, fresh) = overleaf_history_people(&p.url, cookie, floor.map(|f| since.map_or(f, |s| f.min(s))), since)?;
+    for f in found {
+        if !people.contains(&f) {
+            people.push(f);
+        }
+    }
+    prepare_cache(&p.path)?;
+    let write = |name: &str, text: String| fs::write(cache.join(name), text).map_err(|e| e.to_string());
+    if let Some(t) = last {
+        write("overleaf-last", t.to_string())?;
+    }
+    write("overleaf-authors.json", serde_json::to_string(&people).map_err(|e| e.to_string())?)?;
+    let new = OlNew { tip, seen: p.seen.clone().unwrap_or_default(), who: merge_authors(fresh) };
+    write("overleaf-new.json", serde_json::to_string(&new).map_err(|e| e.to_string())?)?;
+    Ok(people.len())
+}
+
+/// Reads the Overleaf history of every project that changed since it was last read (with `force`, of every
+/// project, from the start), four at a time: see `read_overleaf`. Returns how many people were found;
+/// `NO_SESSION` when no cookie is saved yet.
+#[tauri::command]
+async fn overleaf_people(force: bool) -> Result<usize, String> {
+    let cookie = token_for(OVERLEAF_SESSION).ok_or("NO_SESSION")?;
+    let projects = load_config()?.projects;
+    tauri::async_runtime::spawn_blocking(move || {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: Vec<Result<usize, String>> = std::thread::scope(|s| {
+            let workers: Vec<_> = (0..4)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut done = vec![];
+                        while let Some(p) = projects.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                            done.push(read_overleaf(p, &cookie, force));
+                        }
+                        done
+                    })
+                })
+                .collect();
+            workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|_| vec![Err("crashed".into())])).collect()
+        });
+        // an expired cookie fails every project the same way: report it once
+        if let Some(Err(e)) = results.iter().find(|r| r.is_err()) {
+            return Err(e.clone());
+        }
+        Ok(results.into_iter().flatten().sum())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+struct Check {
+    overview: Overview,
+    /// Why origin could not be fetched (offline, a rejected token…); the overview is then as of the last fetch
+    /// that worked.
+    error: Option<String>,
+}
+
+/// Fetches one project from origin and says what is new in it. The home screen runs this for every project, a
+/// few at a time. An Overleaf project whose tip moved also has its Overleaf history read (`read_overleaf`).
+#[tauri::command]
+async fn check_project(path: PathBuf) -> Result<Check, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        // shortcut: a fetch that gets no bytes for five minutes is given up, so a dead connection cannot hold its
+        // place in the queue forever; raise the limit if a huge project's first snapshot takes the server longer
+        let error = git_remote(&path, &["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=300", "fetch", "--prune", "--quiet"]).err();
+        let p = load_config()?.projects.into_iter().find(|p| p.path == path).ok_or("unknown project")?;
+        if let (None, Some(cookie)) = (&error, token_for(OVERLEAF_SESSION)) {
+            let _ = read_overleaf(&p, &cookie, false); // an expired session is reported by `overleaf_people`
+        }
+        Ok(Check { overview: overview_of(&p), error })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Authors, last activity and unseen commits of every project, keyed by path, as of each one's last fetch.
+/// `seen` starts at the tip for a project listed for the first time. It also moves there by itself when nothing
+/// between it and the tip is news (only the user's own commits), or when its commit no longer exists.
+#[tauri::command]
+async fn overview() -> Result<std::collections::HashMap<PathBuf, Overview>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cfg = load_config()?;
         let mut changed = false;
         let out = cfg
             .projects
             .iter_mut()
             .map(|p| {
                 let o = overview_of(p);
-                if p.seen.is_none() && o.tip.is_some() {
+                if o.new.is_empty() && o.tip.is_some() && p.seen != o.tip {
                     p.seen = o.tip.clone();
                     changed = true;
                 }
@@ -284,6 +918,16 @@ async fn overview(fetch: bool) -> Result<std::collections::HashMap<PathBuf, Over
 fn set_seen(path: PathBuf, sha: String) -> Result<(), String> {
     let mut cfg = load_config()?;
     cfg.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?.seen = Some(sha);
+    save_config(&cfg)
+}
+
+/// Puts the projects in the given order (the user's drag-and-drop order); any not named keep
+/// their relative order after the named ones.
+#[tauri::command]
+fn reorder_projects(paths: Vec<PathBuf>) -> Result<(), String> {
+    let mut cfg = load_config()?;
+    let rank = |p: &Project| paths.iter().position(|x| *x == p.path).unwrap_or(usize::MAX);
+    cfg.projects.sort_by_key(rank); // stable: unnamed ones keep their order
     save_config(&cfg)
 }
 
@@ -368,20 +1012,132 @@ fn read_file(path: PathBuf, rel: String) -> Result<String, String> {
     fs::read_to_string(inside(&path, &rel)?).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn write_file(path: PathBuf, rel: String, content: String) -> Result<(), String> {
-    fs::write(inside(&path, &rel)?, content).map_err(|e| e.to_string())
+#[derive(Serialize, Debug, PartialEq)]
+struct Hit {
+    file: String,
+    /// 1-based
+    line: u32,
+    /// The line, cut to ~200 characters around the match.
+    before: String,
+    hit: String,
+    after: String,
+    /// Where the match starts in the whole line, in UTF-16 units: what JavaScript indexes by.
+    col: u32,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
+struct Found {
+    hits: Vec<Hit>,
+    /// More lines matched than `hits` holds.
+    capped: bool,
+}
+
+const SEARCH_CAP: usize = 500;
+const SEARCH_MAX_FILE: u64 = 4 << 20;
+
+/// One char, lowercased to one char: a match keeps the text's char positions (`ß` and `İ` don't fold fully; fine for a search box).
+fn fold(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// Every text file of the project that holds `needle` (case-insensitive, literal), one hit per line, files
+/// in name order. Skips what the app or git make (.git, builds/, .cache/, .overtree/, node_modules), TeX's
+/// own aux files, and whatever is not UTF-8 text (a NUL byte in the first 8 KiB, or invalid UTF-8).
+fn search_dir(root: &Path, needle: &str, cap: usize) -> Found {
+    let want: Vec<char> = needle.chars().map(fold).collect();
+    let mut out = Found { hits: vec![], capped: false };
+    if !want.is_empty() {
+        search_in(root, root, &want, cap, &mut out);
+    }
+    out
+}
+
+fn search_in(dir: &Path, root: &Path, want: &[char], cap: usize, out: &mut Found) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        if out.capped {
+            return;
+        }
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(kind) = e.file_type() else { continue }; // not following links, so no loops
+        if kind.is_dir() {
+            let ours = dir == root && ["builds", ".cache", ".overtree"].contains(&name.as_str());
+            if !ours && name != ".git" && name != "node_modules" {
+                search_in(&p, root, want, cap, out);
+            }
+            continue;
+        }
+        let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "gz"];
+        if !kind.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) || e.metadata().is_ok_and(|m| m.len() > SEARCH_MAX_FILE) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&p) else { continue };
+        if bytes[..bytes.len().min(8192)].contains(&0) {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(bytes) else { continue };
+        let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+        for (i, line) in text.lines().enumerate() {
+            let chars: Vec<(usize, char)> = line.char_indices().map(|(b, c)| (b, fold(c))).collect();
+            let Some(at) = (0..chars.len().saturating_sub(want.len() - 1)).find(|&k| chars[k..k + want.len()].iter().map(|c| c.1).eq(want.iter().copied())) else { continue };
+            if out.hits.len() >= cap {
+                out.capped = true;
+                return;
+            }
+            let (a, b) = (chars[at].0, chars.get(at + want.len()).map_or(line.len(), |c| c.0));
+            // ~80 characters of context on each side, cut at char boundaries
+            let from = line[..a].char_indices().rev().nth(79).map_or(0, |c| c.0);
+            let to = line[b..].char_indices().nth(120).map_or(line.len(), |c| b + c.0);
+            out.hits.push(Hit {
+                file: rel.clone(),
+                line: i as u32 + 1,
+                before: line[from..a].trim_start().to_string(),
+                hit: line[a..b].to_string(),
+                after: line[b..to].to_string(),
+                col: line[..a].encode_utf16().count() as u32,
+            });
+        }
+    }
+}
+
+/// ⇧⌘F: the lines of all the project's text files that contain `query`.
+#[tauri::command]
+async fn search_project(path: PathBuf, query: String) -> Result<Found, String> {
+    tauri::async_runtime::spawn_blocking(move || search_dir(&path, &query, SEARCH_CAP)).await.map_err(|e| e.to_string())
+}
+
+/// Writes the file. With `base`, the text the editor last read or wrote, it first makes sure that is still what
+/// is on disk: if another program changed the file meanwhile (a pull, another editor), nothing is written and
+/// the error starts with `CHANGED_ON_DISK`.
+#[tauri::command]
+fn write_file(path: PathBuf, rel: String, content: String, base: Option<String>) -> Result<(), String> {
+    let file = inside(&path, &rel)?;
+    if base.is_some_and(|b| fs::read_to_string(&file).is_ok_and(|now| now != b)) {
+        return Err(format!("CHANGED_ON_DISK: {rel} was changed by another program"));
+    }
+    fs::write(file, content).map_err(|e| e.to_string())
+}
+
+/// The user's name as git has it for this project: how their comments are signed.
+#[tauri::command]
+fn my_name(path: PathBuf) -> String {
+    git2::Repository::open(&path).map(|r| me(&r).0).unwrap_or_default()
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct TexError {
     file: String,
     line: u32,
     message: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Build {
+    /// One engine pass instead of the full latexmk cycle.
+    quick: bool,
     pdf: Option<PathBuf>,
     errors: Vec<TexError>,
     cached: bool,
@@ -420,6 +1176,7 @@ fn engine_flag(engine: &str) -> Result<&'static str, String> {
         "pdflatex" => Ok("-pdf"),
         "xelatex" => Ok("-xelatex"),
         "lualatex" => Ok("-lualatex"),
+        "latex" => Ok("-pdfdvi"), // latex → DVI → dvipdf, like Overleaf's "LaTeX"
         _ => Err(format!("unknown engine {engine}")),
     }
 }
@@ -429,6 +1186,7 @@ fn prepare_cache(path: &Path) -> Result<PathBuf, String> {
     let cache = path.join(".cache");
     fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
     git_exclude(path, "/.cache/");
+    git_exclude(path, "/builds/");
     Ok(cache)
 }
 
@@ -468,11 +1226,14 @@ fn save_notes(path: PathBuf, notes: serde_json::Value) -> Result<(), String> {
 /// top-left) of `page`, via `synctex edit`.
 #[tauri::command]
 async fn synctex_edit(path: PathBuf, pdf: PathBuf, page: u32, x: f64, y: f64) -> Result<Option<(String, u32)>, String> {
-    if !pdf.starts_with(path.join(".cache")) || pdf.components().any(|c| c == Component::ParentDir) {
-        return Err("pdf outside project cache".into());
-    }
+    own_pdf(&path, &pdf)?;
+    let p = path.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
-        cmd("synctex").arg("edit").arg("-o").arg(format!("{page}:{x}:{y}:{}", pdf.display())).output()
+        let path = p;
+        let mut c = cmd("synctex");
+        c.arg("edit").arg("-o").arg(format!("{page}:{x}:{y}:{}", pdf.display()));
+        synctex_dir(&mut c, &path, &pdf);
+        c.output()
     })
     .await
     .map_err(|e| e.to_string())?
@@ -497,6 +1258,8 @@ fn parse_synctex_edit(out: &str, project: &Path) -> Option<(String, u32)> {
 #[derive(Serialize, Default, Debug, PartialEq)]
 struct GitState {
     branch: String,
+    /// The checked-out commit.
+    head: String,
     upstream: bool,
     ahead: u32,
     behind: u32,
@@ -508,6 +1271,8 @@ fn parse_git_status(out: &str) -> GitState {
     for l in out.lines() {
         if let Some(b) = l.strip_prefix("# branch.head ") {
             st.branch = b.to_string();
+        } else if let Some(oid) = l.strip_prefix("# branch.oid ") {
+            st.head = oid.to_string();
         } else if l.starts_with("# branch.upstream ") {
             st.upstream = true;
         } else if let Some(ab) = l.strip_prefix("# branch.ab ") {
@@ -599,14 +1364,33 @@ fn cmd(program: &str) -> Command {
 
 /// Runs latexmk on `src` into `outdir`. If it succeeds and `keep` is given, the PDF and its
 /// SyncTeX file are copied there (`<keep>.pdf`, `<keep>.synctex.gz`).
-async fn latexmk(src: PathBuf, outdir: PathBuf, flag: &'static str, keep: Option<PathBuf>) -> Result<Build, String> {
+/// latexmk's full cycle. A PDF is kept at `keep` only from a clean build, unless `keep_failed`:
+/// a past version is shown as it was, errors and all, the way Overleaf shows a PDF with errors.
+async fn latexmk(src: PathBuf, outdir: PathBuf, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
+    tex_run(src, outdir, None, flag, keep, keep_failed).await
+}
+
+/// With `single` (an engine name) runs that engine once instead of latexmk's full cycle:
+/// one pass is several times faster, but references, the TOC and the bibliography may lag
+/// one build behind.
+async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
     let stem = src.file_stem().ok_or("no file name")?.to_string_lossy().into_owned();
     let dir = src.parent().unwrap().to_path_buf();
     let od = outdir.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
-        cmd("latexmk")
-            .args([flag, "-interaction=nonstopmode", "-synctex=1", "-file-line-error"])
-            .arg(format!("-outdir={}", od.display()))
+        let mut c = match single {
+            Some(engine) => {
+                let mut c = cmd(engine);
+                c.arg(format!("-output-directory={}", od.display()));
+                c
+            }
+            None => {
+                let mut c = cmd("latexmk");
+                c.arg(flag).arg(format!("-outdir={}", od.display()));
+                c
+            }
+        };
+        c.args(["-interaction=nonstopmode", "-synctex=1", "-file-line-error"])
             .arg(&src)
             .current_dir(&dir)
             .env("max_print_line", "10000") // stop TeX wrapping log lines mid-path
@@ -614,15 +1398,15 @@ async fn latexmk(src: PathBuf, outdir: PathBuf, flag: &'static str, keep: Option
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| format!("cannot run latexmk: {e}"))?;
+    .map_err(|e| format!("cannot run {}: {e}", single.unwrap_or("latexmk")))?;
 
     let log = fs::read_to_string(outdir.join(format!("{stem}.log"))).unwrap_or_default();
     let errors = parse_log(&log);
     let pdf = outdir.join(format!("{stem}.pdf"));
     let mut pdf = pdf.exists().then_some(pdf);
-    if let (Some(p), Some(k), true) = (&pdf, &keep, out.status.success()) {
+    if let (Some(p), Some(k), true) = (&pdf, &keep, out.status.success() || keep_failed) {
         fs::copy(p, k).map_err(|e| e.to_string())?;
-        let _ = fs::copy(outdir.join(format!("{stem}.synctex.gz")), k.with_extension("synctex.gz"));
+        let _ = fs::copy(outdir.join(format!("{stem}.synctex.gz")), synctex_for(k));
         pdf = Some(k.clone());
     }
     let tail = if out.status.success() || !errors.is_empty() {
@@ -631,32 +1415,158 @@ async fn latexmk(src: PathBuf, outdir: PathBuf, flag: &'static str, keep: Option
         let all = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
         all.lines().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")
     };
-    Ok(Build { pdf, errors, cached: false, log: tail })
+    Ok(Build { pdf, errors, cached: false, log: tail, quick: false })
+}
+
+/// Where a commit's PDF is kept: `<project>/builds/<date> <sha7> <author> · <engine>.pdf`,
+/// readable in Finder and git-excluded. Its SyncTeX file sits in `.cache/synctex/` so the folder
+/// holds only PDFs. A PDF from the old `.cache/<sha>-<engine>.pdf` layout is moved here.
+fn commit_pdf(path: &Path, sha: &str, engine: &str) -> PathBuf {
+    let builds = path.join("builds");
+    let _ = fs::create_dir_all(&builds);
+    let _ = fs::create_dir_all(path.join(".cache/synctex"));
+    let label = git2::Repository::open(path)
+        .ok()
+        .and_then(|r| {
+            let c = r.find_commit(git2::Oid::from_str(sha).ok()?).ok()?;
+            let t = c.author().when();
+            let who = merge_authors(vec![(String::from_utf8_lossy(c.author().name_bytes()).into_owned(), String::new())]).pop().unwrap_or_default();
+            Some(format!("{} {} {who}", ymd(t.seconds() + t.offset_minutes() as i64 * 60), &sha[..7]))
+        })
+        .unwrap_or_else(|| sha[..7].to_string());
+    let name: String = label.chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
+    let pdf = builds.join(format!("{} · {engine}.pdf", name.trim()));
+    let old = path.join(".cache").join(format!("{sha}-{engine}.pdf"));
+    if !pdf.exists() && old.exists() && fs::rename(&old, &pdf).is_ok() {
+        let _ = fs::rename(old.with_extension("synctex.gz"), synctex_for(&pdf));
+    }
+    pdf
+}
+
+/// `.cache/synctex/<pdf stem>.synctex.gz` for a PDF in `builds/`.
+fn synctex_for(pdf: &Path) -> PathBuf {
+    let project = pdf.parent().and_then(Path::parent).unwrap_or(Path::new("."));
+    project.join(".cache/synctex").join(format!("{}.synctex.gz", pdf.file_stem().unwrap_or_default().to_string_lossy()))
+}
+
+/// Points `synctex` at `.cache/synctex/` for PDFs kept in `builds/`.
+fn synctex_dir(c: &mut Command, path: &Path, pdf: &Path) {
+    if pdf.parent() == Some(path.join("builds").as_path()) {
+        c.arg("-d").arg(path.join(".cache/synctex"));
+    }
+}
+
+/// PDFs the frontend may read or query: our build output and kept builds only.
+fn own_pdf(path: &Path, pdf: &Path) -> Result<(), String> {
+    let ok = (pdf.starts_with(path.join(".cache")) || pdf.starts_with(path.join("builds")))
+        && !pdf.components().any(|c| c == Component::ParentDir);
+    if ok { Ok(()) } else { Err("pdf outside the project's builds".into()) }
+}
+
+/// "YYYY-MM-DD" of a unix time (days-to-civil, Howard Hinnant's algorithm).
+fn ymd(secs: i64) -> String {
+    let z = secs.div_euclid(86400) + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 fn cached(k: &Path) -> Option<Build> {
     // shortcut: cached builds don't remember their errors; store the log too if that matters
-    k.exists().then(|| Build { pdf: Some(k.to_path_buf()), errors: vec![], cached: true, log: String::new() })
+    k.exists().then(|| Build { pdf: Some(k.to_path_buf()), errors: vec![], cached: true, log: String::new(), quick: false })
 }
 
 /// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept as
 /// `.cache/<sha>-<engine>.pdf` and reused next time without running TeX.
 #[tauri::command]
-async fn compile(path: PathBuf, main: String, engine: String) -> Result<Build, String> {
+async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Result<Build, String> {
     let flag = engine_flag(&engine)?;
     let src = inside(&path, &main)?;
     let cache = prepare_cache(&path)?;
-    let keep = clean_head(&path).map(|s| cache.join(format!("{s}-{engine}.pdf")));
+    let keep = clean_head(&path).map(|s| commit_pdf(&path, &s, &engine));
     if let Some(b) = keep.as_deref().and_then(cached) {
         return Ok(b);
     }
-    let mut b = latexmk(src, cache.join("build"), flag, keep).await?;
+    let stem = Path::new(&main).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    // nothing TeX reads changed since the last build: show that build again instead of running TeX
+    let root = path.clone();
+    let seed = format!("{main}\0{engine}");
+    let fp = tauri::async_runtime::spawn_blocking(move || format!("{:016x}", inputs_hash(&root, &seed))).await.map_err(|e| e.to_string())?;
+    let stamp = cache.join("build").join(format!("{stem}.inputs.json"));
+    let last = fs::read_to_string(&stamp).ok().and_then(|s| serde_json::from_str::<(String, Build)>(&s).ok());
+    if let Some((f, mut b)) = last {
+        if f == fp && (fast || !b.quick) && b.pdf.as_deref().is_some_and(Path::exists) {
+            b.cached = true;
+            return Ok(b);
+        }
+    }
+    // a quick pass needs an earlier full build's .aux (refs, TOC, \include dirs); LaTeX→DVI has no quick pass
+    let single = match engine.as_str() {
+        "pdflatex" => Some("pdflatex"),
+        "xelatex" => Some("xelatex"),
+        "lualatex" => Some("lualatex"),
+        _ => None,
+    }
+    .filter(|_| fast && cache.join("build").join(format!("{stem}.aux")).exists());
+    // a quick pass may be incomplete, so it never becomes the cached PDF of a commit
+    let keep = if single.is_some() { None } else { keep };
+    let mut b = tex_run(src, cache.join("build"), single, flag, keep, false).await?;
+    b.quick = single.is_some();
     // the edited tree's PDF is shown from build/, the cache copy is for Compare
     if !b.cached && b.pdf.is_some() {
         let stem = Path::new(&main).file_stem().unwrap().to_string_lossy().into_owned();
         b.pdf = Some(cache.join("build").join(format!("{stem}.pdf")));
     }
+    if b.pdf.is_some() {
+        let _ = fs::write(&stamp, serde_json::to_string(&(&fp, &b)).unwrap_or_default());
+    }
     Ok(b)
+}
+
+/// A fingerprint of everything TeX may read: every project file but git's, ours (builds/, .cache/,
+/// .overtree/) and TeX's own output. Files up to 1 MiB by content, so an autosave of the same text
+/// changes nothing; bigger ones (figures) by size and modification time, to stay fast.
+fn inputs_hash(root: &Path, seed: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn walk(dir: &Path, root: &Path, h: &mut std::collections::hash_map::DefaultHasher) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                let ours = dir == root && ["builds", ".cache", ".overtree"].contains(&name.as_str());
+                if !ours && name != ".git" && name != "node_modules" {
+                    walk(&p, root, h);
+                }
+                continue;
+            }
+            let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "synctex", "gz"];
+            if !kind.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) {
+                continue;
+            }
+            p.strip_prefix(root).unwrap_or(&p).hash(h);
+            let Ok(m) = e.metadata() else { continue };
+            if m.len() <= 1 << 20 {
+                fs::read(&p).unwrap_or_default().hash(h);
+            } else {
+                m.len().hash(h);
+                m.modified().ok().hash(h);
+            }
+        }
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    seed.hash(&mut h);
+    walk(root, root, &mut h);
+    h.finish()
 }
 
 /// Builds commit `sha` in a throwaway worktree under `.cache/wt/` and caches the PDF as
@@ -669,7 +1579,7 @@ async fn build_version(path: PathBuf, sha: String, main: String, engine: String)
     let flag = engine_flag(&engine)?;
     inside(&path, &main)?;
     let cache = prepare_cache(&path)?;
-    let keep = cache.join(format!("{sha}-{engine}.pdf"));
+    let keep = commit_pdf(&path, &sha, &engine);
     if let Some(b) = cached(&keep) {
         return Ok(b);
     }
@@ -689,7 +1599,22 @@ async fn build_version(path: PathBuf, sha: String, main: String, engine: String)
     }
     let src = wt.join(&main);
     let b = if src.exists() {
-        latexmk(src, wt.join(".ot-build"), flag, Some(keep)).await
+        // start from the current build's references, TOC and bibliography: an old version mostly has
+        // the same ones, so latexmk needs fewer passes (15 s → 10 s on a 175-page thesis)
+        let out = wt.join(".ot-build");
+        let stem = Path::new(&main).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let _ = fs::create_dir_all(&out);
+        for ext in ["aux", "bbl", "toc", "out", "lof", "lot"] {
+            let _ = fs::copy(cache.join("build").join(format!("{stem}.{ext}")), out.join(format!("{stem}.{ext}")));
+        }
+        match latexmk(src.clone(), out.clone(), flag, Some(keep.clone()), false).await {
+            Ok(b) if b.pdf.as_ref().is_some_and(|p| *p == keep) => Ok(b),
+            // errors: first make sure the seed isn't the cause, then keep the version as it was
+            _ => {
+                let _ = fs::remove_dir_all(&out);
+                latexmk(src, out, flag, Some(keep), true).await
+            }
+        }
     } else {
         Err(format!("{main} does not exist in {}", &sha[..7]))
     };
@@ -730,7 +1655,9 @@ struct FileDiff {
     lines: Vec<(char, Option<u32>, Option<u32>, String)>,
 }
 
-/// Line diff of all .tex files between commits `a` (old) and `b` (new).
+/// Line diff of the .tex and .bib files between commit `a` (old) and `b` (new). `b` may be
+/// "work": the files on disk, with everything not committed yet. A file only one version has
+/// names no path on the other side. Other files that differ (figures, data) follow, without lines.
 #[tauri::command]
 fn diff_tex(path: PathBuf, a: String, b: String) -> Result<Vec<FileDiff>, String> {
     let repo = git2::Repository::open(&path).map_err(|e| e.to_string())?;
@@ -738,36 +1665,468 @@ fn diff_tex(path: PathBuf, a: String, b: String) -> Result<Vec<FileDiff>, String
         let oid = git2::Oid::from_str(s).map_err(|e| e.to_string())?;
         repo.find_commit(oid).and_then(|c| c.tree()).map_err(|e| e.to_string())
     };
-    let mut opts = git2::DiffOptions::new();
-    opts.pathspec("*.tex").map_err(|e| e.to_string())?.context_lines(3);
-    let mut diff = repo.diff_tree_to_tree(Some(&tree(&a)?), Some(&tree(&b)?), Some(&mut opts)).map_err(|e| e.to_string())?;
-    diff.find_similar(None).map_err(|e| e.to_string())?; // pair up renames
-    let mut files: Vec<FileDiff> = vec![];
-    let p = |f: git2::DiffFile| f.path().map(|p| p.to_string_lossy().into_owned());
-    diff.print(git2::DiffFormat::Patch, |d, _, l| {
-        let (op, np) = (p(d.old_file()), p(d.new_file()));
-        if files.last().is_none_or(|f| f.old_path != op || f.new_path != np) {
-            files.push(FileDiff { old_path: op, new_path: np, ..Default::default() });
+    let old = tree(&a)?;
+    let new = if b == "work" { None } else { Some(tree(&b)?) };
+    let diff = |text: bool| -> Result<git2::Diff, String> {
+        let mut opts = git2::DiffOptions::new();
+        opts.context_lines(3).include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(text);
+        if text {
+            opts.pathspec("*.tex").and_then(|o| o.pathspec("*.bib")).map_err(|e| e.to_string())?;
         }
-        let text = String::from_utf8_lossy(l.content()).trim_end_matches(['\n', '\r']).to_string();
-        let origin = match l.origin() {
-            o @ (' ' | '+' | '-') => o,
-            'H' => '@',
-            _ => return true, // file headers, "no newline" markers
-        };
-        files.last_mut().unwrap().lines.push((origin, l.old_lineno(), l.new_lineno(), text));
-        true
-    })
-    .map_err(|e| e.to_string())?;
+        match &new {
+            Some(new) => repo.diff_tree_to_tree(Some(&old), Some(new), Some(&mut opts)),
+            None => repo.diff_tree_to_workdir_with_index(Some(&old), Some(&mut opts)),
+        }
+        .map_err(|e| e.to_string())
+    };
+    let sides = |d: &git2::DiffDelta| {
+        let p = |f: git2::DiffFile| f.path().map(|p| p.to_string_lossy().into_owned());
+        match d.status() {
+            git2::Delta::Added | git2::Delta::Untracked => (None, p(d.new_file())),
+            git2::Delta::Deleted => (p(d.old_file()), None),
+            _ => (p(d.old_file()), p(d.new_file())),
+        }
+    };
+    let mut texts = diff(true)?;
+    texts.find_similar(None).map_err(|e| e.to_string())?; // pair up renames
+    let mut files: Vec<FileDiff> = vec![];
+    texts
+        .print(git2::DiffFormat::Patch, |d, _, l| {
+            let (op, np) = sides(&d);
+            if files.last().is_none_or(|f| f.old_path != op || f.new_path != np) {
+                files.push(FileDiff { old_path: op, new_path: np, ..Default::default() });
+            }
+            let text = String::from_utf8_lossy(l.content()).trim_end_matches(['\n', '\r']).to_string();
+            let origin = match l.origin() {
+                o @ (' ' | '+' | '-') => o,
+                'H' => '@',
+                _ => return true, // file headers, "no newline" markers
+            };
+            files.last_mut().unwrap().lines.push((origin, l.old_lineno(), l.new_lineno(), text));
+            true
+        })
+        .map_err(|e| e.to_string())?;
+    let is_text = |p: &Option<String>| p.as_deref().is_some_and(|p| p.ends_with(".tex") || p.ends_with(".bib"));
+    for d in diff(false)?.deltas() {
+        let (op, np) = sides(&d);
+        if !is_text(&op) && !is_text(&np) {
+            files.push(FileDiff { old_path: op, new_path: np, lines: vec![] });
+        }
+    }
     Ok(files)
+}
+
+/// The commits `b` has and `a` lacks, newest first: who worked between two compared versions.
+#[tauri::command]
+fn commits_between(path: PathBuf, a: String, b: String) -> Result<Vec<Commit>, String> {
+    let repo = git2::Repository::open(&path).map_err(|e| e.to_string())?;
+    let oid = |s: &str| git2::Oid::from_str(s).map_err(|e| e.to_string());
+    let mut walk = repo.revwalk().map_err(|e| e.to_string())?;
+    walk.push(oid(&b)?).map_err(|e| e.to_string())?;
+    walk.hide(oid(&a)?).map_err(|e| e.to_string())?;
+    Ok(walk.take(300).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect())
+}
+
+// ---- compare: where changed lines are printed, and under which heading ----
+
+#[derive(Serialize, Debug, PartialEq, Clone)]
+struct Span {
+    /// Index into the requested files.
+    file: usize,
+    line: u32,
+    page: u32,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    /// Left edge of the printed line (or table row) this is part of: where a change bar goes.
+    bx: f64,
+    /// An image, a rule or an empty box rather than words.
+    solid: bool,
+    /// The line itself prints nothing; this is where the nearest line that does starts.
+    near: bool,
+}
+
+/// One SyncTeX record after its type letter: `tag,line:h,v[:W[,H,D]]`, in the file's units.
+struct SyncRec {
+    at: (i64, i64),
+    h: f64,
+    v: f64,
+    w: f64,
+    ht: f64,
+    d: f64,
+}
+
+fn rec(s: &str, last_v: &mut f64) -> Option<SyncRec> {
+    let mut parts = s.split(':');
+    let mut link = parts.next()?.split(',');
+    let at = (link.next()?.parse().ok()?, link.next()?.parse().ok()?);
+    let mut pos = parts.next()?.split(',');
+    let h = pos.next()?.parse().ok()?;
+    // "=" repeats the previous record's v
+    let v = match pos.next()? {
+        "=" => *last_v,
+        v => v.parse().ok()?,
+    };
+    *last_v = v;
+    let mut size = parts.next().into_iter().flat_map(|s| s.split(',')).map(|n| n.parse().unwrap_or(0.0));
+    Some(SyncRec { at, h, v, w: size.next().unwrap_or(0.0), ht: size.next().unwrap_or(0.0), d: size.next().unwrap_or(0.0) })
+}
+
+/// A box that is still open while its content is read.
+struct OpenBox {
+    hbox: bool,
+    /// The file and line being read when TeX closed the box. For a line of a paragraph that is
+    /// where the paragraph ended, not where its words are.
+    own: (i64, i64),
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+    bx: f64,
+    /// Where the words not yet given to a source line start, and how far their ink reaches.
+    seg: f64,
+    ink: f64,
+    /// The source line the last words of the printed line before this one went to.
+    carried: Option<(i64, i64)>,
+    /// (source line, from, to, has ink) of the words found so far.
+    segs: Vec<((i64, i64), f64, f64, bool)>,
+    /// Finished boxes inside this one.
+    kids: Vec<Span>,
+    empty: bool,
+}
+
+fn norm_path(p: &str) -> String {
+    let mut out: Vec<&str> = vec![];
+    for c in p.split('/') {
+        match c {
+            "." => {}
+            ".." => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out.join("/")
+}
+
+/// Where each wanted source line was printed, read from the text of a `.synctex` file: one box
+/// per printed line the source line has words in, only as wide as those words. Lines are those
+/// of `want`'s files (paths relative to the project); a wanted line that prints nothing gets the
+/// start of the nearest line that does, flagged `near`.
+///
+/// TeX records no words, only the spaces between them (`g`, or `k` when stretched) with the
+/// source line each space came from, and where each run of letters ends (`x`). So the words before
+/// a space belong to that space's line. This is the same for pdfTeX, XeTeX and LuaTeX, which
+/// differ in everything else: `x` and `$` records carry the line of whatever was recorded before
+/// them, LuaTeX's font kerns carry no line at all, and XeTeX writes no `x` for text.
+fn spans_in(text: &str, want: &[(String, Vec<u32>)]) -> Vec<Span> {
+    // source files are named by the path TeX opened them with: /project/./sections/a.tex, or
+    // /project/.cache/wt/<sha>/./sections/a.tex for a version built by Compare
+    let inputs: Vec<(i64, String)> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("Input:")?.split_once(':'))
+        .filter_map(|(tag, path)| Some((tag.parse().ok()?, norm_path(path))))
+        .collect();
+    let mut tags: HashMap<i64, usize> = HashMap::new();
+    for (i, (file, _)) in want.iter().enumerate() {
+        let rel = norm_path(file);
+        let tail = format!("/{rel}");
+        let hits = || inputs.iter().filter(|(_, p)| *p == rel || p.ends_with(&tail));
+        // main.tex is /project/main.tex, not /project/old/main.tex
+        let shortest = hits().map(|(_, p)| p.len()).min();
+        for (tag, _) in hits().filter(|(_, p)| Some(p.len()) == shortest) {
+            tags.insert(*tag, i);
+        }
+    }
+
+    let setting = |name: &str| text.lines().take_while(|l| *l != "Content:").find_map(|l| l.strip_prefix(name)?.trim().parse::<f64>().ok());
+    let unit = setting("Unit:").filter(|u| *u > 0.0).unwrap_or(1.0);
+    // TeX's scaled points to the PDF's points
+    let scale = unit * setting("Magnification:").filter(|m| *m > 0.0).unwrap_or(1000.0) / 1000.0 / 65781.76;
+    let (ox, oy) = (setting("X Offset:").unwrap_or(0.0) * unit / 65781.76, setting("Y Offset:").unwrap_or(0.0) * unit / 65781.76);
+    let pt = 1.0 / scale;
+    // with next to no `x` records (XeTeX) a word is taken to end where the space after it begins
+    let count = |c: &[u8]| text.lines().filter(|l| l.bytes().next().is_some_and(|b| c.contains(&b))).count();
+    let inkless = count(b"x") * 4 < count(b"gk");
+
+    let mut found: BTreeMap<(usize, u32), Vec<Span>> = BTreeMap::new();
+    let mut stack: Vec<OpenBox> = vec![];
+    let mut page = 0u32; // 0: not on a page
+    // where TeX was reading when it shipped the page out: page headers and footers are made then
+    let mut shipped: Option<(i64, i64)> = None;
+    // the box of the printed line read last and the source line its last words went to
+    let mut carry: Option<((i64, i64), (i64, i64))> = None;
+    let mut last_v = 0.0;
+    for l in text.lines() {
+        let Some(kind) = l.bytes().next() else { continue };
+        let body = &l[1..];
+        match kind {
+            b'{' => {
+                page = body.trim().parse().unwrap_or(0);
+                stack.clear();
+                shipped = None;
+            }
+            b'}' | b'<' | b'>' => {
+                page = 0;
+                stack.clear();
+            }
+            _ if page == 0 => {}
+            b'[' | b'(' => {
+                let Some(r) = rec(body, &mut last_v) else { continue };
+                shipped.get_or_insert(r.at);
+                let hbox = kind == b'(';
+                let mut bx = r.h;
+                if let Some(p) = stack.last_mut() {
+                    p.empty = false;
+                    if p.hbox && hbox {
+                        bx = p.bx;
+                    }
+                }
+                let carried = carry.filter(|c| hbox && c.0 == r.at).map(|c| c.1);
+                stack.push(OpenBox { hbox, own: r.at, left: r.h, right: r.h + r.w, top: r.v - r.ht, bottom: r.v + r.d, bx, seg: r.h, ink: r.h, carried, segs: vec![], kids: vec![], empty: true });
+            }
+            b']' | b')' => {
+                let Some(mut b) = stack.pop() else { continue };
+                let mut done = std::mem::take(&mut b.kids);
+                if b.hbox {
+                    let real = |s: &&((i64, i64), f64, f64, bool)| s.3 || inkless;
+                    // words after the last space
+                    if b.ink > b.seg + pt * 0.2 {
+                        let owner = b.segs.iter().rfind(real).map(|s| s.0).or(b.carried).unwrap_or(b.own);
+                        b.segs.push((owner, b.seg, b.ink, true));
+                    }
+                    // the space after a printed line's last words is a filler TeX made when it
+                    // closed the box, so it names the box's line: those words belong with the
+                    // words before them
+                    if let Some(i) = b.segs.iter().rposition(|s| s.3 || inkless) {
+                        let before = b.segs[..i].iter().rfind(real).map(|s| s.0).or(b.carried);
+                        if b.segs[i].0 == b.own {
+                            b.segs[i].0 = before.unwrap_or(b.own);
+                        }
+                        carry = Some((b.own, b.segs[i].0));
+                    }
+                    let sized = (b.right - b.left) > 2.0 * pt && (b.bottom - b.top) > 2.0 * pt;
+                    let me = tags.get(&b.own.0).map(|&f| (f, b.own.1 as u32)).filter(|_| Some(b.own) != shipped);
+                    let rect = |file, line, from: f64, to: f64, solid| Span { file, line, page, x: from * scale + ox, y: b.top * scale + oy, w: (to - from) * scale, h: (b.bottom - b.top) * scale, bx: b.bx * scale + ox, solid, near: false };
+                    // a scaled image is boxes within boxes, the innermost as big as the unscaled
+                    // file: the outermost one made on the same source line is what is printed
+                    for k in done.iter_mut().filter(|k| k.solid && sized && Some((k.file, k.line)) == me) {
+                        *k = rect(k.file, k.line, b.left, b.right, true);
+                    }
+                    let mut mine: Vec<Span> = vec![];
+                    for &(owner, from, to, _) in b.segs.iter().filter(real) {
+                        let Some(&file) = tags.get(&owner.0).filter(|_| !(Some(owner) == shipped && b.own == owner)) else { continue };
+                        match mine.iter_mut().find(|m| (m.file, m.line) == (file, owner.1 as u32)) {
+                            Some(m) => {
+                                let to = (m.x + m.w).max(to * scale + ox);
+                                m.x = m.x.min(from * scale + ox);
+                                m.w = to - m.x;
+                            }
+                            None => mine.push(rect(file, owner.1 as u32, from, to, false)),
+                        }
+                    }
+                    mine.retain(|s| s.w >= 0.5 && s.h >= 1.0);
+                    // a box with nothing recorded in it, e.g. pdfTeX's \includegraphics
+                    if let Some((file, line)) = me.filter(|_| b.empty && sized) {
+                        mine.push(rect(file, line, b.left, b.right, true));
+                    }
+                    // a box inside this printed line (a footnote mark, a formula's parts) adds
+                    // nothing where the line's own words of that source line already cover it
+                    done.retain(|k| !mine.iter().any(|m| (m.file, m.line) == (k.file, k.line) && m.x <= k.x + k.w / 2.0 && k.x + k.w / 2.0 <= m.x + m.w));
+                    done.dedup_by(|a, b| a.solid && a == b);
+                    done.extend(mine);
+                }
+                match stack.last_mut() {
+                    Some(p) => p.kids.extend(done),
+                    None => done.into_iter().for_each(|s| found.entry((s.file, s.line)).or_default().push(s)),
+                }
+            }
+            b'x' => {
+                let (Some(r), Some(b)) = (rec(body, &mut last_v), stack.last_mut()) else { continue };
+                b.empty = false;
+                if b.hbox {
+                    b.ink = b.ink.max(r.h);
+                }
+            }
+            b'g' | b'k' => {
+                let (Some(r), Some(b)) = (rec(body, &mut last_v), stack.last_mut()) else { continue };
+                b.empty = false;
+                // LuaTeX's font kerns repeat the position of the last space and name no line
+                if !b.hbox || kind == b'k' && r.h < b.ink - pt * 0.01 {
+                    continue;
+                }
+                // the words end where their ink does; with no ink recorded, where this space begins
+                let inked = b.ink > b.seg;
+                let end = if inked { b.ink.min(r.h) } else { r.h - r.w.max(0.0) };
+                if end > b.seg + pt * 0.2 {
+                    b.segs.push((r.at, b.seg, end, inked));
+                }
+                b.seg = b.seg.max(r.h);
+                b.ink = b.ink.max(b.seg);
+            }
+            b'h' | b'v' | b'r' => {
+                let (Some(r), Some(p)) = (rec(body, &mut last_v), stack.last_mut()) else { continue };
+                p.empty = false;
+                // the paragraph indent is not part of the first word
+                if p.hbox && kind == b'h' && r.h == p.seg && r.w > 0.0 && p.ink <= p.seg {
+                    (p.seg, p.ink) = (r.h + r.w, r.h + r.w);
+                }
+                // an image or a rule: as tall as itself, as wide as the box it stands in (engines
+                // disagree on which end of a rule `h` is)
+                let (top, bottom) = (r.v - r.ht, r.v + r.d);
+                if r.w > 2.0 * pt && bottom - top > 2.0 * pt && Some(r.at) != shipped {
+                    if let Some(&file) = tags.get(&r.at.0) {
+                        let (left, right) = if p.right > p.left { (p.left, p.right) } else { (r.h, r.h + r.w) };
+                        let bx = if p.hbox { p.bx } else { left };
+                        p.kids.push(Span { file, line: r.at.1 as u32, page, x: left * scale + ox, y: top * scale + oy, w: (right - left) * scale, h: (bottom - top) * scale, bx: bx * scale + ox, solid: true, near: false });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = vec![];
+    for (file, (_, lines)) in want.iter().enumerate() {
+        for &line in lines {
+            if let Some(spans) = found.get(&(file, line)) {
+                out.extend(spans.iter().cloned());
+                continue;
+            }
+            // a line that prints nothing (a comment, \label, \begin{figure}): what follows it is
+            // what it is about, so look there first
+            let after = found.range((file, line)..(file, line.saturating_add(40))).next();
+            let before = found.range((file, line.saturating_sub(40))..(file, line)).next_back();
+            if let Some(s) = after.or(before).and_then(|(_, spans)| spans.first()) {
+                out.push(Span { line, near: true, ..s.clone() });
+            }
+        }
+    }
+    out
+}
+
+/// Where the given source lines are printed in `pdf` (`want`: a file relative to the project and
+/// its line numbers; no file twice), read from the PDF's SyncTeX data in one pass. Boxes are in
+/// PDF points from the page's top-left; `file` is the index into `want`.
+#[tauri::command]
+async fn synctex_spans(path: PathBuf, pdf: PathBuf, want: Vec<(String, Vec<u32>)>) -> Result<Vec<Span>, String> {
+    own_pdf(&path, &pdf)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let gz = if pdf.parent() == Some(path.join("builds").as_path()) { synctex_for(&pdf) } else { pdf.with_extension("synctex.gz") };
+        let out = cmd("gzip").arg("-dc").arg(&gz).output().map_err(|e| format!("cannot run gzip: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("no SyncTeX data for {}", pdf.display()));
+        }
+        Ok(spans_in(&String::from_utf8_lossy(&out.stdout), &want))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+struct Heading {
+    file: String,
+    /// From this line of `file` on, the text is under `path`.
+    line: u32,
+    /// Titles from the outermost heading down, e.g. ["Results", "Detection range"].
+    path: Vec<String>,
+}
+
+/// The document's headings in reading order, following `\input`, `\include`, `\subfile` and
+/// `\import` from `main`. `read` gives a file's text by its path in the project. Each entry says
+/// where a stretch of text under one heading starts, so the files appear in the order they are
+/// read, each first at its line 1.
+fn outline_of(read: &dyn Fn(&str) -> Option<String>, main: &str) -> Vec<Heading> {
+    let mut out = vec![];
+    let root = main.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
+    outline_file(read, &root, main, &mut vec![], &mut vec![], &mut out);
+    out
+}
+
+fn outline_file(read: &dyn Fn(&str) -> Option<String>, root: &str, file: &str, open: &mut Vec<String>, heads: &mut Vec<(usize, String)>, out: &mut Vec<Heading>) {
+    const LEVELS: [&str; 5] = ["part", "chapter", "section", "subsection", "subsubsection"];
+    let Some(text) = read(file).filter(|_| open.len() < 16 && !open.iter().any(|f| f == file)) else { return };
+    let text = strip_comments(&text);
+    let path = |heads: &Vec<(usize, String)>| heads.iter().map(|h| h.1.clone()).collect::<Vec<_>>();
+    out.push(Heading { file: file.to_string(), line: 1, path: path(heads) });
+    open.push(file.to_string());
+    let mut at = 0; // byte offset of the current line
+    for (n, l) in text.lines().enumerate() {
+        let line = n as u32 + 1;
+        for (i, _) in l.match_indices('\\') {
+            let rest = &l[i + 1..];
+            let name = &rest[..rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len())];
+            let after = rest[name.len()..].trim_start_matches('*').trim_start();
+            // the {argument}, after an [optional] one
+            fn arg(s: &str) -> Option<&str> {
+                let s = if s.starts_with('[') { s.split_once(']')?.1.trim_start() } else { s };
+                s.strip_prefix('{')
+            }
+            if let Some(level) = LEVELS.iter().position(|x| *x == name) {
+                // a title may run over several source lines
+                let from = at + i + 1 + name.len();
+                let Some(title) = arg(text[from..].trim_start_matches('*').trim_start()) else { continue };
+                let title = clean_tex(group_text(title.char_indices().nth(400).map_or(title, |(i, _)| &title[..i])));
+                if title.is_empty() || title.contains('#') {
+                    continue; // \titleformat{\section}, a macro's own \section{#1}
+                }
+                heads.retain(|h| h.0 < level);
+                heads.push((level, title.chars().take(80).collect()));
+                out.push(Heading { file: file.to_string(), line, path: path(heads) });
+            } else if ["input", "include", "subfile", "import", "subimport"].contains(&name) {
+                let Some(first) = arg(after).and_then(|a| a.split_once('}')) else { continue };
+                // \import{dir/}{file}
+                let mut inc = first.0.trim().to_string();
+                if name.ends_with("import") {
+                    let Some(second) = first.1.trim_start().strip_prefix('{').and_then(|a| a.split_once('}')) else { continue };
+                    inc = format!("{}/{}", inc.trim_end_matches('/'), second.0.trim());
+                }
+                if !inc.rsplit('/').next().unwrap_or("").contains('.') {
+                    inc.push_str(".tex");
+                }
+                // TeX looks from the main file's folder; \subfile and \subimport from this file's
+                let here = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+                let found = [root, here].iter().map(|dir| norm_path(&format!("{dir}/{inc}")).trim_start_matches('/').to_string()).find(|p| read(p).is_some());
+                let Some(inc) = found else { continue };
+                let before = out.len();
+                outline_file(read, root, &inc, open, heads, out);
+                // what follows the \input comes after that file, under whatever heading it ended in
+                if out.len() > before {
+                    out.push(Heading { file: file.to_string(), line: line + 1, path: path(heads) });
+                }
+            }
+        }
+        at += l.len() + 1;
+    }
+    open.pop();
+}
+
+/// The headings of version `rev` (a commit id, or "work" for the files on disk).
+fn outline_at(path: &Path, rev: &str, main: &str) -> Result<Vec<Heading>, String> {
+    if rev == "work" {
+        return Ok(outline_of(&|f| fs::read_to_string(inside(path, f).ok()?).ok(), main));
+    }
+    let repo = git2::Repository::open(path).map_err(|e| e.to_string())?;
+    let tree = git2::Oid::from_str(rev).and_then(|id| repo.find_commit(id)).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
+    let read = |f: &str| {
+        let blob = tree.get_path(Path::new(f)).ok()?.to_object(&repo).ok()?.peel_to_blob().ok()?;
+        Some(String::from_utf8_lossy(blob.content()).into_owned())
+    };
+    Ok(outline_of(&read, main))
+}
+
+/// Tells Compare which section each changed line of a version is in, and in what order the
+/// document reads its files.
+#[tauri::command]
+async fn outline(path: PathBuf, rev: String, main: String) -> Result<Vec<Heading>, String> {
+    tauri::async_runtime::spawn_blocking(move || outline_at(&path, &rev, &main)).await.map_err(|e| e.to_string())?
 }
 
 /// Raw PDF bytes for pdf.js (skips JSON encoding).
 #[tauri::command]
 fn read_pdf(path: PathBuf, pdf: PathBuf) -> Result<tauri::ipc::Response, String> {
-    if !pdf.starts_with(path.join(".cache")) || pdf.components().any(|c| c == Component::ParentDir) {
-        return Err("pdf outside project cache".into());
-    }
+    own_pdf(&path, &pdf)?;
     fs::read(pdf).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
 
@@ -786,20 +2145,43 @@ struct Rect {
 /// the page's top-left). `pdf` must sit next to its `.synctex.gz`.
 #[tauri::command]
 async fn synctex_boxes(path: PathBuf, pdf: PathBuf, file: String, lines: Vec<u32>) -> Result<Vec<Rect>, String> {
-    if !pdf.starts_with(path.join(".cache")) || pdf.components().any(|c| c == Component::ParentDir) {
-        return Err("pdf outside project cache".into());
-    }
+    own_pdf(&path, &pdf)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let mut rects = vec![];
-        // shortcut: one synctex process per line, capped; a native SyncTeX parser would be faster
-        for line in lines.into_iter().take(400) {
-            let Ok(out) = cmd("synctex").arg("view").arg("-i").arg(format!("{line}:0:{file}")).arg("-o").arg(&pdf).output()
-            else {
-                return Err("cannot run synctex".to_string());
-            };
-            rects.extend(parse_synctex(&String::from_utf8_lossy(&out.stdout)).into_iter().map(|r| Rect { line, ..r }));
-        }
-        Ok(rects)
+        // shortcut: one synctex process per line (~0.1 s each on a big thesis), run 8 at a time
+        // and capped; a native SyncTeX parser would be faster
+        let lines: Vec<u32> = lines.into_iter().take(400).collect();
+        let chunk = lines.len().div_ceil(8).max(1);
+        let parts: Vec<Result<Vec<Rect>, String>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = lines
+                .chunks(chunk)
+                .map(|part| {
+                    let (file, pdf, path) = (&file, &pdf, &path);
+                    s.spawn(move || {
+                        let mut rects = vec![];
+                        for &line in part {
+                            // a name as TeX recorded it: absolute when the build ran with an absolute main file (no "./"
+                            // form to match then), relative for a build in .cache/wt/<sha>/
+                            for name in [path.join(file).to_string_lossy().into_owned(), file.clone()] {
+                                let mut c = cmd("synctex");
+                                c.arg("view").arg("-i").arg(format!("{line}:0:{name}")).arg("-o").arg(pdf);
+                                synctex_dir(&mut c, path, pdf);
+                                let out = c
+                                    .output()
+                                    .map_err(|_| "cannot run synctex".to_string())?;
+                                let found = parse_synctex(&String::from_utf8_lossy(&out.stdout));
+                                if !found.is_empty() {
+                                    rects.extend(found.into_iter().map(|r| Rect { line, ..r }));
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(rects)
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("synctex worker crashed".into()))).collect()
+        });
+        parts.into_iter().collect::<Result<Vec<_>, _>>().map(|v| v.into_iter().flatten().collect())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -835,6 +2217,13 @@ fn parse_synctex(out: &str) -> Vec<Rect> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKit spell-checks editable text only when the app's "Check Spelling While Typing" default is on, and an
+    // app starts with it off; it is read when the first web view is made, so it is set before that
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{ns_string, NSUserDefaults};
+        NSUserDefaults::standardUserDefaults().setBool_forKey(true, ns_string!("WebContinuousSpellCheckingEnabled"));
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -845,12 +2234,16 @@ pub fn run() {
             remove_project,
             list_tex,
             read_file,
+            search_project,
             write_file,
             compile,
             build_version,
             list_commits,
             diff_tex,
             synctex_boxes,
+            synctex_spans,
+            outline,
+            commits_between,
             read_pdf,
             load_notes,
             save_notes,
@@ -859,8 +2252,15 @@ pub fn run() {
             git_run,
             set_tags,
             overview,
+            check_project,
+            my_name,
             set_seen,
-            set_name
+            set_name,
+            reorder_projects,
+            overleaf_people,
+            overleaf_connect,
+            overleaf_versions,
+            overleaf_version_commit
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -871,6 +2271,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inputs_hash_sees_only_what_tex_reads() {
+        let d = std::env::temp_dir().join(format!("overtree-inputs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("builds")).unwrap();
+        fs::write(d.join("main.tex"), "a").unwrap();
+        let h = inputs_hash(&d, "main.tex\0pdflatex");
+        fs::write(d.join("main.aux"), "x").unwrap();
+        fs::write(d.join("builds/old.pdf"), "x").unwrap();
+        fs::write(d.join("main.tex"), "a").unwrap(); // saved again, same text
+        assert_eq!(inputs_hash(&d, "main.tex\0pdflatex"), h);
+        assert_ne!(inputs_hash(&d, "main.tex\0xelatex"), h);
+        fs::write(d.join("main.tex"), "b").unwrap();
+        assert_ne!(inputs_hash(&d, "main.tex\0pdflatex"), h);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn parses_urls() {
         assert_eq!(parse_url("https://github.com/a/paper.git").unwrap().0, "github.com");
         assert_eq!(parse_url("https://github.com/a/paper.git").unwrap().1, "paper");
@@ -879,6 +2296,9 @@ mod tests {
         assert!(parse_url("git@github.com:a/b.git").is_err());
         assert!(parse_url("http://github.com/a/b").is_err());
         assert!(parse_url("https://github.com/").is_err());
+        assert_eq!(parse_url("https://www.overleaf.com/project/69cec66cc9f24db1432dd2db").unwrap(), ("git.overleaf.com".into(), "69cec66cc9f24db1432dd2db".into(), "https://git.overleaf.com/69cec66cc9f24db1432dd2db".into()));
+        assert_eq!(parse_url("https://www.overleaf.com/project/69cec66cc9f24db1432dd2db/?x=1#y").unwrap().2, "https://git.overleaf.com/69cec66cc9f24db1432dd2db");
+        assert!(parse_url("https://www.overleaf.com/learn/latex").is_err());
     }
 
     #[test]
@@ -919,10 +2339,299 @@ mod tests {
     #[test]
     fn parses_git_status_and_synctex_edit() {
         let st = parse_git_status("# branch.oid abc\n# branch.head master\n# branch.upstream origin/master\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b main.tex\n? new.tex\n");
-        assert_eq!(st, GitState { branch: "master".into(), upstream: true, ahead: 2, behind: 1, changed: 2 });
+        assert_eq!(st, GitState { branch: "master".into(), head: "abc".into(), upstream: true, ahead: 2, behind: 1, changed: 2 });
         let out = "SyncTeX result begin\nOutput:/p/.cache/build/main.pdf\nInput:/p/./sections/a.tex\nLine:42\nColumn:-1\nSyncTeX result end\n";
         assert_eq!(parse_synctex_edit(out, Path::new("/p")), Some(("sections/a.tex".into(), 42)));
         let wt = "Input:/p/.cache/wt/abc/./main.tex\nLine:3\n";
         assert_eq!(parse_synctex_edit(wt, Path::new("/p")), Some(("main.tex".into(), 3)));
+    }
+
+    #[test]
+    fn dates_and_pdf_paths() {
+        assert_eq!(ymd(0), "1970-01-01");
+        assert_eq!(ymd(1797793280), "2026-12-20");
+        assert_eq!(ymd(951782400), "2000-02-29");
+        let p = Path::new("/p");
+        assert!(own_pdf(p, Path::new("/p/builds/x.pdf")).is_ok());
+        assert!(own_pdf(p, Path::new("/p/.cache/build/main.pdf")).is_ok());
+        assert!(own_pdf(p, Path::new("/p/builds/../../etc/x.pdf")).is_err());
+        assert!(own_pdf(p, Path::new("/p/main.pdf")).is_err());
+        assert_eq!(synctex_for(Path::new("/p/builds/a b · lualatex.pdf")), Path::new("/p/.cache/synctex/a b · lualatex.synctex.gz"));
+    }
+
+    #[test]
+    fn finds_titles() {
+        let t = |s: &str| clean_tex(group_text(s));
+        assert_eq!(t(r" \textbf{From Virtual Streets to Real Roads}}\\[0.6cm]"), "From Virtual Streets to Real Roads");
+        assert_eq!(t(r" \bfseries \sffamily Voice Authentication under Attack \par}"), "Voice Authentication under Attack");
+        assert_eq!(t(r" \textbf{Assignment Theme V -- The \\[0.2cm] relationship between \\[0.2cm] and Natural Science}}"), "Assignment Theme V – The relationship between and Natural Science");
+        assert_eq!(t(r" Report Exercise: Working with Bacteria} \\[1em]"), "Report Exercise: Working with Bacteria");
+        assert_eq!(strip_comments("a % b\n50\\% c"), "a \n50\\% c");
+    }
+
+
+    #[test]
+    fn reads_overleaf_updates() {
+        let page = r#"{"updates":[{"pathnames":["main.tex"],"meta":{"users":[{"first_name":"Anna","last_name":"Beta","email":"stud-abeta@ruc.dk","id":"a1"},null],"start_ts":1,"end_ts":2}},{"meta":{"users":[{"first_name":"","last_name":"","email":"x@y.z"}]}}],"nextBeforeTimestamp":1700000000000}"#;
+        let p = parse_overleaf_updates(page, i64::MAX).unwrap();
+        assert_eq!((p.newest, p.oldest, p.fresh.len()), (Some(2), Some(2), 0));
+        assert_eq!(p.people, vec![("Anna Beta".to_string(), "stud-abeta@ruc.dk".to_string()), ("x".to_string(), "x@y.z".to_string())]);
+        assert_eq!(p.next, Some(1700000000000));
+        assert!(parse_overleaf_updates("<html>login</html>", 0).unwrap_err().starts_with("OVERLEAF_LOGIN"));
+        // who edited on the site after second 100: not Git (that came through the bridge), not Old (too early)
+        let page = r#"{"updates":[
+            {"meta":{"users":[{"first_name":"Web","last_name":"","email":"w@x"}],"end_ts":200999}},
+            {"meta":{"users":[{"first_name":"Git","last_name":"","email":"g@x"}],"end_ts":150000,"origin":{"kind":"git-bridge"}}},
+            {"meta":{"users":[{"first_name":"Up","last_name":"","email":"u@x"}],"end_ts":101000,"origin":{"kind":"upload"}}},
+            {"meta":{"users":[{"first_name":"Old","last_name":"","email":"o@x"}],"end_ts":100999,"origin":null}}],"nextBeforeTimestamp":7}"#;
+        let p = parse_overleaf_updates(page, 100).unwrap();
+        assert_eq!(p.fresh.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["Web", "Up"]);
+        assert_eq!((p.people.len(), p.newest, p.oldest, p.next), (4, Some(200999), Some(100999), Some(7)));
+        let m = r#"{"members":[{"_id":"1","first_name":"Anna","last_name":"Beta","email":"a@b.c","privileges":"readAndWrite"}]}"#;
+        assert_eq!(parse_overleaf_members(m).unwrap(), vec![("Anna Beta".to_string(), "a@b.c".to_string())]);
+    }
+
+    #[test]
+    fn reads_overleaf_versions() {
+        let page = r#"{"updates":[{"fromV":5,"toV":9,"meta":{"users":[{"first_name":"Anna","last_name":"Beta","email":"a@b"}],"end_ts":1700000000000}},{"toV":4}],"nextBeforeTimestamp":null}"#;
+        let (v, next) = parse_overleaf_versions(page).unwrap();
+        assert_eq!((v.len(), v[0].v, v[0].time, v[0].authors.clone(), next), (1, 9, 1700000000, vec!["Anna Beta".to_string()], None));
+    }
+
+    #[test]
+    fn own_commits_are_not_news() {
+        let dir = std::env::temp_dir().join(format!("overtree-news-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".cache")).unwrap();
+        let repo = git2::Repository::init(&dir).unwrap();
+        repo.config().unwrap().set_str("user.name", "Me Myself").unwrap();
+        repo.config().unwrap().set_str("user.email", "me@x").unwrap();
+        // commit number `n` on `parent`, written by `who` and committed by `by`; `to` is the ref that moves to it
+        let commit = |to: Option<&str>, who: &str, by: &str, parent: Option<git2::Oid>, n: i64| {
+            let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+            let sig = |name: &str| git2::Signature::new(name, &format!("{}@x", name.to_lowercase()), &git2::Time::new(1_700_000_000 + n, 0)).unwrap();
+            let parents: Vec<_> = parent.iter().map(|p| repo.find_commit(*p).unwrap()).collect();
+            repo.commit(to, &sig(who), &sig(by), &format!("c{n}"), &tree, &parents.iter().collect::<Vec<_>>()).unwrap()
+        };
+        let a = commit(Some("HEAD"), "Ann", "Ann", None, 1);
+        let p = Project { name: "t".into(), url: "https://example.invalid/t.git".into(), path: dir.clone(), tags: vec![], seen: Some(a.to_string()) };
+        let news = || {
+            let o = overview_of(&p);
+            (o.new.iter().map(|c| c.summary.clone()).collect::<Vec<_>>().join(" "), o.who.join(", "))
+        };
+        // the user's own commit (the email is theirs, the name is not): nothing to report
+        let mine = commit(Some("HEAD"), "Me Myself", "ME", Some(a), 2);
+        assert_eq!(news(), (String::new(), String::new()));
+        // a snapshot from Overleaf's bridge on top of it
+        let bridge = commit(Some("HEAD"), "Bob", "node", Some(mine), 3);
+        assert_eq!(news(), ("c3".to_string(), "Bob".to_string()));
+        // a commit the user made on another computer is news until it is pulled: origin has it, HEAD does not
+        let branch = repo.head().unwrap().shorthand().unwrap().to_string();
+        repo.remote("origin", "https://example.invalid/t.git").unwrap();
+        let elsewhere = commit(None, "Me Myself", "Me Myself", Some(bridge), 4);
+        repo.reference(&format!("refs/remotes/origin/{branch}"), elsewhere, true, "test").unwrap();
+        let mut cfg = repo.config().unwrap();
+        cfg.set_str(&format!("branch.{branch}.remote"), "origin").unwrap();
+        cfg.set_str(&format!("branch.{branch}.merge"), &format!("refs/heads/{branch}")).unwrap();
+        assert_eq!(news(), ("c4 c3".to_string(), "Me Myself, Bob".to_string()));
+        // Overleaf's history names more people for this stretch; a reading made for another tip says nothing
+        let cached = |tip: git2::Oid| fs::write(dir.join(".cache/overleaf-new.json"), serde_json::to_string(&OlNew { tip: tip.to_string(), seen: a.to_string(), who: vec!["Carl".into(), "bob".into()] }).unwrap()).unwrap();
+        cached(elsewhere);
+        assert_eq!(news().1, "Carl, bob, Me Myself");
+        cached(bridge);
+        assert_eq!(news().1, "Me Myself, Bob");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_only_over_what_the_editor_read() {
+        let dir = std::env::temp_dir().join(format!("overtree-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.tex");
+        let save = |text: &str, base: Option<&str>| write_file(dir.clone(), "a.tex".into(), text.into(), base.map(String::from));
+        fs::write(&file, "one").unwrap();
+        assert!(save("two", Some("one")).is_ok());
+        fs::write(&file, "theirs").unwrap(); // a pull, another editor
+        assert!(save("three", Some("two")).unwrap_err().starts_with("CHANGED_ON_DISK"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
+        assert!(save("three", None).is_ok()); // the user chose their own version
+        fs::remove_file(&file).unwrap();
+        assert!(save("four", Some("three")).is_ok()); // a file that is gone is written again
+        assert_eq!(fs::read_to_string(&file).unwrap(), "four");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn titles_from_title_blocks() {
+        let tex = "\\title{\n    \\vspace{-2cm}\n        \\includegraphics[width=0.8\\textwidth]{ruc.png}\\par\\vspace{1.5cm}\n        \\large Logic and Discrete Mathematics \\\\\n    \\huge \\textbf{Mini-project 3: Track A} \\\\\n    \\vspace{0.5cm}\n    \\large Roskilde University, Spring 2026 \\\\\n}";
+        assert_eq!(title_of(tex).as_deref(), Some("Mini-project 3: Track A"));
+        assert_eq!(title_of("\\title{\\textbf{Computer Simulation Assignment}}").as_deref(), Some("Computer Simulation Assignment"));
+        assert_eq!(title_of("\\titleformat{x}"), None);
+        assert_eq!(clean_tex("\\vspace{-2cm} \\includegraphics[width=0.8\\textwidth]{ruc.png} Hello"), "Hello");
+        assert_eq!(clean_tex("\\textcolor{gray}{Teacher: Ann}"), "Teacher: Ann");
+    }
+
+    fn want(lines: &[u32]) -> Vec<(String, Vec<u32>)> {
+        vec![("sections/a.tex".to_string(), lines.to_vec())]
+    }
+
+    /// 65781.76 units a point: boxes below are written in points × 65781.76 for readable numbers.
+    fn doc(content: &str) -> String {
+        let scaled: String = content
+            .lines()
+            .map(|l| {
+                // "(1,10:100,200:300,8,2" → the same in scaled points
+                let Some((link, rest)) = l.split_once(':') else { return l.to_string() };
+                if !l.starts_with(['(', '[', 'x', 'g', 'k', 'h', 'v', 'r', '$']) {
+                    return l.to_string();
+                }
+                let nums = rest.split(':').map(|g| g.split(',').map(|n| format!("{}", (n.parse::<f64>().unwrap() * 65781.76).round() as i64)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(":");
+                format!("{link}:{nums}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("SyncTeX Version:1\nInput:1:/p/main.tex\nInput:2:/p/./sections/a.tex\nInput:3:/p/old/sections/a.tex\nOutput:pdf\nMagnification:1000\nUnit:1\nX Offset:0\nY Offset:0\nContent:\n{scaled}\nPostamble:\nCount:1\n")
+    }
+
+    fn boxes(s: &[Span]) -> Vec<(u32, u32, i64, i64, i64, i64)> {
+        s.iter().map(|s| (s.line, s.page, s.x.round() as i64, s.y.round() as i64, s.w.round() as i64, s.h.round() as i64)).collect()
+    }
+
+    #[test]
+    fn words_go_to_the_line_of_the_space_after_them() {
+        // pdfTeX: two printed lines of a paragraph typed on source lines 5 and 6, ended on line 7
+        let t = doc("{1\n[2,7:100,700:300,600,0\n(2,7:100,200:300,8,2\nx2,7:130,200\nk2,5:134,200:4\nx2,5:160,200\nk2,5:164,200:4\nx2,6:400,200\nk2,6:400,200:0\n)\n(2,7:100,212:300,8,2\nx2,7:150,212\ng2,6:153,212\nx2,6:180,212\nk2,7:400,212:220\ng2,7:400,212\n)\n]\n}1");
+        let s = spans_in(&t, &want(&[5, 6, 7]));
+        // line 5: the first two words of the first printed line; line 6: the rest of it and the
+        // whole second one, without the blank after its last word; line 7 printed nothing, so it
+        // gets the nearest line's first box
+        assert_eq!(boxes(&s), vec![(5, 1, 100, 192, 60, 10), (6, 1, 164, 192, 236, 10), (6, 1, 100, 204, 80, 10), (7, 1, 164, 192, 236, 10)]);
+        assert_eq!(s.iter().map(|s| s.near).collect::<Vec<_>>(), vec![false, false, false, true]);
+        assert!(s.iter().all(|s| s.bx.round() == 100.0 && !s.solid));
+    }
+
+    #[test]
+    fn luatex_kerns_and_xetex_spaces() {
+        // LuaTeX: a font kern has a stale position and no line of its own; the `x` after it
+        // carries the line TeX was reading when the page was shipped (9)
+        let lua = doc("{1\n[2,9:0,700:400,700,0\n(2,7:100,200:300,8,2\nx2,7:130,200\ng2,5:134,200\nx2,5:150,200\nk72,2006:134,200:-1\nx2,9:160,200\ng2,5:164,200\nx2,5:200,200\ng2,7:400,200\n)\n]\n}1");
+        assert_eq!(boxes(&spans_in(&lua, &want(&[5, 9]))), vec![(5, 1, 100, 192, 100, 10), (9, 1, 100, 192, 100, 10)]);
+        // XeTeX records no `x` in text: a word ends where the space after it begins
+        let xe = doc("{1\n[2,9:0,700:400,700,0\n(2,7:100,200:300,8,2\nk2,5:134,200:4\nk2,6:164,200:4\nk2,7:400,200:200\n)\n]\n}1");
+        assert_eq!(boxes(&spans_in(&xe, &want(&[5, 6]))), vec![(5, 1, 100, 192, 30, 10), (6, 1, 134, 192, 66, 10)]);
+    }
+
+    #[test]
+    fn headers_images_and_file_names() {
+        // the page was shipped while reading line 9: the running head made then is not line 9's text
+        let t = doc("{1\n[2,9:0,700:400,700,0\n(2,9:100,50:300,8,2\nx2,9:130,50\ng2,9:134,50\nx2,9:160,50\ng2,9:400,50\n)\n(2,4:100,300:300,100,0\nr2,4:200,300:100,100,0\n)\n(2,5:100,420:120,80,0\n)\n]\n}1\n{2\n[2,20:0,700:400,700,0\n(2,9:100,200:300,8,2\nx2,9:130,200\ng2,9:134,200\n)\n]\n}2");
+        let s = spans_in(&t, &want(&[4, 5, 9]));
+        assert_eq!(boxes(&s), vec![(4, 1, 100, 200, 300, 100), (5, 1, 100, 340, 120, 80), (9, 2, 100, 192, 30, 10)]);
+        assert_eq!(s.iter().map(|s| s.solid).collect::<Vec<_>>(), vec![true, true, false]);
+        // main.tex is the project's, not old/main.tex; a file that was never read has no boxes
+        let s = spans_in(&t, &[("main.tex".into(), vec![1]), ("nope.tex".into(), vec![1])]);
+        assert!(s.is_empty());
+        assert_eq!(norm_path("/p/x/../sections/./a.tex"), "/p/sections/a.tex");
+    }
+
+    #[test]
+    fn outlines_a_document() {
+        let files = [
+            ("paper/main.tex", "\\documentclass{article}\n\\titleformat{\\section}{x}\n\\begin{document}\n\\input{intro}\nafter\n\\section{Results} % \\section{No}\n\\subsection*{KITTI \\textbf{zero-shot}\n  transfer}\n\\include{sections/details.tex}\n\\section[short]{Discussion}\n\\input{missing}\n\\input{intro}\n"),
+            ("paper/intro.tex", "Preface.\n\\section{Introduction}\nText.\n"),
+            ("paper/sections/details.tex", "\\subsubsection{Detail}\n\\input{sections/details}\n"),
+        ];
+        let read = |p: &str| files.iter().find(|f| f.0 == p).map(|f| f.1.to_string());
+        let got: Vec<(String, u32, String)> = outline_of(&read, "paper/main.tex").into_iter().map(|h| (h.file.replace("paper/", ""), h.line, h.path.join(" > "))).collect();
+        let want = [
+            ("main.tex", 1, ""),
+            ("intro.tex", 1, ""),
+            ("intro.tex", 2, "Introduction"),
+            ("main.tex", 5, "Introduction"),
+            ("main.tex", 6, "Results"),
+            ("main.tex", 7, "Results > KITTI zero-shot transfer"),
+            ("sections/details.tex", 1, "Results > KITTI zero-shot transfer"),
+            ("sections/details.tex", 1, "Results > KITTI zero-shot transfer > Detail"),
+            ("main.tex", 10, "Results > KITTI zero-shot transfer > Detail"),
+            ("main.tex", 10, "Discussion"),
+            ("intro.tex", 1, "Discussion"),
+            ("intro.tex", 2, "Introduction"),
+            ("main.tex", 13, "Introduction"),
+        ];
+        assert_eq!(got, want.iter().map(|w| (w.0.to_string(), w.1, w.2.to_string())).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn diffs_commits_and_the_working_tree() {
+        let dir = std::env::temp_dir().join(format!("overtree-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sec")).unwrap();
+        let repo = git2::Repository::init(&dir).unwrap();
+        let commit = |files: &[(&str, &str)]| {
+            let mut index = repo.index().unwrap();
+            for (name, text) in files {
+                fs::write(dir.join(name), text).unwrap();
+                index.add_path(Path::new(name)).unwrap();
+            }
+            index.write().unwrap();
+            let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+            let sig = git2::Signature::now("Ann", "a@b").unwrap();
+            let parent = repo.head().ok().map(|h| h.peel_to_commit().unwrap());
+            repo.commit(Some("HEAD"), &sig, &sig, "m", &tree, &parent.iter().collect::<Vec<_>>()).unwrap().to_string()
+        };
+        let a = commit(&[("main.tex", "\\section{One}\n\\input{sec/a}\n"), ("sec/a.tex", "old text\n"), ("fig.png", "1")]);
+        let b = commit(&[("sec/a.tex", "new text\n"), ("refs.bib", "@book{x}\n"), ("fig.png", "2")]);
+        let show = |d: Vec<FileDiff>| -> Vec<String> {
+            d.iter()
+                .map(|f| {
+                    let lines: Vec<String> = f.lines.iter().filter(|l| l.0 != '@').map(|l| format!("{}{}", l.0, l.3)).collect();
+                    format!("{} > {}: {}", f.old_path.as_deref().unwrap_or("-"), f.new_path.as_deref().unwrap_or("-"), lines.join("|"))
+                })
+                .collect()
+        };
+        // a new .bib, a changed .tex, then the figure that changed with them
+        assert_eq!(show(diff_tex(dir.clone(), a.clone(), b.clone()).unwrap()), ["- > refs.bib: +@book{x}", "sec/a.tex > sec/a.tex: -old text|+new text", "fig.png > fig.png: "]);
+        // the working tree: an edit not committed and a file git has never seen
+        fs::write(dir.join("sec/a.tex"), "new text\nmore\n").unwrap();
+        fs::write(dir.join("sec/b.tex"), "untracked\n").unwrap();
+        fs::remove_file(dir.join("fig.png")).unwrap();
+        assert_eq!(show(diff_tex(dir.clone(), b.clone(), "work".into()).unwrap()), ["sec/a.tex > sec/a.tex:  new text|+more", "- > sec/b.tex: +untracked", "fig.png > -: "]);
+        let heads = |rev: &str| -> Vec<String> { outline_at(&dir, rev, "main.tex").unwrap().iter().map(|h| format!("{}:{} {}", h.file, h.line, h.path.join(">"))).collect() };
+        assert_eq!(heads(&a), ["main.tex:1 ", "main.tex:1 One", "sec/a.tex:1 One", "main.tex:3 One"]);
+        assert_eq!(heads("work"), heads(&a));
+        let between = commits_between(dir.clone(), a, b.clone()).unwrap();
+        assert_eq!(between.iter().map(|c| (c.sha.as_str(), c.author.as_str())).collect::<Vec<_>>(), [(b.as_str(), "Ann")]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn searches_project_text() {
+        let dir = std::env::temp_dir().join(format!("overtree-search-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for d in ["sec", "builds", ".git", "sec/builds"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        fs::write(dir.join("main.tex"), "Intro\nThe Quick brown fox\n\\input{sec/a}\n").unwrap();
+        fs::write(dir.join("sec/a.tex"), "É quick fix, quick again\n").unwrap();
+        fs::write(dir.join("refs.bib"), "@book{quick,}\n").unwrap();
+        fs::write(dir.join("builds/o.tex"), "quick\n").unwrap();
+        fs::write(dir.join("sec/builds/o.tex"), "quick in a user's folder\n").unwrap();
+        fs::write(dir.join(".git/config"), "quick\n").unwrap();
+        fs::write(dir.join("main.aux"), "quick\n").unwrap();
+        fs::write(dir.join("fig.png"), b"quick\0\x89PNG").unwrap();
+        fs::write(dir.join("latin1.txt"), b"quick \xe9").unwrap();
+        let got: Vec<_> = search_dir(&dir, "QUICK", 500).hits.iter().map(|h| (h.file.clone(), h.line, h.col, h.hit.clone())).collect();
+        let want = [("main.tex", 2, 4, "Quick"), ("refs.bib", 1, 6, "quick"), ("sec/a.tex", 1, 2, "quick"), ("sec/builds/o.tex", 1, 0, "quick")];
+        assert_eq!(got, want.iter().map(|w| (w.0.to_string(), w.1, w.2, w.3.to_string())).collect::<Vec<_>>());
+        let h = &search_dir(&dir, "fox", 500).hits[0];
+        assert_eq!((h.before.as_str(), h.after.as_str()), ("The Quick brown ", ""));
+        // literal, not a regex; nothing for an empty query; capped with a flag
+        assert!(search_dir(&dir, "\\input{", 500).hits.len() == 1 && search_dir(&dir, "q.ick", 500).hits.is_empty());
+        assert!(search_dir(&dir, "", 500).hits.is_empty());
+        let capped = search_dir(&dir, "quick", 2);
+        assert!(capped.capped && capped.hits.len() == 2);
+        assert!(!search_dir(&dir, "quick", 4).capped);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

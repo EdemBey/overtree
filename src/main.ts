@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import cytoscape from "cytoscape";
 import { basicSetup } from "codemirror";
-import { EditorView } from "@codemirror/view";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, keymap } from "@codemirror/view";
+import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
+import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
@@ -10,14 +12,15 @@ import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
+import { foldQuery, indexPage, lines, locate, nearScore, search, words as pdfWords, type Hit as PdfHit, type PageText } from "./find";
+import { barsOf, changesOf, pageWords, textOf, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 
 type Project = { name: string; url: string; path: string; tags: string[]; seen?: string };
-type Overview = { authors: string[]; last: number; tip: string | null; new: Commit[] };
+type Overview = { authors: string[]; last: number; tip: string | null; new: Commit[]; who: string[] };
+type Check = { overview: Overview; error: string | null };
 type TexError = { file: string; line: number; message: string };
 type Commit = { sha: string; summary: string; author: string; time: number };
-type DiffLine = [string, number | null, number | null, string];
-type FileDiff = { old_path: string | null; new_path: string | null; lines: DiffLine[] };
-type Rect = { line: number; page: number; x: number; y: number; w: number; h: number; key?: string };
+type Rect = { line: number; page: number; x: number; y: number; w: number; h: number };
 type Note = {
   id: string;
   page: number;
@@ -31,8 +34,11 @@ type Note = {
   dy?: number;
   created: number;
 };
-type GitState = { branch: string; upstream: boolean; ahead: number; behind: number; changed: number };
-type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: string };
+/** Text kept marked in the PDF: where (points from the page's top-left), what it says, an optional note of the reader's.
+ * Stored beside the notes in notes.json, told apart by `kind`. */
+type Highlight = { kind: "highlight"; id: string; page: number; rects: Box[]; text: string; color: string; note?: string; created: number };
+type GitState = { branch: string; head: string; upstream: boolean; ahead: number; behind: number; changed: number };
+type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: string; quick: boolean };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -56,19 +62,109 @@ function chip(text: string, cls: string, onclick: () => void) {
   return b;
 }
 
+/** "Eliška Zeinerová" and "eliska zeinerova" are one person in filters and the graph. */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+
+const sortSel = $<HTMLSelectElement>("sort");
+try {
+  sortSel.value = localStorage.getItem("sort") ?? "recent";
+} catch {
+  // storage off: default order
+}
+sortSel.onchange = () => {
+  try {
+    localStorage.setItem("sort", sortSel.value);
+  } catch {
+    // not remembered, still applied
+  }
+  refresh().catch(oops);
+};
+let listed: Project[] = []; // the order the list shows, for drag-and-drop
+
+// drag a card anywhere but its buttons and fields: it follows the pointer, the others make room,
+// and letting go saves the order and switches to "My order". Pointer events, not HTML5
+// drag-and-drop, which the app's webview doesn't deliver here.
+$("list").addEventListener("pointerdown", (e) => {
+  const t = e.target as HTMLElement;
+  const li = t.closest<HTMLElement>(".project");
+  if (!li || e.button !== 0 || t.closest("button, input, select, textarea, a")) return;
+  const y0 = e.clientY;
+  let moving = false;
+  let grab = 0; // where on the card the pointer holds it
+  // the card rides on the pointer: its slot in the list moves, the card is drawn at the pointer
+  const follow = (y: number) => {
+    li.style.translate = "";
+    const slot = li.getBoundingClientRect().top;
+    li.style.translate = `0 ${y - grab - slot}px`;
+  };
+  const move = (m: PointerEvent) => {
+    if (!moving) {
+      if (Math.abs(m.clientY - y0) < 5) return; // a click, not a drag
+      moving = true;
+      li.setPointerCapture(e.pointerId);
+      grab = y0 - li.getBoundingClientRect().top;
+      li.classList.add("dragging");
+      document.body.classList.add("noselect"); // no text selection trailing the drag
+      window.getSelection()?.removeAllRanges();
+    }
+    // swap with a neighbour once the card's middle passes the neighbour's middle; the neighbour
+    // slides from its old place to the new one (FLIP)
+    const mid = m.clientY - grab + li.offsetHeight / 2;
+    const prev = li.previousElementSibling as HTMLElement | null;
+    const next = li.nextElementSibling as HTMLElement | null;
+    const passed = prev && mid < prev.getBoundingClientRect().top + prev.offsetHeight / 2 ? prev : next && mid > next.getBoundingClientRect().top + next.offsetHeight / 2 ? next : null;
+    if (passed) {
+      const before = passed.getBoundingClientRect().top;
+      if (passed === prev) prev.before(li);
+      else passed.after(li);
+      const shift = before - passed.getBoundingClientRect().top;
+      passed.animate([{ transform: `translateY(${shift}px)` }, { transform: "translateY(0)" }], { duration: 180, easing: "ease-out" });
+    }
+    follow(m.clientY);
+  };
+  const up = async () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    if (!moving) return;
+    document.body.classList.remove("noselect");
+    // settle into the slot, then drop the lift
+    li.classList.add("settling");
+    li.style.translate = "";
+    await new Promise((r) => setTimeout(r, 180));
+    li.classList.remove("dragging", "settling");
+    const shown = [...$("list").querySelectorAll<HTMLElement>(".project")].map((x) => x.dataset.path!);
+    // projects hidden by a filter keep their order, after the shown ones
+    const order = [...shown, ...listed.map((p) => p.path).filter((p) => !shown.includes(p))];
+    sortSel.value = "manual";
+    try {
+      localStorage.setItem("sort", "manual");
+    } catch {
+      // not remembered
+    }
+    await invoke("reorder_projects", { paths: order }).catch(oops);
+    await refresh().catch(oops);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+});
+
 function setFilter(tag: string | null) {
   tagFilter = tag;
   refresh().catch(oops);
 }
 
+let ov: Record<string, Overview> = {}; // each project's overview as last read, by path
+
 async function refresh() {
-  const [projects, ov] = await Promise.all([
-    invoke<Project[]>("list_projects"),
-    invoke<Record<string, Overview>>("overview", { fetch: false }),
-  ]);
+  const [projects, read] = await Promise.all([invoke<Project[]>("list_projects"), invoke<Record<string, Overview>>("overview")]);
+  ov = read;
   const authors = Object.fromEntries(Object.entries(ov).map(([k, o]) => [k, o.authors]));
-  projects.sort((a, b) => (ov[b.path]?.last ?? 0) - (ov[a.path]?.last ?? 0)); // most recently active first
-  const has = (p: Project, t: string) => [...(authors[p.path] ?? []), ...p.tags].some((x) => x.toLowerCase() === t.toLowerCase());
+  // "manual" keeps the config's order, which drag-and-drop writes
+  const mode = sortSel.value;
+  if (mode === "recent") projects.sort((a, b) => (ov[b.path]?.last ?? 0) - (ov[a.path]?.last ?? 0));
+  if (mode === "name") projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+  listed = projects;
+  const has = (p: Project, t: string) => [...(authors[p.path] ?? []), ...p.tags].some((x) => fold(x) === fold(t));
   const shown = projects.filter((p) => !tagFilter || has(p, tagFilter));
   $("filter").hidden = !tagFilter;
   $("ftag").textContent = tagFilter ?? "";
@@ -76,7 +172,7 @@ async function refresh() {
   $("empty").textContent = tagFilter ? "No project has this tag." : "No projects yet. Paste a git URL above to clone your first one.";
   // a chip filters the list; pressing the active one clears the filter
   const filterChip = (t: string, cls: string) => {
-    const on = tagFilter?.toLowerCase() === t.toLowerCase();
+    const on = tagFilter !== null && fold(tagFilter) === fold(t);
     const c = chip(t, cls, () => setFilter(on ? null : t));
     c.setAttribute("aria-pressed", String(on));
     return c;
@@ -85,20 +181,14 @@ async function refresh() {
     ...shown.map((p) => {
       const li = document.createElement("li");
       li.className = "card project";
-      li.innerHTML = `<span class="title"><b class="name"></b><button class="quiet rename" title="Rename (only here, not on the server)" aria-label="Rename project">✎</button></span><span class="path"></span><span class="meta"></span><span class="actions"><button class="quiet" title="Remove from this list. The files stay on disk.">Forget</button><button class="primary">Open</button></span><div class="tags"></div>`;
+      li.dataset.path = p.path;
+      li.innerHTML = `<span class="title"><b class="name"></b><button class="quiet rename" title="Rename (only here, not on the server)" aria-label="Rename project">✎</button></span><span class="path"></span><span class="meta"></span><span class="actions"><button class="quiet spin fetch" title="Check this project's server for new commits">Fetch</button><button class="quiet" title="Remove from this list. The files stay on disk.">Forget</button><button class="primary">Open</button></span><div class="tags"></div>`;
       li.querySelector(".name")!.textContent = p.name;
       li.querySelector(".path")!.textContent = p.path;
-      const o = ov[p.path];
-      const meta = li.querySelector<HTMLElement>(".meta")!;
-      if (o?.last) meta.append(`updated ${ago(o.last)}`);
-      if (o?.new.length) {
-        const who = [...new Set(o.new.map((c) => c.author))].join(", ");
-        const b = chip(`${o.new.length} new · ${who}`, "new", () => whatsNew(p, o).catch(oops));
-        b.title = "Compare what you last saw with the newest version";
-        meta.append(" ", b);
-      }
+      paintMeta(li, p);
       li.querySelector<HTMLButtonElement>(".rename")!.onclick = () => rename(li, p);
-      const [forget, openBtn] = li.querySelectorAll<HTMLButtonElement>(".actions button");
+      const [fetchBtn, forget, openBtn] = li.querySelectorAll<HTMLButtonElement>(".actions button");
+      fetchBtn.onclick = () => checkOne(p).then(() => (typingInList() ? undefined : refresh())).catch(oops);
       openBtn.onclick = () => openProject(p).catch(oops);
       forget.onclick = async () => {
         try {
@@ -134,7 +224,130 @@ async function refresh() {
       return li;
     }),
   );
-  if (!$("graph").hidden) drawGraph(projects, authors);
+  paintNews();
+  // a fixed order: sorting or dragging the list must not count as a change and re-lay the graph
+  if (!$("graph").hidden) drawGraph([...projects].sort((a, b) => a.path.localeCompare(b.path)), authors);
+}
+
+// ---- new commits: every project is fetched in the background, four at a time ----
+/** How each project's check is going, by path: waiting or running (`busy`), or why the last one failed. */
+const checks = new Map<string, { busy: boolean; error: string | null }>();
+let checkedAt = 0; // when the last round over every project ended
+const HALF_HOUR = 30 * 60_000; // a round older than this is made again when the user comes back to the list
+/** A full redraw of the list would take the tag being typed, or the card being dragged, out of the user's hands. */
+const typingInList = () => !!document.querySelector("#list input:focus, #list .dragging");
+/** A failed fetch in a few words: the token problem, or the last line git said. */
+const why = (e: string) =>
+  e.startsWith("AUTH_REQUIRED:")
+    ? e.endsWith(":rejected") ? "the server rejected the saved token" : "the server wants a token"
+    : (e.split("\n").filter(Boolean).pop() ?? e).replace(/^(fatal|error): /, "").replace(/^unable to access '[^']*': /, "");
+
+/** The line under a card's name: when the project was last edited, the commits the user hasn't seen with who made
+ * them, and why its last check failed, if it did. */
+function paintMeta(li: HTMLElement, p: Project) {
+  const o = ov[p.path];
+  const c = checks.get(p.path);
+  const meta = li.querySelector<HTMLElement>(".meta")!;
+  meta.replaceChildren();
+  if (o?.last) meta.append(`updated ${ago(o.last)}`);
+  if (o?.new.length) {
+    const b = chip(`${o.new.length} new · ${o.who.join(", ")}`, "new", () => whatsNew(p, o).catch(oops));
+    b.title = `Compare what you last saw with the newest version:\n${o.new.slice(0, 8).map((n) => `${n.author} · ${n.summary}`).join("\n")}${o.new.length > 8 ? "\n…" : ""}`;
+    const x = chip("×", "x", () => invoke("set_seen", { path: p.path, sha: o.tip }).then(refresh).catch(oops));
+    x.title = "Mark as seen";
+    x.setAttribute("aria-label", `Mark the new commits in ${p.name} as seen`);
+    const pill = el("span", "pill");
+    pill.append(b, x);
+    meta.append(pill);
+  }
+  if (c?.error) meta.append(Object.assign(el("span", "warn", `not checked: ${why(c.error)}`), { title: why(c.error) }));
+  li.querySelector<HTMLButtonElement>(".fetch")!.disabled = !!c?.busy;
+}
+
+/** The line over the list: how the check is going, which projects have commits the user hasn't seen and who made
+ * them, and how many could not be checked. */
+function paintNews() {
+  const waiting = listed.filter((p) => checks.get(p.path)?.busy).length;
+  const changed = listed.filter((p) => ov[p.path]?.new.length);
+  const failed = listed.filter((p) => checks.get(p.path)?.error);
+  const out: (string | HTMLElement)[] = [];
+  if (waiting) out.push(`Checking ${waiting} project${waiting > 1 ? "s" : ""} for new commits…`);
+  if (changed.length) out.push("New since you last looked:");
+  for (const p of changed) {
+    const o = ov[p.path];
+    const b = chip(`${p.name.length > 32 ? `${p.name.slice(0, 30).trimEnd()}…` : p.name} · ${o.who.join(", ")}`, "new", () => whatsNew(p, o).catch(oops));
+    b.title = `${p.name}: compare what you last saw with the newest version`;
+    out.push(b);
+  }
+  if (!waiting && !changed.length && checkedAt) out.push(`No new commits · checked ${new Date(checkedAt).toLocaleTimeString(undefined, { timeStyle: "short" })}`);
+  if (!waiting && failed.length) {
+    const reason = (p: Project) => why(checks.get(p.path)!.error!);
+    out.push(Object.assign(el("span", "warn", `${failed.length} not checked: ${reason(failed[0])}`), { title: failed.map((p) => `${p.name}: ${reason(p)}`).join("\n") }));
+  }
+  $("news").replaceChildren(...out);
+}
+
+/** Shows every card's check state and the line over the list again; the cards themselves stay. */
+function paintChecks() {
+  for (const li of $("list").querySelectorAll<HTMLElement>(".project")) {
+    const p = listed.find((x) => x.path === li.dataset.path);
+    if (p) paintMeta(li, p);
+  }
+  paintNews();
+}
+
+/** Fetches one project and shows what is new in it. */
+async function checkOne(p: Project) {
+  checks.set(p.path, { busy: true, error: null });
+  paintChecks();
+  let error: string | null;
+  try {
+    const c = await invoke<Check>("check_project", { path: p.path });
+    ov[p.path] = c.overview;
+    error = c.error;
+  } catch (e) {
+    error = String(e);
+  }
+  checks.set(p.path, { busy: false, error });
+  paintChecks();
+  if (error?.startsWith("AUTH_REQUIRED:")) askToken(error, () => (round ?? Promise.resolve()).then(checkAll)); // a round still running ends first
+}
+
+let round: Promise<void> | null = null;
+/** Checks every project for new commits, four at a time, in the order of the list. Each card shows its own result
+ * as it comes; the list is put in order again at the end. One round at a time. */
+function checkAll(): Promise<void> {
+  return (round ??= (async () => {
+    const btn = $<HTMLButtonElement>("fetchall");
+    btn.disabled = true;
+    try {
+      const queue = listed.filter((p) => !checks.get(p.path)?.busy);
+      for (const p of queue) checks.set(p.path, { busy: true, error: null });
+      paintChecks();
+      await Promise.all(
+        Array.from({ length: 4 }, async () => {
+          for (let p; (p = queue.shift()); ) await checkOne(p);
+        }),
+      );
+      checkedAt = Date.now();
+      if (!typingInList()) await refresh(); // the order, the authors and the graph follow the news
+      await readOverleafHistory(false);
+    } catch (e) {
+      oops(e);
+    } finally {
+      round = null;
+      btn.disabled = false;
+      paintNews();
+    }
+  })());
+}
+$("fetchall").onclick = () => checkAll();
+
+/** Back on the list: what was pulled, committed or looked at in a project shows there, and a round of checks
+ * older than half an hour is made again. */
+async function home() {
+  await refresh();
+  if (Date.now() - checkedAt > HALF_HOUR) await checkAll();
 }
 
 function ago(t: number) {
@@ -166,51 +379,214 @@ function rename(li: HTMLElement, p: Project) {
   input.select();
 }
 
+type OlVersion = { v: number; time: number; authors: string[] };
+let olVersions = new Map<string, OlVersion>();
+
+/** A Compare choice as a commit: Overleaf versions ("ol:<v>") are downloaded and committed
+ * locally on first use (cached), git commits pass through. */
+async function toCommit(value: string) {
+  const v = olVersions.get(value);
+  if (!v) return value;
+  status(`Downloading Overleaf version ${v.v}…`);
+  return invoke<string>("overleaf_version_commit", { path: project!.path, url: project!.url, v: v.v, time: v.time, authors: v.authors });
+}
+
 /** Opens the project in Compare: what the user last saw → the newest pushed version. */
 async function whatsNew(p: Project, o: Overview) {
   if (!o.tip || !p.seen) return;
   await openProject(p);
-  if (!(await enterCompare(p.seen, o.tip))) return;
-  $("runcmp").click();
+  if (!(await enterCompare(p.seen, o.tip))) return; // which compares them at once
   await invoke("set_seen", { path: p.path, sha: o.tip });
 }
 
-/** Projects as nodes; an edge wherever two projects share an author (case-insensitive). */
+/**
+ * Who wrote what with whom. Projects (squares) and their co-authors (circles) are both nodes, so a
+ * person shared by several projects pulls them together, and a frequent co-author costs one node
+ * rather than a line between every pair of their projects. Whoever is in more projects than anyone
+ * else is taken as the user: being everywhere says nothing, so they are left out, and so are the
+ * projects that then have nobody to be linked by.
+ */
+// where the user left the graph: node positions and the view, kept across changes and restarts
+type GraphPlace = { pos: Record<string, cytoscape.Position>; zoom?: number; pan?: cytoscape.Position };
+function loadPlace(): GraphPlace {
+  try {
+    return JSON.parse(localStorage.getItem("graph-place") ?? "null") ?? { pos: {} };
+  } catch {
+    return { pos: {} };
+  }
+}
+function savePlace(cy: cytoscape.Core) {
+  const pos: Record<string, cytoscape.Position> = {};
+  cy.nodes().forEach((n) => void (pos[n.id()] = { ...n.position() }));
+  try {
+    localStorage.setItem("graph-place", JSON.stringify({ pos: { ...loadPlace().pos, ...pos }, zoom: cy.zoom(), pan: cy.pan() }));
+  } catch {
+    // not remembered: the next change lays the graph out again
+  }
+}
+$("greset").onclick = () => {
+  try {
+    localStorage.removeItem("graph-place");
+  } catch {
+    // nothing kept anyway
+  }
+  graph?.scratch("key", null); // force a fresh layout
+  refresh().catch(oops);
+};
+
 function drawGraph(projects: Project[], authors: Record<string, string[]>) {
+  // one entry per person, by folded name: the spelling first seen, and the projects they are in
+  const people = new Map<string, { name: string; in: Project[] }>();
+  for (const p of projects)
+    for (const a of authors[p.path] ?? []) {
+      const who = people.get(fold(a)) ?? { name: a, in: [] };
+      people.set(fold(a), who);
+      if (!who.in.includes(p)) who.in.push(p);
+    }
+  // shortcut: "me" is a guess from the counts, and a tie leaves nobody out; match git's user.email
+  // in `overview_of` instead if the guess ever picks a co-author
+  const [top, next] = [...people.values()].sort((a, b) => b.in.length - a.in.length);
+  const me = top && top.in.length > (next?.in.length ?? 0) ? top : null;
+
+  const team = new Map<string, string[]>(); // project path → its co-authors
+  const nodes: cytoscape.ElementDefinition[] = [];
   const edges: cytoscape.ElementDefinition[] = [];
-  projects.forEach((p, i) =>
-    projects.slice(i + 1).forEach((q) => {
-      const theirs = new Set((authors[q.path] ?? []).map((a) => a.toLowerCase()));
-      const shared = (authors[p.path] ?? []).filter((a) => theirs.has(a.toLowerCase()));
-      if (shared.length)
-        edges.push({ data: { id: `${p.path}|${q.path}`, source: p.path, target: q.path, label: shared.join(", "), w: shared.length } });
-    }),
-  );
-  // the graph is a canvas, so it gets the current theme's colours from the CSS tokens
-  const css = getComputedStyle(document.documentElement);
-  const token = (name: string) => css.getPropertyValue(name).trim();
-  const font = { "font-family": "-apple-system, system-ui, sans-serif" };
-  graph?.destroy();
-  graph = cytoscape({
-    container: $("graph"),
-    elements: [...projects.map((p) => ({ data: { id: p.path, label: p.name } })), ...edges],
-    layout: { name: "cose", animate: false, nodeRepulsion: () => 8000, fit: false },
-    maxZoom: 1, // a few projects keep their natural size instead of being blown up to fill the box
-    style: [
-      { selector: "node", style: { ...font, label: "data(label)", width: 18, height: 18, "background-color": token("--accent"), color: token("--fg"), "font-size": 12, "text-valign": "bottom", "text-margin-y": 5 } },
-      {
-        selector: "edge",
-        style: { ...font, width: "mapData(w, 1, 5, 1, 6)", "line-color": token("--muted"), "line-opacity": 0.45, label: "data(label)", "font-size": 9, color: token("--muted"), "text-rotation": "autorotate", "text-background-color": token("--surface"), "text-background-opacity": 1, "text-background-padding": "2px" },
-      },
-    ],
-  });
-  // cose packs the nodes tighter than their labels are wide: spread them out, then show them all
-  graph.nodes().positions((n) => ({ x: n.position("x") * 2.2, y: n.position("y") * 2.2 }));
-  graph.fit(undefined, 40);
-  graph.on("tap", "node", (e) => {
-    const p = projects.find((x) => x.path === e.target.id());
-    if (p) openProject(p).catch(oops);
-  });
+  for (const [id, who] of people) {
+    if (who === me) continue;
+    const n = who.in.length;
+    const hint = `${who.name} · ${n} project${n > 1 ? "s" : ""}: ${who.in.map((p) => p.name).join(" · ")}`;
+    nodes.push({ classes: "person", data: { id: `@${id}`, label: who.name, n, hint } });
+    for (const p of who.in) {
+      edges.push({ data: { source: `@${id}`, target: p.path, n } });
+      team.set(p.path, [...(team.get(p.path) ?? []), who.name]);
+    }
+  }
+  for (const p of projects) {
+    const names = team.get(p.path);
+    const label = p.name.length > 44 ? `${p.name.slice(0, 42).trimEnd()}…` : p.name;
+    if (names) nodes.push({ classes: "project", data: { id: p.path, label, n: names.length, hint: `${p.name} · ${names.join(", ")}` } });
+  }
+  const solo = projects.length - team.size;
+  const out = [me && `you (${me.name})`, solo && `${solo} project${solo > 1 ? "s" : ""} with no co-authors`].filter(Boolean).join(" and ");
+  const about = nodes.length
+    ? `Squares are projects, circles are their co-authors: a shared person pulls projects together. ${out && `Left out: ${out}. `}Click a project to open it, a person to filter the list.`
+    : "Nothing to link yet: none of your projects has a co-author.";
+
+  /** Lights a node and what it is linked to, dims the rest and says who or what it is. */
+  const light = (n: cytoscape.CollectionReturnValue) => {
+    graph!.elements().removeClass("dim lit on");
+    $("ghint").textContent = n.empty() ? about : n.data("hint");
+    if (n.empty()) return;
+    const near = n.closedNeighborhood();
+    const lit = n.hasClass("project") ? near.closedNeighborhood() : near; // a project also lights the projects its people lead to
+    graph!.elements().not(lit).addClass("dim");
+    lit.addClass("lit");
+    n.addClass("on");
+  };
+  // at rest, the person the list is filtered by stays lit
+  const rest = () => light(graph!.getElementById(`@${fold(tagFilter ?? "")}`));
+
+  // the same people and projects in the same theme: keep the picture (and its zoom) the user is looking at
+  const key = JSON.stringify([nodes, edges, about, dark.matches]);
+  if (graph?.scratch("key") !== key) {
+    // the graph is a canvas, so it gets the current theme's colours from the CSS tokens
+    const css = getComputedStyle(document.documentElement);
+    const token = (name: string) => css.getPropertyValue(name).trim();
+    graph?.destroy();
+    // nodes the user has already seen keep their places; only a first draw (or Reset) lays it all out
+    const place = loadPlace();
+    const kept = nodes.filter((n) => place.pos[n.data.id!]);
+    const fresh = kept.length === 0;
+    const cy = (graph = cytoscape({
+      container: $("graph"),
+      // an unseen hub, tied to every project by a weak spring, stands where the user would be: unrelated
+      // groups gather round it as one picture instead of being stacked in rows
+      elements: [...nodes, ...edges, { data: { id: "hub" } }, ...[...team.keys()].map((target) => ({ data: { source: "hub", target } }))],
+      // cose pulls an edge shorter the shorter it already is, so the repulsion has to win at every length
+      // below the ideal one, or linked nodes end up on top of each other: √(2·repulsion·elasticity) ≥ ideal²/4.
+      // It grows with a node's links, which keeps apart the people who share many projects.
+      layout: fresh
+        ? { name: "cose", animate: false, fit: false, randomize: true, idealEdgeLength: 50, edgeElasticity: (e) => (e.data("n") ? 100 : 1500), nodeRepulsion: (n) => 4000 * (n.data("n") ?? 0) ** 1.5 }
+        : { name: "preset", fit: false, // the typings say an id, cytoscape passes the node (layout/preset.mjs)
+            positions: ((n: cytoscape.NodeSingular) => place.pos[n.id()] ?? { x: 0, y: 0 }) as unknown as cytoscape.NodePositionFunction },
+      minZoom: 0.3,
+      maxZoom: 1, // a few projects keep their natural size instead of being blown up to fill the box
+      style: [
+        { selector: "node", style: { label: "data(label)", "font-family": token("--font"), "font-size": 12, color: token("--fg"), "text-valign": "bottom", "text-margin-y": 4, "text-wrap": "wrap", "text-max-width": "130px", "text-outline-color": token("--surface"), "text-outline-width": 2 } },
+        { selector: ".project", style: { shape: "round-rectangle", width: 16, height: 16, "background-color": token("--accent"), "z-index": 1 } },
+        // the more projects a person is in, the bigger their dot and their name
+        { selector: ".person", style: { width: "mapData(n, 1, 8, 9, 26)", height: "mapData(n, 1, 8, 9, 26)", "background-color": token("--muted"), color: token("--muted"), "font-size": "mapData(n, 1, 8, 11, 20)" } },
+        { selector: ".person[n > 1]", style: { "background-color": token("--fg"), color: token("--fg"), "font-weight": 600, "z-index": (n: cytoscape.NodeSingular) => n.data("n") } },
+        { selector: "edge", style: { width: "mapData(n, 1, 8, 1, 3)", "line-color": token("--muted"), "line-opacity": 0.45 } },
+        { selector: ".up", style: { "text-valign": "top", "text-margin-y": -4 } },
+        { selector: ".crowded", style: { "text-opacity": 0 } },
+        { selector: ".lit", style: { "text-opacity": 1 } },
+        { selector: ".dim", style: { opacity: 0.12 } },
+        { selector: "edge.lit", style: { "line-color": token("--accent-fg"), "line-opacity": 0.9 } },
+        { selector: ".on", style: { "underlay-color": token("--accent-fg"), "underlay-opacity": 0.3, "underlay-padding": 5, "underlay-shape": "ellipse", "z-index": 999 } },
+      ],
+    }));
+    cy.scratch("key", key);
+    cy.getElementById("hub").remove();
+    if (fresh) {
+      // labels are wide and flat, and so is the box: a tall layout is laid on its side, then pressed down to the box's shape
+      const bb = cy.elements().boundingBox();
+      const tall = bb.h > bb.w;
+      const k = Math.max(0.65, Math.min(1, ((tall ? bb.h / bb.w : bb.w / bb.h) * cy.height()) / cy.width() || 1));
+      cy.nodes().positions((n) => {
+        const { x, y } = n.position();
+        return tall ? { x: y, y: x * k } : { x, y: y * k };
+      });
+    } else {
+      // a new node goes next to the nodes it links to (a little off, so it doesn't sit on them),
+      // a node with no placed neighbour to the right of everything; even if it lands badly
+      const old = cy.nodes().filter((n) => !!place.pos[n.id()]);
+      const right = old.boundingBox().x2 + 60;
+      let free = 0;
+      cy.nodes()
+        .filter((n) => !place.pos[n.id()])
+        .forEach((n, i) => {
+          const near = n.neighborhood("node").filter((m) => !!place.pos[m.id()]);
+          if (near.empty()) return void n.position({ x: right, y: old.boundingBox().y1 + 40 * free++ });
+          const c = (near.toArray() as cytoscape.NodeSingular[]).reduce((s, m) => ({ x: s.x + m.position("x") / near.length, y: s.y + m.position("y") / near.length }), { x: 0, y: 0 });
+          const a = (i * 2.4) % (2 * Math.PI); // spread several newcomers round the same spot
+          n.position({ x: c.x + 45 * Math.cos(a), y: c.y + 45 * Math.sin(a) });
+        });
+    }
+    // a label must not cover a node, or the label of a node that matters more (a higher z-index): it goes over
+    // its node if there is no room under it, and failing that stays hidden until the node is lit. Only the
+    // name of somebody who joins projects may lie on a project, or the busiest people would have no name.
+    const labels: cytoscape.BoundingBox12[] = [];
+    for (const n of cy.nodes().toArray().sort((a, b) => b.numericStyle("z-index") - a.numericStyle("z-index"))) {
+      const taken = [...cy.nodes(n.is(".person[n > 1]") ? ".person" : "node").map((o) => o.boundingBox({ includeLabels: false })), ...labels];
+      const label = () => n.boundingBox({ includeNodes: false, includeOverlays: false, includeUnderlays: false });
+      // 5px of overlap is halo and line spacing, not ink
+      const free = (l = label()) => !taken.some((o) => l.x1 + 5 < o.x2 && o.x1 + 5 < l.x2 && l.y1 + 5 < o.y2 && o.y1 + 5 < l.y2);
+      if (!free()) n.addClass("up");
+      if (free()) labels.push(label());
+      else n.removeClass("up").addClass("crowded");
+    }
+    if (!fresh && place.zoom && place.pan) cy.viewport({ zoom: place.zoom, pan: place.pan });
+    else cy.fit(undefined, 30);
+    savePlace(cy);
+    // remember what the user arranges: a dragged node, a zoom or a pan
+    let saving = 0;
+    const later = () => (clearTimeout(saving), (saving = window.setTimeout(() => savePlace(cy), 300)));
+    cy.on("dragfree", "node", later);
+    cy.on("viewport", later);
+    cy.on("mouseover", "node", (e) => light(e.target));
+    cy.on("mouseout", rest);
+    cy.on("tap", "node", (e) => {
+      const p = (cy.scratch("projects") as Project[]).find((x) => x.path === e.target.id());
+      const name: string = e.target.data("label");
+      if (p) {
+        rest(); // the pointer is gone by the time the user comes back
+        openProject(p).catch(oops);
+      } else setFilter(tagFilter !== null && fold(tagFilter) === fold(name) ? null : name); // like the person's chip in the list
+    });
+  }
+  graph!.scratch("projects", projects);
+  rest();
 }
 
 $("fclear").onclick = () => setFilter(null);
@@ -219,6 +595,7 @@ $("graph").addEventListener("wheel", (e) => e.ctrlKey || e.stopImmediatePropagat
 $("graphbtn").onclick = () => {
   $("graph").hidden = !$("graph").hidden;
   $("graphbtn").setAttribute("aria-pressed", String(!$("graph").hidden));
+  $("greset").hidden = $("graph").hidden;
   if ($("graph").hidden) {
     graph?.destroy();
     graph = null;
@@ -249,15 +626,22 @@ async function clone() {
   } catch (e) {
     const err = String(e);
     if (err.startsWith("AUTH_REQUIRED:")) {
-      const [host, why] = err.slice("AUTH_REQUIRED:".length).split(":");
-      $("host").textContent = host;
-      $("token").hidden = false;
+      askToken(err, () => clone().catch(oops));
       $("tok").focus();
-      say(why === "rejected" ? "Server rejected the saved token — paste a new one" : "Repository needs a token (saved locally)", true);
     } else say(`Could not clone: ${err}`, true);
   } finally {
     btn.disabled = false;
   }
+}
+
+let afterToken: () => unknown = () => {}; // what the token form tries again once the token is saved
+/** Shows the token form for the host that refused us; `err` is an `AUTH_REQUIRED:<host>:<why>` error. */
+function askToken(err: string, retry: () => unknown) {
+  const [host, reason] = err.slice("AUTH_REQUIRED:".length).split(":");
+  afterToken = retry;
+  $("host").textContent = host;
+  $("token").hidden = false;
+  say(reason === "rejected" ? "Server rejected the saved token — paste a new one" : "Repository needs a token (saved locally)", true);
 }
 
 $("pick").onclick = () => pickFolder().catch(oops);
@@ -274,12 +658,17 @@ $("token").onsubmit = async (e) => {
     return oops(err);
   }
   $<HTMLInputElement>("tok").value = "";
-  clone().catch(oops);
+  $("token").hidden = true;
+  say("");
+  afterToken();
 };
 // ---- editor + compile ----
 let project: Project | null = null;
 let file = "";
 let dirty = false;
+let base = ""; // the open file as it is on disk: the text last read from it or written to it
+let texFiles: string[] = []; // the project's .tex, .bib, .sty and .cls files
+let myName = ""; // the user's name in git, which signs their comments
 let errors: TexError[] = [];
 let pdfRun = 0; // ignore a preview render that a newer compile replaced
 const view = new EditorView({ parent: $("editor") });
@@ -344,16 +733,75 @@ function markActive() {
   }
 }
 
-async function save() {
-  if (!project || !file || !dirty) return;
-  dirty = false; // cleared first: typing during the write sets it again
-  try {
-    await invoke("write_file", { path: project.path, rel: file, content: view.state.doc.toString() });
-  } catch (e) {
-    dirty = true;
-    throw e;
-  }
+let saving: Promise<unknown> = Promise.resolve();
+let saveTimer = 0;
+/** Runs `job` once the saves and reloads before it are done: each one counts on what the last left on disk. */
+function inTurn<T>(job: () => Promise<T>) {
+  const run = saving.then(job);
+  saving = run.catch(() => {});
+  return run;
 }
+
+/** Typing is saved a second after it stops; until then the file's name in the tree carries a dot. */
+// shortcut: quitting the app within that second loses it; save from the window's close request if that ever bites
+function typed() {
+  dirty = true;
+  $("tree").classList.add("dirty");
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => save().catch(fail), 1000);
+}
+
+/** Writes the open file if something typed is waiting. A file that another program changed meanwhile (a pull in
+ * the terminal, another editor, a script) is not written over without asking. */
+const save = () =>
+  inTurn(async () => {
+    clearTimeout(saveTimer);
+    if (!project || !file || !dirty) return;
+    dirty = false; // cleared first: typing during the write sets it again
+    const [path, rel, content] = [project.path, file, view.state.doc.toString()];
+    try {
+      const mine = await invoke("write_file", { path, rel, content, base }).then(
+        () => true,
+        async (e) => {
+          if (!String(e).startsWith("CHANGED_ON_DISK")) throw e;
+          const keep = await confirm(`Another program changed ${rel} on disk while you were editing it. Keep your version and write over theirs, or load theirs and drop what you typed since your last save?`, {
+            title: "The file changed on disk",
+            okLabel: "Keep mine",
+            cancelLabel: "Load theirs",
+            kind: "warning",
+          });
+          if (keep) await invoke("write_file", { path, rel, content });
+          return keep;
+        },
+      );
+      if (mine) base = content;
+      else await reload();
+      index = null; // a label or a key may be new
+    } catch (e) {
+      dirty = true;
+      throw e;
+    } finally {
+      $("tree").classList.toggle("dirty", dirty);
+    }
+  });
+
+/** Shows the open file as it is on disk now (`text`, if already read), the cursor on the line it was on. Typing
+ * that was not saved is dropped. */
+async function reload(text?: string) {
+  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+  show(file, text ?? (await invoke<string>("read_file", { path: project!.path, rel: file })));
+  showDiagnostics();
+  jump(Math.min(line, view.state.doc.lines));
+}
+
+/** A file that changed on disk while nothing typed was waiting is shown as it is now. With unsaved typing the
+ * next save asks which version to keep. */
+const fromDisk = () =>
+  inTurn(async () => {
+    if (!project || !file || dirty) return;
+    const now = await invoke<string>("read_file", { path: project.path, rel: file });
+    if (now !== base && !dirty) await reload(now);
+  }).catch(() => {}); // a file that is gone stays in the editor as it was
 
 function showDiagnostics() {
   const doc = view.state.doc;
@@ -383,32 +831,132 @@ function showErrors(log = "") {
   );
 }
 
-async function openFile(rel: string, line?: number) {
+/** `\\cmd{…}` round each selection, which stays selected inside it. */
+const wrap = (cmd: string) => (v: EditorView) => {
+  const n = cmd.length + 2;
+  v.dispatch(
+    v.state.changeByRange((r) => ({
+      changes: [{ from: r.from, insert: `\\${cmd}{` }, { from: r.to, insert: "}" }],
+      range: EditorSelection.range(r.anchor + n, r.head + n),
+    })),
+    { userEvent: "input", scrollIntoView: true },
+  );
+  return true;
+};
+// before CodeMirror's own keys: its ⌘I selects the enclosing syntax node. ⌘/ (comment the lines out) is its own.
+const keys = Prec.high(
+  keymap.of([
+    { key: "Mod-b", run: wrap("textbf") },
+    { key: "Mod-i", run: wrap("textit") },
+    { key: "Shift-Mod-c", run: () => addComment() },
+    { key: "Alt-Mod-j", run: () => (findInPdf().catch(fail), true) },
+  ]),
+);
+
+/** A comment for the co-authors: a `%` line above the cursor's line, signed and dated. Git carries it to them and
+ * the PDF does not print it. `text` is the comment, when it is written already (a PDF note). */
+function addComment(text = "") {
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const indent = /^\s*/.exec(line.text)![0];
+  const sign = [myName, new Date().toLocaleDateString("sv")].filter(Boolean).join(", "); // "sv" writes 2026-12-21
+  const insert = `[${sign}] ${text}`.split("\n").map((l) => `${indent}% ${l}\n`).join("");
+  view.dispatch({ changes: { from: line.from, insert }, selection: { anchor: line.from + insert.length - 1 }, scrollIntoView: true, userEvent: "input" });
+  view.focus();
+  return true;
+}
+$("addcomment").onclick = () => addComment();
+
+// ---- \ref{…} offers the project's labels, \cite{…} the keys of its .bib files ----
+let index: Promise<{ labels: Completion[]; cites: Completion[] }> | null = null; // read when first asked for, dropped by every save
+
+// shortcut: every .tex and .bib file is read again after each save; keep an index per file once a project has hundreds
+async function readIndex() {
+  const path = project!.path;
+  const read = async (f: string) => (f === file ? view.state.doc.toString() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
+  const texts = await Promise.all(texFiles.filter((f) => /\.(tex|bib)$/.test(f)).map(async (f) => [f, await read(f)] as const));
+  const labels: Completion[] = [];
+  const cites: Completion[] = [];
+  for (const [f, text] of texts) {
+    if (f.endsWith(".bib")) {
+      // @article{key, … title = {…}: the key, with the title to tell it by
+      for (const m of text.matchAll(/@(?!comment|string|preamble)\w+\s*\{\s*([^,\s{}]+)\s*,([^@]*)/gi))
+        cites.push({ label: m[1], detail: /\btitle\s*=\s*[{"]+([^}"]+)/i.exec(m[2])?.[1].replace(/\s+/g, " ").slice(0, 70) ?? f });
+    } else {
+      for (const m of text.matchAll(/\\label\{([^{}]+)\}/g)) labels.push({ label: m[1], detail: f });
+      for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^{}]+)\}/g)) cites.push({ label: m[1], detail: f });
+    }
+  }
+  return { labels, cites };
+}
+
+async function complete(ctx: CompletionContext): Promise<CompletionResult | null> {
+  // \ref{…}, \eqref{…}, \cref{a,b…}; \cite{…}, \citep[p. 3]{a,b…}
+  const m = ctx.matchBefore(/\\(?:(?:eq|auto|page|name|[cCvV])?ref|[a-zA-Z]*cite[a-zA-Z]*)\*?(?:\[[^\]]*\])*\{[^{}]*$/);
+  if (!m) return null;
+  const { labels, cites } = await (index ??= readIndex());
+  const key = /[^{},\s]*$/.exec(m.text)![0]; // what is typed of this key so far
+  return { from: m.to - key.length, options: /^\\[a-zA-Z]*cite/.test(m.text) ? cites : labels, validFor: /^[^{},\s]*$/ };
+}
+
+// the line a double-click in the PDF lands on lights up for a moment
+const flashLine = StateEffect.define<number | null>();
+const flashField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(d, tr) {
+    for (const e of tr.effects) if (e.is(flashLine)) d = e.value === null ? Decoration.none : Decoration.set(Decoration.line({ class: "cm-flash" }).range(e.value));
+    return d.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+function flash(from: number) {
+  view.dispatch({ effects: flashLine.of(from) });
+  setTimeout(() => view.dispatch({ effects: flashLine.of(null) }), 1300);
+}
+
+/** Puts `text`, which is what the file `rel` holds on disk, in the editor. */
+function show(rel: string, text: string) {
+  file = rel;
+  base = text;
+  dirty = false;
+  $("tree").classList.remove("dirty");
+  markActive();
+  view.setState(
+    EditorState.create({
+      doc: text,
+      extensions: [
+        keys,
+        flashField,
+        basicSetup,
+        StreamLanguage.define(stex),
+        EditorState.languageData.of(() => [{ autocomplete: complete }]),
+        syntaxHighlighting(classHighlighter), // tok-* classes, coloured in styles.css
+        darkSlot.of(EditorView.darkTheme.of(dark.matches)),
+        lintGutter(),
+        EditorView.lineWrapping,
+        // the system's spell check underlines typos (right-click for suggestions); autocorrect stays off, it would rewrite LaTeX
+        EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.selectionSet && selectionMoved())),
+      ],
+    }),
+  );
+}
+
+/** Puts the cursor on `line`, in the middle of the view; with `len`, the `len` chars from column `col` are selected. */
+function jump(line?: number, col = 0, len = 0) {
+  if (!line || line > view.state.doc.lines) return;
+  const l = view.state.doc.line(line);
+  const pos = Math.min(l.from + col, l.to);
+  view.dispatch({ selection: { anchor: pos, head: Math.min(pos + len, l.to) }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+}
+
+async function openFile(rel: string, line?: number, col?: number, len?: number, reveal = true) {
+  if (reveal) editSplit.reveal($("editpane")); // a folded editor opens for the file the reader asked for
   if (rel !== file) {
     await save();
-    const text = await invoke<string>("read_file", { path: project!.path, rel });
-    file = rel;
-    markActive();
-    view.setState(
-      EditorState.create({
-        doc: text,
-        extensions: [
-          basicSetup,
-          StreamLanguage.define(stex),
-          syntaxHighlighting(classHighlighter), // tok-* classes, coloured in styles.css
-          darkSlot.of(EditorView.darkTheme.of(dark.matches)),
-          lintGutter(),
-          EditorView.lineWrapping,
-          EditorView.updateListener.of((u) => u.docChanged && (dirty = true)),
-        ],
-      }),
-    );
+    show(rel, await invoke<string>("read_file", { path: project!.path, rel }));
   }
   showDiagnostics();
-  if (line && line <= view.state.doc.lines) {
-    const pos = view.state.doc.line(line).from;
-    view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
-  }
+  jump(line, col, len);
   view.focus();
 }
 
@@ -416,7 +964,8 @@ async function openProject(p: Project) {
   project = p;
   file = "";
   cmpRun++;
-  for (const id of ["diff", "pa", "pb", "la", "lb", "dstat"]) $(id).replaceChildren();
+  shown = null;
+  for (const id of ["diff", "pa", "pb", "la", "lb", "dstat", "cpos"]) $(id).replaceChildren();
   errors = [];
   showErrors();
   $("pname").textContent = p.name;
@@ -424,16 +973,27 @@ async function openProject(p: Project) {
   $("pdf").replaceChildren();
   previewPdf = null;
   notesBroken = false;
-  notes = await invoke<Note[]>("load_notes", { path: p.path }).catch((e) => {
+  const saved = await invoke<(Note | Highlight)[]>("load_notes", { path: p.path }).catch((e) => {
     notesBroken = true; // never save over a file we couldn't read
     say(String(e), true);
     return [];
   });
+  const isHighlight = (n: Note | Highlight) => "kind" in n && n.kind === "highlight"; // an older notes.json has none
+  highlights = saved.filter(isHighlight) as Highlight[];
+  notes = saved.filter((n) => !isHighlight(n)) as Note[];
+  closeFinds();
+  renderMenu();
+  $("psearch").hidden = true;
+  $("psl").replaceChildren();
+  psRun++;
   $("commitform").hidden = true;
   $("gitgroup").hidden = false;
   refreshGit(true);
   const { files, main } = await invoke<{ files: string[]; main: string | null }>("list_tex", { path: p.path });
   if (!files.length) return say("No .tex files in this project", true);
+  texFiles = files;
+  index = null;
+  myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
   buildTree(files);
   engineSel.value = localStorage.getItem(engineKey()) ?? "pdflatex";
   const m = localStorage.getItem(mainKey());
@@ -442,19 +1002,32 @@ async function openProject(p: Project) {
   status("");
   $("app").hidden = true;
   $("work").hidden = false;
-  await openFile(root);
+  await openFile(root, undefined, undefined, undefined, false); // opening a project keeps the folded panes folded
+  compile().catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise
 }
 
-async function compile() {
+/** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle. */
+let workBuilt: Promise<unknown> = Promise.resolve();
+/** Builds the working tree. One build at a time: the editor's and Compare's share a folder. */
+function buildWork(args: { path: string; main: string | null; engine: string; fast: boolean }) {
+  const b = workBuilt.then(() => invoke<Build>("compile", args));
+  workBuilt = b.catch(() => {});
+  return b;
+}
+
+async function compile(full = false) {
   const p = project;
   if (!p) return;
   const main = localStorage.getItem(mainKey())!;
-  $<HTMLButtonElement>("compile").disabled = true;
-  status(`Compiling ${main}…`);
+  const btns = [$<HTMLButtonElement>("compile"), $<HTMLButtonElement>("fullbuild")];
+  btns.forEach((x) => (x.disabled = true));
+  status(full ? `Full build of ${main}…` : `Compiling ${main}…`);
   const t = performance.now();
+  let texSecs = "";
   try {
     await save();
-    const b = await invoke<Build>("compile", { path: p.path, main, engine: engineSel.value });
+    const b = await buildWork({ path: p.path, main, engine: engineSel.value, fast: !full });
+    texSecs = ((performance.now() - t) / 1000).toFixed(1);
     if (p !== project) return; // the user left for another project during the build
     errors = b.errors;
     showErrors(b.log);
@@ -462,22 +1035,23 @@ async function compile() {
     // WebKit won't draw a PDF inside a frame, so the preview uses pdf.js like Compare
     const r = ++pdfRun;
     if (b.pdf) {
-      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf, [], "");
+      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf);
       if (r === pdfRun) {
         previewPdf = b.pdf;
         await reanchorNotes(b.pdf).catch(() => {}); // keep notes where they were if SyncTeX fails
+        await reanchorHighlights().catch(() => {});
         drawNotes();
       }
     }
-    const secs = ((performance.now() - t) / 1000).toFixed(1);
+    const shown = ((performance.now() - t) / 1000 - Number(texSecs)).toFixed(1);
     const failed = errors.length > 0 || !b.pdf || !!b.log; // a failed build can still leave an older PDF behind
-    const what = errors.length ? plural(errors.length) : failed ? "Build failed" : "Compiled";
-    status(b.cached ? "Showing the cached PDF of this commit" : `${what} · ${secs}s`, failed);
+    const what = errors.length ? plural(errors.length) : failed ? "Build failed" : b.quick ? "Quick pass (refs may lag — Full for final)" : "Compiled";
+    status(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
   } catch (e) {
     const err = String(e);
-    status(err.startsWith("cannot run latexmk") ? `${err} — is TeX (MacTeX) installed?` : err, true);
+    status(err.startsWith("cannot run") ? `${err} — is TeX (MacTeX) installed?` : err, true);
   } finally {
-    $<HTMLButtonElement>("compile").disabled = false;
+    btns.forEach((x) => (x.disabled = false));
   }
 }
 
@@ -486,13 +1060,16 @@ $("setmain").onclick = () => {
   setMain(file);
   status(`${file} is now the main file`);
 };
-$("compile").onclick = compile;
+$("compile").onclick = () => compile();
+$("fullbuild").onclick = () => compile(true);
 $("back").onclick = async () => {
   await save().catch((e) => say(`Could not save ${file}: ${e}`, true)); // on the home screen, where it is still visible
   showCompare(false);
+  cmpRun++; // a build still running has nowhere to show its result
   $("work").hidden = true;
   $("app").hidden = false;
   project = null;
+  home().catch(oops);
 };
 // ⌘↵ runs the screen's main action and ⌘S saves, wherever the focus is. Capturing keeps the key
 // from CodeMirror, whose own ⌘↵ inserts a blank line.
@@ -505,7 +1082,7 @@ window.addEventListener(
     e.preventDefault();
     e.stopPropagation();
     if (key === "s") save().then(() => status(`Saved ${file}`), fail);
-    else $($("cmp").hidden ? "compile" : "runcmp").click();
+    else $($("cmp").hidden ? (e.shiftKey ? "fullbuild" : "compile") : "runcmp").click();
   },
   true,
 );
@@ -520,6 +1097,12 @@ pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 const va = $<HTMLSelectElement>("va");
 const vb = $<HTMLSelectElement>("vb");
 let cmpRun = 0; // ignore results of a comparison the user already replaced
+let headSha = ""; // the checked-out commit, as of entering Compare
+
+/** The comparison on screen: the changes in reading order, each with its card in the list; `cur`
+ * is the change being read (-1: none yet), `built` says which PDFs (old, new) are shown. */
+type Shown = { run: number; path: string; a: string; b: string; changes: Change[]; cards: HTMLElement[]; cur: number; built: [boolean, boolean] };
+let shown: Shown | null = null;
 
 function showCompare(on: boolean) {
   $("work").classList.toggle("comparing", on); // styles.css swaps the toolbar's controls on this class
@@ -535,18 +1118,37 @@ $("cmpbtn").onclick = () => ($("cmp").hidden ? enterCompare() : showCompare(fals
 async function enterCompare(a?: string, b?: string) {
   try {
     await save();
-    const commits = await invoke<Commit[]>("list_commits", { path: project!.path });
-    if (commits.length < 2) return (status("Need at least two commits to compare", true), false);
-    const opts = () =>
-      commits.map((c) => {
-        const d = new Date(c.time * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    const p = project!;
+    // Overleaf's own history: the git bridge exports a project's past as one commit, so for most
+    // Overleaf projects these versions are the only history there is
+    const [commits, versions, git] = await Promise.all([
+      invoke<Commit[]>("list_commits", { path: p.path }),
+      invoke<OlVersion[]>("overleaf_versions", { url: p.url }).catch(() => [] as OlVersion[]),
+      invoke<GitState>("git_state", { path: p.path }),
+    ]);
+    olVersions = new Map(versions.map((v) => [`ol:${v.v}`, v]));
+    headSha = git.head;
+    // what is not committed yet is a version too, the newest one
+    const dirty = git.changed > 0 && /^[0-9a-f]{40}$/.test(git.head);
+    if (commits.length + versions.length + Number(dirty) < 2) return (status("Need at least two versions to compare", true), false);
+    const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    // one timeline: git commits and Overleaf versions interleaved, newest first, so days that
+    // only exist in Overleaf's history (edited on the site, pulled later) sit where they belong
+    const timeline = [
+      ...commits.map((c) => {
         const s = c.summary.length > 60 ? `${c.summary.slice(0, 60)}…` : c.summary; // keeps the menu a sane width
-        return new Option(`${d} · ${c.author} · ${s} (${c.sha.slice(0, 7)})`, c.sha);
-      });
+        return { time: c.time, label: `${when(c.time)} · ${c.author} · ${s} (${c.sha.slice(0, 7)})`, value: c.sha };
+      }),
+      ...versions.map((v) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` })),
+    ].sort((x, y) => y.time - x.time);
+    const opts = () => timeline.map((t) => new Option(t.label, t.value));
     va.replaceChildren(...opts());
-    vb.replaceChildren(...opts());
-    va.selectedIndex = 1;
-    vb.selectedIndex = 0;
+    vb.replaceChildren(...(dirty ? [new Option(`Working tree · ${git.changed} file${git.changed > 1 ? "s" : ""} not committed`, "work")] : []), ...opts());
+    // default: what is not committed yet against the last commit; with nothing uncommitted, the
+    // two newest versions of whichever history has more than one
+    const pool = commits.length >= 2 ? commits.map((c) => c.sha) : versions.map((v) => `ol:${v.v}`);
+    if (dirty && !a && !b) [a, b] = [git.head, "work"];
+    else [vb.value, va.value] = [pool[0], pool[1] ?? pool[0]];
     // a commit older than the list's window still has to be selectable
     for (const [sel, sha] of [[va, a], [vb, b]] as const) {
       if (!sha) continue;
@@ -554,6 +1156,7 @@ async function enterCompare(a?: string, b?: string) {
       sel.value = sha;
     }
     showCompare(true);
+    autoCompare();
     return true;
   } catch (e) {
     fail(e);
@@ -561,331 +1164,534 @@ async function enterCompare(a?: string, b?: string) {
   }
 }
 
-function renderDiff(files: FileDiff[]) {
-  lineWords.del.clear();
-  lineWords.add.clear();
-  const out: HTMLElement[] = [];
-  if (!files.length) out.push(Object.assign(document.createElement("h4"), { textContent: "No .tex changes" }));
-  for (const f of files) {
-    const name = f.old_path === f.new_path ? f.new_path : `${f.old_path ?? "∅"} → ${f.new_path ?? "∅"}`;
-    out.push(Object.assign(document.createElement("h4"), { textContent: name }));
-    // split into hunks; inside each, a run of - lines followed by a run of + lines is one change
-    let hunk: { del: string[]; add: string[] } = { del: [], add: [] };
-    let dels: Line[] = [];
-    let adds: Line[] = [];
-    const pair = () => {
-      for (let i = 0; i < Math.min(dels.length, adds.length); i++) wordDiff(dels[i], adds[i]);
-      dels = [];
-      adds = [];
-    };
-    for (const [o, ol, nl, text] of f.lines) {
-      if (o === "@") (pair(), (hunk = { del: [], add: [] }));
-      else if (o !== "-" && o !== "+") pair();
-      else if (o === "-" && adds.length) pair();
-      const cls = { "+": "add", "-": "del", "@": "hunk" }[o] ?? "";
-      const div = Object.assign(document.createElement("div"), { className: cls, textContent: `${o === "@" ? "" : o} ${text}` });
-      if (o === "-") (dels.push({ div, text, key: `${f.old_path}:${ol}` }), hunk.del.push(`${f.old_path}:${ol}`));
-      if (o === "+") (adds.push({ div, text, key: `${f.new_path}:${nl}` }), hunk.add.push(`${f.new_path}:${nl}`));
-      const h = hunk;
-      div.onclick = () => jumpTo(h);
-      div.title = "Show this change in both PDFs";
-      out.push(div);
-    }
-    pair();
-  }
-  $("diff").replaceChildren(...out);
-  const count = (o: string) => files.reduce((n, f) => n + f.lines.filter((l) => l[0] === o).length, 0);
-  $("dstat").textContent = `+${count("+")} −${count("-")}`;
-}
+let busy = false; // a build is running: it cannot be stopped, and two builds of one version would share a folder
+let again = false; // other versions were picked meanwhile
 
-/** Marks the words that differ between a removed line and the added line that replaced it. */
-type Line = { div: HTMLElement; text: string; key: string };
-type Tokens = [string, boolean][];
-/** Word-level diff of each paired line, by its SyncTeX key, for marking the words in the PDFs. */
-const lineWords = { del: new Map<string, Tokens>(), add: new Map<string, Tokens>() };
-
-function wordDiff(a: Line, b: Line) {
-  const x = a.text.split(/(\s+)/);
-  const y = b.text.split(/(\s+)/);
-  if (x.length * y.length > 4e6) return; // huge paragraphs: keep the whole-line colour
-  // LCS table over tokens, filled from the end so the walk below goes forwards
-  const w = y.length + 1;
-  const t = new Uint16Array((x.length + 1) * w);
-  for (let i = x.length - 1; i >= 0; i--)
-    for (let j = y.length - 1; j >= 0; j--)
-      t[i * w + j] = x[i] === y[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
-  const ka: [string, boolean][] = [];
-  const kb: [string, boolean][] = [];
-  let i = 0;
-  let j = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) (ka.push([x[i++], false]), kb.push([y[j++], false]));
-    else if (j < y.length && (i === x.length || t[i * w + j + 1] >= t[(i + 1) * w + j])) kb.push([y[j++], true]);
-    else ka.push([x[i++], true]);
-  }
-  const fill = (div: HTMLElement, sign: string, parts: [string, boolean][]) =>
-    div.replaceChildren(`${sign} `, ...parts.map(([s, changed]) => (changed && s.trim() ? Object.assign(document.createElement("mark"), { textContent: s }) : s)));
-  fill(a.div, "-", ka);
-  fill(b.div, "+", kb);
-  lineWords.del.set(a.key, ka);
-  lineWords.add.set(b.key, kb);
-}
-
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-
-/** The words of source tokens as they would print: LaTeX commands and braces dropped. */
-function sourceWords(tokens: Tokens) {
-  const out: { norm: string; changed: boolean }[] = [];
-  for (const [t, changed] of tokens)
-    for (const w of t.replace(/\\[a-zA-Z]+\*?/g, " ").replace(/[{}[\]$~^_&]/g, " ").split(/\s+/)) {
-      const n = norm(w);
-      if (n) out.push({ norm: n, changed });
-    }
-  return out;
-}
-
-type Box = { x: number; y: number; w: number; h: number };
-type TextContent = Awaited<ReturnType<pdfjs.PDFPageProxy["getTextContent"]>>;
-
-/** Printed words inside `boxes` (PDF points, top-left origin), in reading order, each with one
- * rectangle per printed line. A word hyphenated across lines is joined back together. */
-function pdfWordsIn(tc: TextContent, vp1: pdfjs.PageViewport, boxes: Box[]) {
-  type Ch = { c: string; x: number; y: number; w: number; h: number; base: number };
-  const chars: Ch[] = [];
-  const space = () => chars.length && chars[chars.length - 1].c !== " " && chars.push({ c: " ", x: 0, y: 0, w: 0, h: 0, base: 0 });
-  let prev: { end: number; base: number } | null = null;
-  for (const it of tc.items) {
-    if (!("str" in it) || !it.str) continue;
-    const [, , c, d, e, f] = it.transform;
-    const fs = Math.hypot(c, d) || it.height;
-    const [x0, base] = vp1.convertToViewportPoint(e, f);
-    const top = base - fs * 0.8;
-    const inside = boxes.some((b) => base >= b.y - 1 && base <= b.y + b.h + 1 && x0 <= b.x + b.w + 1 && x0 + it.width >= b.x - 1);
-    if (!inside) {
-      space();
-      prev = null;
-      continue;
-    }
-    if (prev) {
-      const newLine = Math.abs(base - prev.base) > fs * 0.3;
-      const last = chars[chars.length - 1]?.c;
-      if (newLine ? last !== "-" : x0 - prev.end > fs * 0.15) space(); // "detec-" + "tor" stays one word
-    }
-    const cs = [...it.str];
-    const per = it.width / cs.length; // shortcut: equal character widths; exact enough for highlighting
-    cs.forEach((ch, k) => chars.push({ c: /\s/.test(ch) ? " " : ch, x: x0 + k * per, y: top, w: per, h: fs, base }));
-    prev = { end: x0 + it.width, base };
-  }
-  const words: { norm: string; rects: Box[] }[] = [];
-  let cur: Ch[] = [];
-  const flush = () => {
-    const n = norm(cur.map((c) => c.c).join(""));
-    if (n) {
-      const rects: Box[] = [];
-      for (const ch of cur) {
-        const r = rects[rects.length - 1];
-        if (r && Math.abs(r.y - ch.y) < 1) r.w = ch.x + ch.w - r.x;
-        else rects.push({ x: ch.x, y: ch.y, w: ch.w, h: ch.h });
-      }
-      words.push({ norm: n, rects });
-    }
-    cur = [];
-  };
-  for (const ch of chars) ch.c === " " ? flush() : cur.push(ch);
-  flush();
-  return words;
-}
-
-/** Rectangles of the printed words that the word diff marks as changed: printed words are lined up
- * with the source words (LCS); a printed word with no partner, e.g. in a footnote, counts if
- * the changed source words contain it. */
-function changedWordRects(tc: TextContent, vp1: pdfjs.PageViewport, boxes: Box[], tokens: Tokens) {
-  const p = pdfWordsIn(tc, vp1, boxes);
-  const s = sourceWords(tokens);
-  if (p.length * s.length > 4e6) return [];
-  const w = s.length + 1;
-  const t = new Uint16Array((p.length + 1) * w);
-  for (let i = p.length - 1; i >= 0; i--)
-    for (let j = s.length - 1; j >= 0; j--)
-      t[i * w + j] = p[i].norm === s[j].norm ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
-  const changedSet = new Set(s.filter((x) => x.changed).map((x) => x.norm));
-  const out: Box[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < p.length) {
-    if (j < s.length && p[i].norm === s[j].norm) {
-      if (s[j].changed) out.push(...p[i].rects);
-      i++, j++;
-    } else if (j < s.length && t[i * w + j + 1] >= t[(i + 1) * w + j]) j++;
-    else {
-      if (changedSet.has(p[i].norm)) out.push(...p[i].rects);
-      i++;
-    }
-  }
-  return out;
-}
-
-/** Scrolls each PDF to the first highlighted box of this change and flashes it. */
-function jumpTo(h: { del: string[]; add: string[] }) {
-  for (const [col, keys] of [[$("pa"), h.del], [$("pb"), h.add]] as const) {
-    for (const k of keys) {
-      const sel = `.mark[data-key="${CSS.escape(k)}"]`;
-      const m = col.querySelector<HTMLElement>(sel);
-      if (!m) continue;
-      m.scrollIntoView({ block: "center", behavior: "smooth" });
-      col.querySelectorAll<HTMLElement>(sel).forEach((e) => {
-        e.classList.remove("flash");
-        void e.offsetWidth; // restart the animation
-        e.classList.add("flash");
-      });
-      break;
-    }
-  }
-}
-
-/** Draws every page of `pdf` into `col` and lays the SyncTeX boxes over it. */
-async function renderPdf(current: () => boolean, col: HTMLElement, pdf: string, rects: Rect[], cls: string, words?: Map<string, Tokens>) {
-  const data = await invoke<ArrayBuffer>("read_pdf", { path: project!.path, pdf });
-  const task = pdfjs.getDocument({ data: new Uint8Array(data) });
-  const doc = await task.promise;
-  const pages: HTMLElement[] = [];
-  const dpr = window.devicePixelRatio || 1;
-  // shortcut: renders all pages up front; switch to lazy rendering if long theses feel slow
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const scale = (col.clientWidth - 16) / page.getViewport({ scale: 1 }).width;
-    const vp = page.getViewport({ scale });
-    const canvas = document.createElement("canvas");
-    canvas.width = vp.width * dpr;
-    canvas.height = vp.height * dpr;
-    canvas.style.width = `${vp.width}px`;
-    canvas.style.height = `${vp.height}px`;
-    await page.render({ canvas, viewport: page.getViewport({ scale: scale * dpr }) }).promise;
-    const div = document.createElement("div");
-    div.className = "page";
-    div.dataset.page = String(i);
-    div.dataset.scale = String(scale);
-    div.style.width = `${vp.width}px`;
-    div.append(canvas);
-    const here = rects.filter((r) => r.page === i);
-    const place = (m: HTMLElement, r: Box) =>
-      Object.assign(m.style, { left: `${r.x * scale}px`, top: `${r.y * scale}px`, width: `${r.w * scale}px`, height: `${r.h * scale}px` });
-    for (const r of here) {
-      const m = document.createElement("div");
-      m.className = `mark ${cls}`;
-      if (r.key) m.dataset.key = r.key;
-      place(m, r);
-      div.append(m);
-    }
-    const keyed = [...new Set(here.map((r) => r.key).filter((k): k is string => !!k && !!words?.has(k)))];
-    if (keyed.length) {
-      try {
-        const tc = await page.getTextContent();
-        const vp1 = page.getViewport({ scale: 1 });
-        for (const k of keyed) {
-          const found = changedWordRects(tc, vp1, here.filter((r) => r.key === k), words!.get(k)!);
-          for (const b of found) {
-            const m = document.createElement("div");
-            m.className = `wmark ${cls}`;
-            place(m, b);
-            div.append(m);
-          }
-          // the line's box fades only when its changed words were found and marked
-          if (found.length) div.querySelectorAll(`.mark[data-key="${CSS.escape(k)}"]`).forEach((e) => e.classList.add("soft"));
-        }
-      } catch {
-        // no text layer for this page: the whole-line boxes still show the change
-      }
-    }
-    pages.push(div);
-  }
-  await task.destroy(); // frees the worker side; pages stay drawn on the canvases
-  if (!current()) return;
-  const top = col.scrollTop; // keep the reader's place across recompiles
-  col.replaceChildren(...pages);
-  col.scrollTop = top;
-}
-
-/** Builds (or takes from cache) one version, finds its changed lines in the PDF, shows it. */
-async function showVersion(run: number, col: HTMLElement, sha: string, files: FileDiff[], side: "-" | "+") {
-  const note = (t: string, busy = false) =>
-    col.replaceChildren(Object.assign(document.createElement("div"), { className: busy ? "note busy" : "note", textContent: t }));
-  note(`Building ${sha.slice(0, 7)}…`, true);
-  const path = project!.path;
-  const b = await invoke<Build>("build_version", {
-    path,
-    sha,
-    main: localStorage.getItem(mainKey()),
-    engine: engineSel.value,
-  });
-  if (run !== cmpRun) return;
-  if (!b.pdf) return note(`${sha.slice(0, 7)} did not build:\n${b.errors.map((e) => `${e.file}:${e.line}: ${e.message}`).join("\n") || b.log}`);
-  const rects: Rect[] = [];
-  for (const f of files) {
-    const file = side === "-" ? f.old_path : f.new_path;
-    const lines = f.lines.filter((l) => l[0] === side).map((l) => (side === "-" ? l[1] : l[2])!);
-    if (file && lines.length)
-      for (const r of await invoke<Rect[]>("synctex_boxes", { path, pdf: b.pdf, file, lines })) rects.push({ ...r, key: `${file}:${r.line}` });
-  }
-  if (run !== cmpRun) return;
-  await renderPdf(() => run === cmpRun, col, b.pdf, rects, side === "-" ? "del" : "add", side === "-" ? lineWords.del : lineWords.add);
-}
-
-$("runcmp").onclick = async () => {
-  const [a, b] = [va.value, vb.value];
-  if (a === b) return status("Pick two different versions", true);
-  const run = ++cmpRun;
+/** Runs one comparison job at a time; versions picked meanwhile are compared when it ends. */
+async function alone(job: () => Promise<void>) {
+  if (busy) return void ((again = true), status("The running build has to finish first; then this choice is compared"));
+  busy = true;
   const btn = $<HTMLButtonElement>("runcmp");
-  btn.disabled = true; // two builds of one sha would share .cache/wt/<sha>
-  $("la").textContent = va.selectedOptions[0].text;
-  $("lb").textContent = vb.selectedOptions[0].text;
+  btn.disabled = true;
   try {
-    const files = await invoke<FileDiff[]>("diff_tex", { path: project!.path, a, b });
-    renderDiff(files);
-    status("Building both versions…");
-    const res = await Promise.allSettled([showVersion(run, $("pa"), a, files, "-"), showVersion(run, $("pb"), b, files, "+")]);
-    if (run !== cmpRun) return;
-    const bad = res.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
-    if (bad) fail(bad.reason);
-    else status("");
+    await job();
   } catch (e) {
     fail(e);
   } finally {
     btn.disabled = false;
+    busy = false;
+    if (again) ((again = false), autoCompare());
   }
+}
+
+/** Compares as soon as two versions are picked, unless that would download an Overleaf version
+ * (the site allows 30 downloads an hour): those wait for the Compare button. */
+function autoCompare() {
+  if ($("cmp").hidden) return;
+  if (olVersions.has(va.value) || olVersions.has(vb.value)) return status("Press Compare to fetch the Overleaf version and compare");
+  compare();
+}
+va.onchange = vb.onchange = autoCompare;
+$("runcmp").onclick = () => compare();
+
+const secs = (t: number) => `${((performance.now() - t) / 1000).toFixed(1)}s`;
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
+
+/** Lists what changed between the picked versions at once, then builds the new version (and
+ * the old one, if its PDF is switched on) and marks the changes in it. */
+const compare = () =>
+  alone(async () => {
+    if (va.value === vb.value) return status("Pick two different versions", true);
+    const run = ++cmpRun;
+    const p = project!;
+    const t0 = performance.now();
+    $("la").textContent = va.selectedOptions[0].text;
+    $("lb").textContent = vb.selectedOptions[0].text;
+    const picked = [va.value, vb.value];
+    const [a, b] = await Promise.all(picked.map(toCommit));
+    const fetched = picked.some((v) => olVersions.has(v)) ? `Overleaf download ${secs(t0)} · ` : "";
+    if (run !== cmpRun) return;
+    const [files, outline, who] = await Promise.all([
+      invoke<FileDiff[]>("diff_tex", { path: p.path, a, b }),
+      invoke<Heading[]>("outline", { path: p.path, rev: b, main: localStorage.getItem(`main:${p.path}`) }).catch(() => [] as Heading[]), // without it the changes are still listed, by file
+      whoBetween(p.path, picked, a, b).catch(() => ""),
+    ]);
+    if (run !== cmpRun) return;
+    const { changes, reflowed } = changesOf(files.filter((f) => f.lines.length), outline);
+    // the same two versions again: stay at the change being read
+    const cur = shown && shown.path === p.path && shown.a === a && shown.b === b ? Math.min(shown.cur, changes.length - 1) : -1;
+    const s: Shown = (shown = { run, path: p.path, a, b, changes, cards: [], cur, built: [false, false] });
+    listChanges(s, files.filter((f) => !f.lines.length), reflowed, who);
+    if (!oldOn) $("pa").replaceChildren(); // the old PDF of the comparison before this one
+    status(`${changes.length} change${changes.length === 1 ? "" : "s"} · building…`);
+    const res = await Promise.allSettled([showSide(s, 1), ...(oldOn ? [showSide(s, 0)] : [])]);
+    if (run !== cmpRun) return;
+    const bad = res.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+    if (bad) return fail(bad.reason);
+    const [n, o] = res.map((r) => (r.status === "fulfilled" ? r.value : ""));
+    status(`${fetched}${o ? `Old: ${o} — ` : ""}New: ${n} — total ${secs(t0)}`);
+  });
+
+/** Who worked between the two versions, in a line: the authors of the commits (or Overleaf
+ * versions) the new one has and the old one lacks. */
+async function whoBetween(path: string, picked: string[], a: string, b: string) {
+  const [x, y] = picked.map((v) => olVersions.get(v));
+  const names = (all: string[]) => [...new Set(all.filter(Boolean))].join(", ") || "?";
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  if (x && y) {
+    const vs = [...olVersions.values()].filter((v) => v.v > x.v && v.v <= y.v);
+    return vs.length ? `${count(vs.length, "Overleaf version")} by ${names(vs.flatMap((v) => v.authors))}` : "";
+  }
+  if (x || y) return ""; // a commit against an Overleaf version: they share no history to walk
+  const cs = await invoke<Commit[]>("commits_between", { path, a, b: b === "work" ? headSha : b });
+  return [cs.length ? `${count(cs.length, "commit")} by ${names(cs.map((c) => c.author))}` : "", b === "work" ? "edits not committed yet" : ""].filter(Boolean).join(" + ");
+}
+
+/** How many words a change adds and removes. */
+const counts = (c: Change) => c.runs.reduce(([add, del], r) => [add + wordsIn(c.b, r.b0, r.b1), del + wordsIn(c.a, r.a0, r.a1)], [0, 0]);
+function plusMinus(add: number, del: number) {
+  const s = el("span", "cnt");
+  if (add) s.append(el("b", "plus", `+${add}`));
+  if (del) s.append(el("b", "minus", `−${del}`));
+  return s;
+}
+/** Source text short enough for a tooltip. */
+const clip = (s: string) => (s.length > 200 ? `${s.slice(0, 150)} … ${s.slice(-40)}` : s);
+
+/** A change as the list shows it: the new text with the removed words struck through and the
+ * added ones marked, kept words only as far as they give the place. */
+function changeCard(c: Change, n: number) {
+  const card = el("div", `chg${c.runs.every((r) => r.a1 === r.a0) ? " add" : c.runs.every((r) => r.b1 === r.b0) ? " del" : ""}`);
+  card.dataset.c = String(n);
+  const meta = el("div", "meta");
+  if (c.newFile) {
+    const src = el("button", "quiet src", `line ${c.at[1]}`);
+    src.title = "Open this place in the editor (the line is the new version's)";
+    src.onclick = (e) => {
+      e.stopPropagation();
+      showCompare(false);
+      openFile(c.newFile!, c.at[1]).catch(fail);
+    };
+    meta.append(src);
+  }
+  meta.append(plusMinus(...(counts(c) as [number, number])), el("span", "out", "not in the PDF"));
+  const text = el("p");
+  const put = (kind: "" | "del" | "ins", toks: Tok[], from: number, to: number, head: number, tail: number) => {
+    if (to <= from) return;
+    const s = to - from <= head + tail + 4 ? textOf(toks, from, to) : [head && textOf(toks, from, from + head), "…", tail && textOf(toks, to - tail, to)].filter(Boolean).join(" ");
+    text.append(toks[from].sp && text.hasChildNodes() ? " " : "", kind ? el(kind, "", s) : s);
+  };
+  let j = 0;
+  c.runs.forEach((r, k) => {
+    put("", c.b, j, r.b0, k ? 8 : 0, 8);
+    put("del", c.a, r.a0, r.a1, 45, 12);
+    put("ins", c.b, r.b0, r.b1, 45, 12);
+    j = r.b1;
+  });
+  put("", c.b, j, c.b.length, 8, 0);
+  card.append(meta, text);
+  card.onclick = () => select(n, $("diff"));
+  return card;
+}
+
+/** Fills the Changes pane: who worked between the versions, what each part of the document
+ * gained and lost, then every change under its heading. */
+function listChanges(s: Shown, others: FileDiff[], reflowed: number, who: string) {
+  const out: HTMLElement[] = [];
+  const parts = new Map<string, { add: number; del: number; first: number }>();
+  let [adds, dels, group] = [0, 0, ""];
+  s.changes.forEach((c, n) => {
+    const [add, del] = counts(c);
+    [adds, dels] = [adds + add, dels + del];
+    const file = c.newFile ?? c.oldFile!;
+    const part = c.section[0] ?? file;
+    const g = parts.get(part) ?? parts.set(part, { add: 0, del: 0, first: n }).get(part)!;
+    [g.add, g.del] = [g.add + add, g.del + del];
+    const where = !c.oldFile ? `${file} · new file` : !c.newFile ? `${file} · removed` : c.oldFile === c.newFile ? file : `${c.oldFile} → ${c.newFile}`;
+    const key = `${c.section.join(" › ")}\n${where}`;
+    if (key !== group) {
+      group = key;
+      const h = el("h4", "", c.section.join(" › "));
+      h.append(el("span", "", where));
+      out.push(h);
+    }
+    out.push((s.cards[n] = changeCard(c, n)));
+  });
+  const top: HTMLElement[] = [];
+  if (who) top.push(el("p", "who", `Between these versions: ${who}`));
+  if (parts.size > 1) {
+    const sum = el("div", "sum");
+    for (const [name, g] of parts) {
+      const row = el("button", "quiet srow");
+      row.append(el("span", "", name), plusMinus(g.add, g.del));
+      row.title = "Go to the first change here";
+      row.onclick = () => select(g.first);
+      sum.append(row);
+    }
+    top.push(sum);
+  }
+  if (reflowed) top.push(el("p", "who", `${reflowed} more stretch${reflowed === 1 ? "" : "es"} of lines only wrapped differently: no word changed`));
+  if (!s.changes.length) top.push(el("p", "who", others.length || reflowed ? "No words changed in the text." : "The text of these two versions is the same."));
+  if (others.length) out.push(el("h4", "", "Other files"));
+  // shortcut: the first 200 other files; a list that long is a moved folder, not something to read
+  for (const f of others.slice(0, 200)) out.push(el("p", "other", !f.old_path ? `${f.new_path} · new` : !f.new_path ? `${f.old_path} · removed` : f.old_path === f.new_path ? `${f.new_path} · changed` : `${f.old_path} → ${f.new_path}`));
+  $("diff").replaceChildren(...top, ...out);
+  $("diff").scrollTop = 0;
+  $("dstat").replaceChildren(`${s.changes.length} · `, plusMinus(adds, dels));
+  $("cpos").textContent = s.changes.length ? `${s.cur < 0 ? "–" : s.cur + 1} / ${s.changes.length}` : "";
+  s.cards[s.cur]?.classList.add("on");
+  s.cards[s.cur]?.scrollIntoView({ block: "nearest" });
+}
+
+/** Lights change `n`'s marks in a PDF column and, with `scroll`, shows the first of them. */
+function reveal(col: HTMLElement, n: number, scroll = true) {
+  const marks = col.querySelectorAll<HTMLElement>(`[data-c="${n}"]`);
+  marks.forEach((m) => {
+    m.classList.remove("flash");
+    void m.offsetWidth; // restart the animation
+    m.classList.add("on", "flash");
+  });
+  const m = marks[0];
+  if (!scroll || !m) return;
+  // a mark taller than the view is shown from its top; a far one at once, since every page
+  // scrolled past would be drawn on the way
+  const far = Math.abs(m.getBoundingClientRect().top - col.getBoundingClientRect().top) > col.clientHeight * 3;
+  m.scrollIntoView({ block: m.offsetHeight > col.clientHeight * 0.7 ? "start" : "center", behavior: far ? "auto" : "smooth" });
+}
+
+/** Makes change `n` the one being read: lights its card and its marks, and scrolls every view
+ * to it except `from`, where the user picked it. */
+function select(n: number, from?: HTMLElement) {
+  const s = shown;
+  if (!s?.changes.length) return;
+  s.cur = n = Math.max(0, Math.min(s.changes.length - 1, n));
+  $("cpos").textContent = `${n + 1} / ${s.changes.length}`;
+  $("cmp").querySelectorAll(".on").forEach((e) => e.classList.remove("on"));
+  s.cards[n].classList.add("on");
+  if (from !== $("diff")) s.cards[n].scrollIntoView({ block: "nearest" });
+  for (const col of [$("pb"), $("pa")]) reveal(col, n, from !== col);
+}
+$("cprev").onclick = () => shown && select(shown.cur - 1);
+$("cnext").onclick = () => shown && select(shown.cur + 1);
+for (const col of [$("pa"), $("pb")])
+  col.addEventListener("click", (e) => {
+    const m = (e.target as HTMLElement).closest<HTMLElement>("[data-c]");
+    if (m) select(Number(m.dataset.c), col);
+  });
+// J and K (or N and P) step through the changes; by key position, so any keyboard layout works
+window.addEventListener("keydown", (e) => {
+  if ($("work").hidden || $("cmp").hidden || !shown || e.metaKey || e.ctrlKey || e.altKey) return;
+  if ((e.target as HTMLElement).closest?.("input, select, textarea")) return;
+  const step = ({ KeyJ: 1, KeyN: 1, KeyK: -1, KeyP: -1 } as Record<string, number>)[e.code];
+  if (!step) return;
+  e.preventDefault();
+  select(shown.cur + step);
+});
+
+// the old version's PDF is built and shown only on request: building it is half of the waiting
+let oldOn = false;
+try {
+  oldOn = localStorage.getItem("cmp:old") === "1";
+} catch {
+  // storage off: the new version alone
+}
+function showOld(on: boolean) {
+  oldOn = on;
+  $("oldbtn").setAttribute("aria-pressed", String(on));
+  $("oldpane").hidden = !on;
+}
+showOld(oldOn);
+$("oldbtn").onclick = () => {
+  showOld(!oldOn);
+  try {
+    localStorage.setItem("cmp:old", oldOn ? "1" : "0");
+  } catch {
+    // not remembered
+  }
+  cmpSplit.restore(); // the widths kept for this number of panes
+  refitPdfs();
+  const s = shown;
+  if (oldOn && s && !s.built[0]) alone(async () => status(`Old: ${await showSide(s, 0)}`));
 };
 
-refresh()
-  .then(async () => {
-    say("Checking for co-authors' changes…");
-    await invoke("overview", { fetch: true }); // fetches every project in parallel
-    say("");
-    await refresh();
-  })
-  .catch(oops);
+const glyphs = new Map<string, number>();
+const ruler = document.createElement("canvas").getContext("2d")!;
+/** A character's width in the browser's stand-in for a PDF font, as a fraction of the font size. */
+function glyph(family: string, ch: string) {
+  const k = `${family}\n${ch}`;
+  let w = glyphs.get(k);
+  if (w === undefined) {
+    ruler.font = `100px ${family}`;
+    glyphs.set(k, (w = ruler.measureText(ch).width / 100));
+  }
+  return w;
+}
+
+/** What `renderPdf` draws on a version's pages (`side` 0: old, 1: new): a bar beside every
+ * changed stretch at once, and, when a page comes on screen and its text is read, a tint on the
+ * changed words and a caret where the other version has words this one lacks. `owner` says which
+ * changes a looked-up line belongs to. */
+function marker(s: Shown, side: 0 | 1, spans: Span[], owner: Map<string, number[]>): Deco {
+  const pages = new Map<number, Map<number, Span[]>>(); // page → change → where it is printed
+  const real = new Set<number>(); // changes with a line that prints something
+  const first = new Map<number, Span>();
+  for (const sp of spans)
+    for (const n of owner.get(`${sp.file}:${sp.line}`) ?? []) {
+      const page = pages.get(sp.page) ?? pages.set(sp.page, new Map()).get(sp.page)!;
+      (page.get(n) ?? page.set(n, []).get(n)!).push(sp);
+      if (!sp.near) real.add(n);
+      if (!first.has(n)) first.set(n, sp);
+    }
+  if (side) s.cards.forEach((card, n) => card.classList.toggle("nopdf", !first.has(n)));
+  const brief = (c: Change) => {
+    const del = clip(c.runs.map((r) => textOf(c.a, r.a0, r.a1)).filter(Boolean).join(" … "));
+    const ins = clip(c.runs.map((r) => textOf(c.b, r.b0, r.b1)).filter(Boolean).join(" … "));
+    return [del && `− ${del}`, ins && `+ ${ins}`].filter(Boolean).join("\n");
+  };
+  return (i, div) => {
+    const here = pages.get(i);
+    if (!here) return;
+    const layer = el("div", `marks ${side ? "add" : "del"}`);
+    div.append(layer);
+    const mark = (cls: string, n: number, b: Box, title: string) => {
+      const m = el("div", n === s.cur ? `${cls} on` : cls);
+      m.dataset.c = String(n);
+      m.title = title;
+      Object.assign(m.style, at(b));
+      layer.append(m);
+    };
+    const texts: [number, Span[]][] = [];
+    for (const [n, sp] of here) {
+      const c = s.changes[n];
+      if (!(side ? c.add : c.del).length) {
+        // this version has nothing of the change: a pointer at where the other one has it
+        if (first.get(n) === sp[0]) mark("gone", n, { x: sp[0].bx - 11, y: sp[0].y, w: 0, h: sp[0].h }, brief(c));
+        continue;
+      }
+      // a change that prints nothing itself (a label, a comment) is shown next to where it is
+      const printed = real.has(n) ? sp.filter((x) => !x.near) : sp;
+      for (const b of barsOf(printed)) mark(real.has(n) ? "cbar" : "cbar near", n, { x: b.x - 7, y: b.y, w: 2.5, h: b.h }, brief(c));
+      const words = printed.filter((x) => !x.near && !x.solid);
+      if (words.length) texts.push([n, words]);
+    }
+    if (!texts.length) return;
+    return async (page) => {
+      const tc = await page.getTextContent();
+      const vp = page.getViewport({ scale: 1 });
+      const words = pageWords(tc.items, (f) => tc.styles[f]?.fontFamily ?? "serif", (x, y) => vp.convertToViewportPoint(x, y), glyph);
+      for (const [n, sp] of texts) {
+        const c = s.changes[n];
+        const toks = side ? c.b : c.a;
+        // shortcut: a run of more than 80 words keeps the bar and gets no tint (a painted page
+        // says less than the bar), and a change with more than 20 gaps no carets; raise if
+        // long rewrites need them
+        const big = c.runs.map((r) => wordsIn(toks, side ? r.b0 : r.a0, side ? r.b1 : r.a1) > 80);
+        const gaps = c.runs.filter((r) => (side ? r.b1 === r.b0 : r.a1 === r.a0)).length <= 20;
+        if (big.every(Boolean) && !gaps) continue;
+        const m = wordMarks(words, sp, toks, c.runs, side);
+        // what the other version has in this place
+        const there = (run: number) => clip(side ? textOf(c.a, c.runs[run].a0, c.runs[run].a1) : textOf(c.b, c.runs[run].b0, c.runs[run].b1));
+        for (const t of m.tints) if (!big[t.run]) mark("tint", n, t.box, there(t.run) ? `${side ? "was" : "now"}: ${there(t.run)}` : side ? "added" : "removed");
+        if (gaps) for (const g of m.gaps) mark("gap", n, { x: g.x, y: g.y, w: 0, h: g.h }, `${side ? "removed" : "added"}: ${there(g.run)}`);
+      }
+    };
+  };
+}
+
+/** One page of a drawn PDF: `w`×`h` points at scale 1, `scale` pixels per point now, `shown` the scale its canvas was drawn at. */
+type PageRec = { div: HTMLElement; page: pdfjs.PDFPageProxy; w: number; h: number; scale: number; shown: number; ver: number; task?: ReturnType<pdfjs.PDFPageProxy["render"]>; later?: ReturnType<NonNullable<Deco>>; first: boolean };
+const pdfDocs = new Map<HTMLElement, { task: ReturnType<typeof pdfjs.getDocument>; doc: pdfjs.PDFDocumentProxy; io: IntersectionObserver; zoom: number; recs: PageRec[] }>();
+const zooms = new Map<HTMLElement, number>(); // per PDF column, 1 = fit the column's width
+/** Adds to a page (number, its element) what is known before it is drawn; may return what to add once it is
+ * drawn. Positions are in points times the page's `--s` (see `at`), so a zoom moves them with no redrawing. */
+type Deco = (page: number, div: HTMLElement) => ((page: pdfjs.PDFPageProxy) => Promise<void>) | undefined;
+
+/** The style that puts an element on a page at `b`, in points from its top-left. The page's `--s` is the pixels per point. */
+const at = (b: Partial<Box>) => Object.fromEntries(Object.entries({ left: b.x, top: b.y, width: b.w, height: b.h }).filter(([, v]) => v !== undefined).map(([k, v]) => [k, `calc(${v} * var(--s) * 1px)`]));
+
+function fitPage(r: PageRec, scale: number) {
+  r.scale = scale;
+  r.div.dataset.scale = String(scale);
+  r.div.style.setProperty("--s", String(scale));
+  r.div.style.width = `${r.w * scale}px`;
+  r.div.style.height = `${r.h * scale}px`;
+}
+
+/** Lays out every page of `pdf` in `col` at once as sized placeholders, with `deco`'s marks on
+ * them, and draws a page only when it scrolls near the view: a 175-page thesis shows up as fast
+ * as a 2-page note. */
+async function renderPdf(current: () => boolean, col: HTMLElement, pdf: string, deco?: Deco) {
+  const data = await invoke<ArrayBuffer>("read_pdf", { path: project!.path, pdf });
+  const task = pdfjs.getDocument({ data: new Uint8Array(data) });
+  const doc = await task.promise;
+  const recs: PageRec[] = [];
+  const zoom = zooms.get(col) ?? 1;
+  const width = Math.max(col.clientWidth - 16, 300) * zoom; // a hidden column has no width yet
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const vp = page.getViewport({ scale: 1 });
+    const div = document.createElement("div");
+    div.className = "page";
+    div.dataset.page = String(i);
+    const r: PageRec = { div, page, w: vp.width, h: vp.height, scale: 0, shown: 0, ver: 0, first: true };
+    fitPage(r, width / vp.width);
+    r.later = deco?.(i, div);
+    recs.push(r);
+  }
+  if (!current()) return void (zoomAnchor.delete(col), task.destroy()); // the place kept for this drawing is not the next one's
+  const old = pdfDocs.get(col);
+  const [top, left] = [col.scrollTop, col.scrollLeft];
+  const wrap = document.createElement("div");
+  wrap.className = "pages"; // one box to scale during a zoom gesture
+  wrap.append(...recs.map((r) => r.div));
+  col.replaceChildren(wrap);
+  // keep the reader's place: where the anchor says, after a recompile the same scroll offset
+  if (!keepAnchor(col)) [col.scrollTop, col.scrollLeft] = [top, left];
+  if (old) (old.io.disconnect(), old.task.destroy()); // its drawn canvases are gone with the old pages
+  const byDiv = new Map(recs.map((r) => [r.div as Element, r]));
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const r = byDiv.get(e.target);
+        if (r && e.isIntersecting && r.shown !== r.scale) drawPage(r).catch(() => {}); // a page that fails to draw stays blank, the rest still work
+      }
+    },
+    { root: col, rootMargin: "1500px 0px" },
+  );
+  recs.forEach((r) => io.observe(r.div));
+  pdfDocs.set(col, { task, doc, io, zoom, recs });
+  findRefresh(col);
+}
+
+/** Draws a page at its current scale. The canvas is made off the page and swapped in when it is done, so what was
+ * there (stretched, if the scale changed) is never blank in between. The text layer and `later` come once. */
+async function drawPage(r: PageRec) {
+  const [scale, ver] = [r.scale, ++r.ver];
+  const dpr = window.devicePixelRatio || 1;
+  const canvas = document.createElement("canvas");
+  canvas.width = r.w * scale * dpr;
+  canvas.height = r.h * scale * dpr;
+  r.task?.cancel(); // an older drawing of this page that nobody waits for
+  const t = r.page.render({ canvas, viewport: r.page.getViewport({ scale: scale * dpr }) });
+  r.task = t;
+  await t.promise.catch(() => {}); // cancelled by a newer drawing
+  if (r.ver !== ver) return;
+  const was = r.div.querySelector(":scope > canvas");
+  if (was) was.replaceWith(canvas);
+  else r.div.prepend(canvas); // under the marks and note pins
+  r.shown = scale;
+  if (!r.first) return;
+  r.first = false;
+  try {
+    // selectable text, in the page's own units: it follows `--s` and is never laid out again
+    const layer = el("div", "textLayer");
+    canvas.after(layer);
+    await new pdfjs.TextLayer({ textContentSource: r.page.streamTextContent(), container: layer, viewport: r.page.getViewport({ scale: 1 }) }).render();
+    layer.append(el("div", "endOfContent"));
+  } catch {
+    // a page whose text cannot be read is still drawn
+  }
+  await r.later?.(r.page); // a page whose text cannot be read keeps the marks it has
+}
+
+/** Sets every page of `col` to the column's width times its zoom, in place: nothing is loaded or built again. The
+ * drawn canvases stay and stretch; the pages near the view are drawn again at the new size, the far ones when
+ * they come near. Where the reader was (`zoomAnchor`, if set) stays under their eyes. */
+function rescale(col: HTMLElement) {
+  const d = pdfDocs.get(col);
+  const wrap = col.querySelector<HTMLElement>(".pages");
+  if (!d || !wrap) return;
+  d.zoom = zooms.get(col) ?? 1;
+  const width = Math.max(col.clientWidth - 16, 300) * d.zoom;
+  for (const r of d.recs) {
+    fitPage(r, width / r.w);
+    d.io.unobserve(r.div); // observing again says who is near now
+    d.io.observe(r.div);
+  }
+  wrap.style.transform = wrap.style.transformOrigin = ""; // the gesture's stand-in scaling ends where the real one begins
+  keepAnchor(col);
+}
+
+/** Builds one version (or takes its PDF from the cache), finds the changes in it and shows it;
+ * returns how long each step took, for the status line. */
+async function showSide(s: Shown, side: 0 | 1): Promise<string> {
+  const col = side ? $("pb") : $("pa");
+  const rev = side ? s.b : s.a;
+  const name = rev === "work" ? "the working tree" : rev.slice(0, 7);
+  const note = (t: string, busy = false) => col.replaceChildren(el("div", busy ? "note busy" : "note", t));
+  let t = performance.now();
+  note(`Building ${name}…`, true);
+  const args = { path: s.path, main: localStorage.getItem(`main:${s.path}`), engine: engineSel.value };
+  // the working tree is built where the editor builds it, a commit in a folder of its own
+  const b = rev === "work" ? await buildWork({ ...args, fast: false }) : await invoke<Build>("build_version", { ...args, sha: rev });
+  // a past version may have had errors of its own: shown anyway, as Overleaf would
+  const built = `${b.cached ? "cached" : "build"} ${secs(t)}${b.errors.length ? ` (${plural(b.errors.length)} in that version)` : ""}`;
+  if (s.run !== cmpRun) return "";
+  if (!b.pdf) {
+    note(`${name} did not build:\n${b.errors.map((e) => `${e.file}:${e.line}: ${e.message}`).join("\n") || b.log}`);
+    return `${built}, failed`;
+  }
+  note(`${b.cached ? "Cached PDF" : "Built"} · finding the changes in it…`, true);
+  t = performance.now();
+  // the lines to find: those the change has in this version, or the line next to it when it
+  // has none here; and which changes each line is looked up for
+  const want: [string, number[]][] = [];
+  const owner = new Map<string, number[]>();
+  s.changes.forEach((c, n) => {
+    const file = side ? c.newFile : c.oldFile;
+    if (!file) return;
+    let f = want.findIndex((w) => w[0] === file);
+    if (f < 0) f = want.push([file, []]) - 1;
+    const lines = side ? c.add : c.del;
+    for (const l of lines.length ? lines : [c.at[side]]) {
+      const k = `${f}:${l}`;
+      if (!owner.has(k)) (owner.set(k, []), want[f][1].push(l));
+      owner.get(k)!.push(n);
+    }
+  });
+  let spans: Span[] = [];
+  let found = "";
+  try {
+    spans = await invoke<Span[]>("synctex_spans", { path: s.path, pdf: b.pdf, want });
+    found = `marks ${secs(t)}`;
+  } catch (e) {
+    found = `no marks (${e})`; // the PDF is still worth showing
+  }
+  if (s.run !== cmpRun) return "";
+  t = performance.now();
+  await renderPdf(() => s.run === cmpRun, col, b.pdf, marker(s, side, spans, owner));
+  if (s.run !== cmpRun) return "";
+  s.built[side] = true;
+  if (s.cur < 0) select(0);
+  else reveal(col, s.cur);
+  return `${built} · ${found} · show ${secs(t)}`;
+}
+
+refresh().then(checkAll).catch(oops);
 
 // ---- personal notes on the PDF preview (saved in <project>/.overtree/notes.json) ----
 let notes: Note[] = [];
+let highlights: Highlight[] = [];
 let previewPdf: string | null = null;
 
 let notesBroken = false;
 
 async function saveNotes() {
   if (notesBroken) throw new Error("notes.json could not be read, so new notes are not saved");
-  await invoke("save_notes", { path: project!.path, notes });
+  await invoke("save_notes", { path: project!.path, notes: [...notes, ...highlights] });
 }
 
 function drawNotes() {
   document.querySelector(".notepop")?.remove();
+  drawHighlights();
   for (const page of $("pdf").querySelectorAll<HTMLElement>(".page")) {
     page.querySelectorAll(".pin").forEach((e) => e.remove());
     const i = Number(page.dataset.page);
-    const sc = Number(page.dataset.scale);
     for (const n of notes.filter((n) => n.page === i)) {
       const b = document.createElement("button");
       b.className = "pin";
-      b.style.left = `${n.x * sc}px`;
-      b.style.top = `${n.y * sc}px`;
+      b.dataset.id = n.id;
+      Object.assign(b.style, at({ x: n.x, y: n.y })); // in points: a zoom moves it with no redrawing
       b.title = n.text;
       b.setAttribute("aria-label", `Note: ${n.text || "empty"}`);
       b.onclick = (e) => (e.stopPropagation(), openNote(n, page));
@@ -897,13 +1703,12 @@ function drawNotes() {
 /** Popover editor for one note, inside its page. Empty text on Done deletes the note. */
 function openNote(n: Note, page: HTMLElement) {
   document.querySelector(".notepop")?.remove();
-  const sc = Number(page.dataset.scale);
   const pop = document.createElement("div");
   pop.className = "notepop";
-  pop.style.left = `${Math.min(n.x * sc, page.clientWidth - 260)}px`;
-  pop.style.top = `${n.y * sc + 18}px`;
+  pop.style.left = `min(calc(${n.x} * var(--s) * 1px), calc(100% - 330px))`;
+  pop.style.top = `calc(${n.y} * var(--s) * 1px + 18px)`;
   pop.innerHTML = `<textarea rows="4" aria-label="Note text" placeholder="Your note (only on this computer)"></textarea>
-    <div class="row"><button class="src quiet"></button><span class="sp"></span><button class="del quiet">Delete</button><button class="ok primary">Done</button></div>`;
+    <div class="row"><button class="src quiet"></button><span class="sp"></span><button class="send quiet" title="Put this note in the source as a comment above that line, for your co-authors: they get it when you push. The note itself goes.">To source</button><button class="del quiet">Delete</button><button class="ok primary">Done</button></div>`;
   const ta = pop.querySelector("textarea")!;
   ta.value = n.text;
   const src = pop.querySelector<HTMLButtonElement>(".src")!;
@@ -917,6 +1722,18 @@ function openNote(n: Note, page: HTMLElement) {
     drawNotes();
     await saveNotes().catch(fail);
   };
+  const send = pop.querySelector<HTMLButtonElement>(".send")!;
+  send.hidden = !n.file;
+  send.onclick = async () => {
+    if (!ta.value.trim()) return ta.focus();
+    try {
+      await openFile(n.file!, n.line);
+      addComment(ta.value.trim());
+      await close(false);
+    } catch (e) {
+      fail(e);
+    }
+  };
   pop.querySelector<HTMLButtonElement>(".ok")!.onclick = () => close(true);
   pop.querySelector<HTMLButtonElement>(".del")!.onclick = () => close(false);
   ta.onkeydown = (e) => {
@@ -927,17 +1744,14 @@ function openNote(n: Note, page: HTMLElement) {
   ta.focus();
 }
 
-$("pdf").addEventListener("dblclick", (e) => {
-  const page = (e.target as HTMLElement).closest<HTMLElement>(".page");
-  if (!page || !previewPdf || !project) return;
-  const r = page.getBoundingClientRect();
-  const sc = Number(page.dataset.scale);
-  const n: Note = { id: crypto.randomUUID(), page: Number(page.dataset.page), x: (e.clientX - r.left) / sc, y: (e.clientY - r.top) / sc, text: "", created: Date.now() };
+/** A note at (`x`, `y`) points of `page`, open for typing. */
+function newNote(page: HTMLElement, x: number, y: number) {
+  const n: Note = { id: crypto.randomUUID(), page: Number(page.dataset.page), x, y, text: "", created: Date.now() };
   notes.push(n);
   drawNotes();
   openNote(n, page);
   // which source line is under the note, so the note can jump there later
-  invoke<[string, number] | null>("synctex_edit", { path: project.path, pdf: previewPdf, page: n.page, x: n.x, y: n.y })
+  invoke<[string, number] | null>("synctex_edit", { path: project!.path, pdf: previewPdf, page: n.page, x: n.x, y: n.y })
     .then(async (hit) => {
       if (!hit) return;
       [n.file, n.line] = hit;
@@ -947,10 +1761,508 @@ $("pdf").addEventListener("dblclick", (e) => {
       if (near) [n.k, n.dy] = [boxes.indexOf(near), n.y - near.y];
       const src = document.querySelector<HTMLButtonElement>(".notepop .src");
       if (src) (src.hidden = false), (src.textContent = `${n.file}:${n.line}`);
+      const send = document.querySelector<HTMLButtonElement>(".notepop .send");
+      if (send) send.hidden = false;
       if (n.text) saveNotes().catch(fail);
     })
     .catch(() => {});
+}
+
+const isWholeAt = (t: string, i: number, w: string) => !/[\p{L}\p{N}]/u.test(t[i - 1] ?? "") && !/[\p{L}\p{N}]/u.test(t[i + w.length] ?? "") && t.slice(i, i + w.length).toLowerCase() === w.toLowerCase();
+/** Where in `text` the word sits that the reader double-clicked: whole words before parts of words, the same case
+ * before any case, and of several the one nearest to `at` (0..1 across the printed line). -1: not there. */
+function pickWord(text: string, word: string, at: number, ctx: [string[], string[]] = [[], []]) {
+  const isWord = (c?: string) => !!c && /[\p{L}\p{N}]/u.test(c);
+  const find = (hay: string, w: string, whole: boolean) => {
+    const out: number[] = [];
+    for (let i = hay.indexOf(w); i >= 0; i = hay.indexOf(w, i + 1)) if (!whole || (!isWord(hay[i - 1]) && !isWord(hay[i + w.length]))) out.push(i);
+    return out;
+  };
+  const [low, lw] = [text.toLowerCase(), word.toLowerCase()];
+  const found = [find(text, word, true), find(low, lw, true), find(text, word, false), find(low, lw, false)].find((f) => f.length);
+  if (!found) return -1;
+  const mid = (i: number) => Math.abs(i + word.length / 2 - at * text.length);
+  // the printed words around it decide first: a source line is often a whole paragraph, so `at` alone guesses wrong
+  const src = (t: string) => words(t.replace(/\\[a-zA-Z]+/g, " "));
+  const score = (i: number) => nearScore(src(text.slice(Math.max(0, i - 300), i)), ctx[0], true) + nearScore(src(text.slice(i + word.length, i + word.length + 300)), ctx[1], false);
+  return found.reduce((best, i) => (score(i) - score(best) || mid(best) - mid(i)) > 0 ? i : best);
+}
+
+const CTX = 8;
+const words = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** The printed words just before and just after the selected one, read from the page's text layer. Ranges, not
+ * offsets: WebKit's double-click may put the selection's ends on elements rather than inside text. */
+function printedContext(range: Range, layer: Element): [string[], string[]] {
+  const side = (from: [Node, number], to: [Node, number]) => {
+    const r = document.createRange();
+    r.setStart(...from);
+    r.setEnd(...to);
+    const f = r.cloneContents();
+    const leaves = [...f.querySelectorAll("span")].filter((x) => !x.querySelector("span"));
+    return words(leaves.length ? leaves.map((x) => x.textContent).join(" ") : (f.textContent ?? ""));
+  };
+  return [side([layer, 0], [range.startContainer, range.startOffset]).slice(-CTX), side([range.endContainer, range.endOffset], [layer, layer.childNodes.length]).slice(0, CTX)];
+}
+
+// double-click a word: its place in the source, the same way ⌘-click finds it. ⌥-double-click leaves a note instead.
+$("pdf").addEventListener("dblclick", (e) => {
+  const page = (e.target as HTMLElement).closest<HTMLElement>(".page");
+  if (!page || !previewPdf || !project) return;
+  const sel = getSelection();
+  const range = sel?.rangeCount && sel.anchorNode && $("pdf").contains(sel.anchorNode) ? sel.getRangeAt(0) : null; // the double click selected the word
+  const word = range?.toString().trim() ?? "";
+  // how far along its printed line the word is: of several equal words in the source line, the one about there
+  let at = 0.5;
+  let ctx: [string[], string[]] = [[], []];
+  const layer = page.querySelector(":scope > .textLayer");
+  if (range && layer && word) {
+    const w = range.getBoundingClientRect();
+    const same = [...layer.querySelectorAll("span:not(.markedContent)")].map((x) => x.getBoundingClientRect()).filter((q) => q.width > 0 && Math.abs(q.top + q.height / 2 - (w.top + w.height / 2)) < w.height * 0.4);
+    const [l, r] = [Math.min(...same.map((q) => q.left)), Math.max(...same.map((q) => q.right))];
+    if (r > l) at = Math.min(1, Math.max(0, ((w.left + w.right) / 2 - l) / (r - l)));
+    ctx = printedContext(range, layer);
+  }
+  sel?.removeAllRanges();
+  selbar.hidden = true;
+  const r = page.getBoundingClientRect();
+  const sc = Number(page.dataset.scale);
+  const [x, y] = [(e.clientX - r.left) / sc, (e.clientY - r.top) / sc];
+  if (e.altKey) return newNote(page, x, y);
+  sourceAt(Number(page.dataset.page), x, y, word.replace(/^\d+(?=\p{L})|(?<=\p{L})\d+$/gu, ""))
+    .then(async (hit) => {
+      if (!hit) return status("No source line for this spot: TeX made this part itself");
+      await openFile(hit[0], hit[1]);
+      const line = view.state.doc.line(Math.min(hit[1], view.state.doc.lines));
+      // a footnote mark sticks to its word in the PDF's text ("simulator2", "2CARLA"), and the source has no such digits;
+      // a word that really ends in digits (YOLO26) is found as it is first
+      let w = word;
+      let col = w ? pickWord(line.text, w, at, ctx) : -1;
+      const bare = word.replace(/^\d+(?=\p{L})|(?<=\p{L})\d+$/gu, "");
+      if (bare !== word && (col < 0 || !isWholeAt(line.text, col, w))) [w, col] = [bare, pickWord(line.text, bare, at, ctx)];
+      if (col >= 0) jump(line.number, col, w.length);
+      flash(line.from);
+    })
+    .catch(fail);
 });
+
+/** The source line printed at (x, y) of the preview. SyncTeX (LuaTeX's especially) answers line 0 or a wrong line
+ * for some spots, a footnote's first words or a footnote mark, so the line is asked for at several spots along the
+ * printed line; the answer whose source line holds `word` wins, else the commonest. */
+async function sourceAt(page: number, x: number, y: number, word = ""): Promise<[string, number] | null> {
+  const pdf = previewPdf!;
+  const xs = [0, -12, 12, -30, 30, -60, 60, -120, 120].map((d) => x + d).filter((v) => v > 0);
+  const got = await Promise.all(xs.map((px) => invoke<[string, number] | null>("synctex_edit", { path: project!.path, pdf, page, x: px, y }).catch(() => null)));
+  const count = new Map<string, { hit: [string, number]; n: number; first: number }>();
+  got.forEach((h, k) => {
+    if (!h || h[1] < 1 || !texFiles.includes(h[0])) return;
+    const key = `${h[0]}:${h[1]}`;
+    const c = count.get(key) ?? { hit: h, n: 0, first: k };
+    c.n++;
+    count.set(key, c);
+  });
+  const ranked = [...count.values()].sort((a, b) => b.n - a.n || a.first - b.first);
+  if (word && ranked.length > 1) {
+    const re = new RegExp(`(^|[^\\p{L}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu");
+    for (const c of ranked) {
+      const text = c.hit[0] === file ? view.state.doc.toString() : await invoke<string>("read_file", { path: project!.path, rel: c.hit[0] }).catch(() => "");
+      if (re.test(text.split("\n")[c.hit[1] - 1] ?? "")) return c.hit;
+    }
+  }
+  return ranked[0]?.hit ?? null;
+}
+
+// ⌘-click in the preview opens the source of what was clicked
+$("pdf").addEventListener("click", (e) => {
+  const page = (e.target as HTMLElement).closest<HTMLElement>(".page");
+  if (!(e.metaKey || e.ctrlKey) || !page || !previewPdf || !project) return;
+  const r = page.getBoundingClientRect();
+  const sc = Number(page.dataset.scale);
+  sourceAt(Number(page.dataset.page), (e.clientX - r.left) / sc, (e.clientY - r.top) / sc)
+    // the table of contents and the like come from files TeX wrote itself
+    .then((hit) => (hit ? openFile(...hit) : status("No source line for this spot: TeX made this part itself")))
+    .catch(fail);
+});
+
+// ---- highlights: select text in the preview, keep it marked ----
+const selbar = $("selbar");
+
+/** The user's selection when it is text of the edit view's PDF. */
+function pdfSelection() {
+  const sel = getSelection();
+  const [a, f] = [sel?.anchorNode, sel?.focusNode];
+  const ok = sel && !sel.isCollapsed && sel.rangeCount && a && f && $("pdf").contains(a) && $("pdf").contains(f) && !$("work").hidden && !$("edit").hidden;
+  return ok ? sel.getRangeAt(0) : null;
+}
+
+/** The little "Highlight" button, by the end of the selection, once the mouse is up. */
+function offerHighlight() {
+  const range = pdfSelection();
+  const last = range && [...range.getClientRects()].filter((r) => r.width >= 1 && r.height >= 1).pop();
+  selbar.hidden = !last;
+  if (!last) return;
+  selbar.style.left = `${Math.max(8, Math.min(last.right, innerWidth - 260))}px`;
+  selbar.style.top = `${Math.min(last.bottom + 6, innerHeight - 48)}px`;
+}
+document.addEventListener("pointerup", () => setTimeout(offerHighlight));
+document.addEventListener("selectionchange", () => getSelection()?.isCollapsed && (selbar.hidden = true));
+$("pdf").addEventListener("scroll", () => (selbar.hidden = true), { passive: true });
+selbar.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the selection
+$("hlbtn").onclick = () => highlightSelection();
+// a note where the selection starts, open for typing
+$("notebtn").onclick = () => {
+  const range = pdfSelection();
+  const first = range && [...range.getClientRects()].find((r) => r.width >= 1 && r.height >= 1);
+  const page = first && document.elementFromPoint(first.left + 1, first.top + first.height / 2)?.closest<HTMLElement>(".page");
+  if (!first || !page || !previewPdf) return;
+  const [pr, sc] = [page.getBoundingClientRect(), Number(page.dataset.scale)];
+  getSelection()?.removeAllRanges();
+  selbar.hidden = true;
+  newNote(page, (first.left - pr.left) / sc, (first.top - pr.top) / sc);
+};
+// pdf.js's trick: while the mouse is down, the end of the text layer covers the page, so that dragging over the gaps
+// between lines keeps the selection going instead of jumping
+document.addEventListener("pointerdown", (e) => (e.target as Element).closest?.(".textLayer")?.classList.add("selecting"));
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => document.querySelectorAll(".textLayer.selecting").forEach((l) => l.classList.remove("selecting")));
+
+/** Keeps the selected text of the PDF marked: one highlight per page it touches. */
+function highlightSelection() {
+  const range = pdfSelection();
+  if (!range) return false;
+  const made: Highlight[] = [];
+  for (const page of $("pdf").querySelectorAll<HTMLElement>(".page")) {
+    const layer = page.querySelector<HTMLElement>(":scope > .textLayer");
+    if (!layer || !range.intersectsNode(layer)) continue;
+    const part = document.createRange(); // the part of the selection on this page
+    part.selectNodeContents(layer);
+    if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+    if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+    const [pr, sc] = [page.getBoundingClientRect(), Number(page.dataset.scale)];
+    const boxes = [...part.getClientRects()].filter((r) => r.width >= 1 && r.height >= 1 && r.height < pr.height / 2).map((r) => ({ x: (r.left - pr.left) / sc, y: (r.top - pr.top) / sc, w: r.width / sc, h: r.height / sc }));
+    const copy = part.cloneContents();
+    copy.querySelectorAll("br").forEach((b) => b.replaceWith(" "));
+    const text = (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (boxes.length && text) made.push({ kind: "highlight", id: crypto.randomUUID(), page: Number(page.dataset.page), rects: lines(boxes), text, color: "#ffd400", created: Date.now() });
+  }
+  if (!made.length) return false;
+  highlights.push(...made);
+  getSelection()?.removeAllRanges();
+  selbar.hidden = true;
+  drawHighlights();
+  saveNotes().catch(fail);
+  return true;
+}
+
+/** Draws the saved highlights on the edit view's pages, in points, so a zoom needs no redrawing. */
+function drawHighlights() {
+  for (const page of $("pdf").querySelectorAll<HTMLElement>(".page")) {
+    page.querySelector(":scope > .hls")?.remove();
+    const mine = highlights.filter((h) => h.page === Number(page.dataset.page));
+    if (!mine.length) continue;
+    const layer = el("div", "hls");
+    for (const h of mine)
+      for (const r of h.rects) {
+        const m = el("div", h.note ? "hl noted" : "hl");
+        m.style.background = h.color;
+        m.title = h.note ?? "";
+        m.dataset.id = h.id;
+        Object.assign(m.style, at(r));
+        layer.append(m);
+      }
+    page.append(layer);
+  }
+  renderMenu();
+}
+
+// a click (no drag) on a highlight asks what to do with it; the layer lets every click through, so the text under it stays selectable
+$("pdf").addEventListener("click", (e) => {
+  const page = (e.target as HTMLElement).closest<HTMLElement>(".page");
+  if (!page || e.metaKey || e.ctrlKey || !getSelection()?.isCollapsed) return;
+  const r = page.getBoundingClientRect();
+  const sc = Number(page.dataset.scale);
+  const [x, y] = [(e.clientX - r.left) / sc, (e.clientY - r.top) / sc];
+  const h = highlights.find((h) => h.page === Number(page.dataset.page) && h.rects.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h));
+  if (h) openHighlight(h, page);
+});
+
+/** The note popover's little brother for a highlight: add a note to it, or remove it. */
+function openHighlight(h: Highlight, page: HTMLElement) {
+  document.querySelector(".notepop")?.remove();
+  const pop = el("div", "notepop");
+  pop.style.left = `min(calc(${h.rects[0].x} * var(--s) * 1px), calc(100% - 330px))`;
+  pop.style.top = `calc(${h.rects[0].y + h.rects[0].h} * var(--s) * 1px + 6px)`;
+  pop.innerHTML = `<q class="quote"></q><textarea rows="3" aria-label="Note" placeholder="Your note on this text (only on this computer)"></textarea>
+    <div class="row"><span class="sp"></span><button class="add quiet">Add note</button><button class="del quiet">Remove</button><button class="ok primary">Done</button></div>`;
+  pop.querySelector(".quote")!.textContent = h.text.length > 160 ? `${h.text.slice(0, 160)}…` : h.text;
+  const ta = pop.querySelector("textarea")!;
+  const add = pop.querySelector<HTMLButtonElement>(".add")!;
+  ta.value = h.note ?? "";
+  ta.hidden = add.hidden = !!h.note;
+  ta.hidden = !h.note;
+  add.onclick = () => ((ta.hidden = false), (add.hidden = true), ta.focus());
+  const close = async (remove: boolean) => {
+    if (remove) highlights = highlights.filter((x) => x !== h);
+    else h.note = ta.value.trim() || undefined;
+    pop.remove();
+    drawHighlights();
+    await saveNotes().catch(fail);
+  };
+  pop.querySelector<HTMLButtonElement>(".ok")!.onclick = () => close(false);
+  pop.querySelector<HTMLButtonElement>(".del")!.onclick = () => close(true);
+  ta.onkeydown = (e) => {
+    if (e.key === "Escape" || (e.key === "Enter" && e.metaKey)) (e.preventDefault(), e.stopPropagation(), close(false));
+  };
+  pop.onclick = pop.ondblclick = (e) => e.stopPropagation();
+  page.append(pop);
+  if (h.note) ta.focus();
+}
+
+// ---- the highlights menu: every highlight and note of the project, in a list over the PDF ----
+type Entry = { id: string; page: number; y: number; created: number; text: string; note?: string; hl?: Highlight; n?: Note };
+const hlpanel = $("hlpanel");
+const entries = (): Entry[] =>
+  [
+    ...highlights.map((h) => ({ id: h.id, page: h.page, y: h.rects[0]?.y ?? 0, created: h.created, text: h.text, note: h.note, hl: h })),
+    ...notes.map((n) => ({ id: n.id, page: n.page, y: n.y, created: n.created, text: n.text, n })),
+  ].sort((a, b) => a.page - b.page || a.y - b.y);
+const day = (t: number) => new Date(t).toLocaleDateString("sv"); // 2026-12-21
+
+/** The count on the menu's button, and the list itself when it is open. Called wherever highlights or notes are drawn. */
+function renderMenu() {
+  const all = entries();
+  $("hlcount").textContent = String(all.length);
+  if (hlpanel.hidden) return;
+  const show = $<HTMLSelectElement>("hlshow").value;
+  const rows = all.filter((x) => (show === "hl" ? x.hl : show === "note" ? x.n : true));
+  const act = (label: string, title: string, on: () => void) => Object.assign(el("button", "quiet", label), { title, onclick: (e: Event) => (e.stopPropagation(), on()) });
+  $("hllist").replaceChildren(
+    ...(rows.length
+      ? rows.map((x) => {
+          const li = el("li", "hli");
+          const sw = el("i", x.hl ? "swatch" : "swatch pin");
+          if (x.hl) sw.style.background = x.hl.color;
+          const body = el("div");
+          body.append(el("div", "meta", `${x.hl ? "Highlight" : "Note"} · page ${x.page} · ${day(x.created)}${x.n?.file ? ` · ${x.n.file}:${x.n.line}` : ""}`));
+          const text = x.text.length > 220 ? `${x.text.slice(0, 220)}…` : x.text;
+          body.append(el("div", "q", text || "(empty note)"));
+          if (x.note) body.append(el("div", "n", x.note));
+          const acts = el("div", "acts");
+          acts.append(act(x.hl ? (x.note ? "Edit note" : "Add note") : "Edit", "Show it in the PDF and edit its note", () => goTo(x, true)), act("Remove", "Delete it", () => removeEntry(x)));
+          li.append(sw, body, acts);
+          li.onclick = () => goTo(x);
+          return li;
+        })
+      : [el("li", "none", all.length ? "Nothing of this kind." : "Nothing yet. Select text in the PDF to highlight it or add a note.")]),
+  );
+}
+
+function removeEntry(x: Entry) {
+  if (x.hl) (highlights = highlights.filter((h) => h !== x.hl)), drawHighlights();
+  else (notes = notes.filter((n) => n !== x.n)), drawNotes();
+  saveNotes().catch(fail);
+}
+
+/** Scrolls the PDF to the entry, flashes it, and with `edit` opens its note. */
+async function goTo(x: Entry, edit = false) {
+  const wasFolded = $("pdfpane").classList.contains("folded");
+  editSplit.reveal($("pdfpane"));
+  if (wasFolded) await new Promise((r) => setTimeout(r, 300)); // the pane is refitted to its width first
+  const col = $("pdf");
+  const marks = [...col.querySelectorAll<HTMLElement>(`[data-id="${CSS.escape(x.id)}"]`)];
+  if (!marks[0]) return status("Compile first: there is no PDF to point at", true);
+  const far = Math.abs(marks[0].getBoundingClientRect().top - col.getBoundingClientRect().top) > col.clientHeight * 3;
+  marks[0].scrollIntoView({ block: "center", behavior: far ? "auto" : "smooth" });
+  marks.forEach((m) => {
+    m.classList.remove("flash");
+    void m.offsetWidth; // restart the animation
+    m.classList.add("flash");
+  });
+  if (edit) {
+    const page = marks[0].closest<HTMLElement>(".page")!;
+    if (x.hl) openHighlight(x.hl, page);
+    else openNote(x.n!, page);
+  }
+}
+
+/** All of it as Markdown: a heading per page, a quote per highlight with its note under it, a bullet per note. */
+function menuText() {
+  const out = [`# Highlights and notes: ${project!.name}`];
+  let page = 0;
+  for (const x of entries()) {
+    if (x.page !== page) out.push("", `## Page ${(page = x.page)}`);
+    if (x.hl) out.push("", `> ${x.text}`, ...(x.note ? ["", `Note: ${x.note}`] : []));
+    else out.push("", `- Note${x.n?.file ? ` (${x.n.file}:${x.n.line})` : ""}: ${x.text || "(empty)"}`);
+  }
+  return `${out.join("\n")}\n`;
+}
+
+$("hlmenu").onclick = () => {
+  hlpanel.hidden = !hlpanel.hidden;
+  $("hlmenu").setAttribute("aria-pressed", String(!hlpanel.hidden));
+  renderMenu();
+  refitPdfs(); // the PDF column is shorter or taller now; its pages keep their width
+};
+$("hlshow").onchange = renderMenu;
+$("hlcopy").onclick = async () => {
+  const text = menuText();
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // no clipboard access for the page: select it in a scratch field and copy as the browser did before
+    const ta = Object.assign(document.createElement("textarea"), { value: text });
+    document.body.append(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  status(`Copied ${entries().length} highlights and notes as text`);
+};
+
+/** After a rebuild, puts each highlight on its text again, wherever the text has moved to; one whose text is gone stays. */
+async function reanchorHighlights() {
+  const d = pdfDocs.get($("pdf"));
+  if (!d || !highlights.length) return;
+  const pages = await pageTexts(d.doc);
+  let moved = false;
+  for (const h of highlights) {
+    const now = locate(pages, h.text, h.page, h.rects[0].y, glyph);
+    if (!now) continue;
+    const rects = lines(now.boxes);
+    const same = now.page === h.page && rects.length === h.rects.length && rects.every((b, k) => ["x", "y", "w", "h"].every((c) => Math.abs(b[c as keyof Box] - h.rects[k][c as keyof Box]) < 1));
+    if (same) continue;
+    [h.page, h.rects, moved] = [now.page, rects, true];
+  }
+  if (moved) (drawHighlights(), await saveNotes());
+}
+
+/** Shows where the cursor's line is printed in the preview, as of the last build. */
+async function findInPdf() {
+  editSplit.reveal($("pdfpane"));
+  if (!previewPdf) return status("Compile first: there is no PDF to find the line in", true);
+  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+  const b = (await lineBoxes(previewPdf, file, line))[0];
+  const page = b && $("pdf").querySelector<HTMLElement>(`.page[data-page="${b.page}"]`);
+  if (!page) return status(`Line ${line} of ${file} prints nothing in the PDF`);
+  const sc = Number(page.dataset.scale);
+  const m = el("div", "here");
+  Object.assign(m.style, { left: `${b.x * sc}px`, top: `${b.y * sc}px`, width: `${b.w * sc}px`, height: `${b.h * sc}px` });
+  page.append(m);
+  m.scrollIntoView({ block: "center" });
+  setTimeout(() => m.remove(), 1500);
+}
+$("topdf").onclick = () => (view.focus(), findInPdf().catch(fail)); // the cursor stays where the typing goes on
+
+// selecting text in the editor marks where it is printed: SyncTeX finds the line's spot, the PDF's own text the words
+let selTimer = 0;
+let selRun = 0;
+function selectionMoved() {
+  clearTimeout(selTimer);
+  selTimer = window.setTimeout(() => showSelection().catch(() => {}), 250);
+}
+async function showSelection() {
+  const run = ++selRun;
+  const col = $("pdf");
+  col.querySelectorAll(".selmark").forEach((e) => e.remove());
+  const r = view.state.selection.main;
+  const d = pdfDocs.get(col);
+  if (r.empty || !previewPdf || !d || $("pdfpane").classList.contains("folded")) return;
+  const text = sourceText(view.state.sliceDoc(r.from, Math.min(r.to, r.from + 2000)));
+  if (text.replace(/\s/g, "").length < 2) return;
+  const b = (await lineBoxes(previewPdf, file, view.state.doc.lineAt(r.from).number))[0];
+  if (!b || run !== selRun) return;
+  // its neighbours in the source pick the right one of several equal words (one in a footnote, say)
+  const near = (a: number, z: number) => pdfWords(sourceText(dropNotes(view.state.sliceDoc(a, z))));
+  const ctx: [string[], string[]] = [near(Math.max(0, r.from - 800), r.from).slice(-CTX), near(r.to, r.to + 800).slice(0, CTX)];
+  const hit = locate(await pageTexts(d.doc), text, b.page, b.y, glyph, ctx);
+  if (run !== selRun) return;
+  const page = col.querySelector<HTMLElement>(`.page[data-page="${hit?.page ?? b.page}"]`);
+  if (!page) return;
+  const marks = (hit ? lines(hit.boxes) : [b]).map((x) => {
+    const m = el("div", "selmark");
+    Object.assign(m.style, at(x));
+    page.append(m);
+    return m;
+  });
+  const [c, m] = [col.getBoundingClientRect(), marks[0].getBoundingClientRect()];
+  if (m.top < c.top || m.bottom > c.bottom) marks[0].scrollIntoView({ block: "center" }); // only when it is out of view
+}
+/** Drops whole \\footnote{…} (and \\marginpar, \\thanks) groups: they print elsewhere, not beside the words around them. */
+function dropNotes(t: string) {
+  const re = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/g;
+  let out = "";
+  let last = 0;
+  for (let m = re.exec(t); m; m = re.exec(t)) {
+    let [i, depth] = [m.index + m[0].length, 1];
+    for (; i < t.length && depth; i++) if (t[i] === "{" && t[i - 1] !== "\\") depth++; else if (t[i] === "}" && t[i - 1] !== "\\") depth--;
+    if (depth) break; // not closed in this stretch: keep it, it may be the one the selection is in
+    out += t.slice(last, m.index);
+    last = re.lastIndex = i;
+  }
+  return out + t.slice(last);
+}
+/** What a stretch of LaTeX prints, roughly: no comments, command names, braces or math dollars. */
+function sourceText(t: string) {
+  return t.replace(/(^|[^\\])%.*$/gm, "$1").replace(/\\(?:cite|ref|eqref|label)\w*\*?(?:\[[^\]]*\])*\{[^}]*\}/g, " ").replace(/\\([%&$#_{}])|\\[a-zA-Z@]+\*?|[{}$~&]/g, (_, c) => c ?? " "); // \cite and \ref print as something else; \% prints %
+}
+
+// ---- ⇧⌘F: search every text file of the project ----
+type FoundLine = { file: string; line: number; before: string; hit: string; after: string; col: number };
+const psq = $<HTMLInputElement>("psq");
+let psRun = 0; // a search that a newer one replaced is dropped
+let psTimer = 0;
+
+function openSearch() {
+  if (!project) return;
+  const { from, to } = view.state.selection.main;
+  const sel = view.state.sliceDoc(from, to);
+  if (sel && sel.length <= 100 && !sel.includes("\n")) psq.value = sel;
+  $("psearch").hidden = false;
+  psq.focus();
+  psq.select();
+  findAll().catch(fail);
+}
+function closeSearch() {
+  psRun++;
+  $("psearch").hidden = true;
+  view.focus();
+}
+async function findAll() {
+  const [run, p, q] = [++psRun, project, psq.value];
+  const list = $("psl");
+  if (!p || !q) return void (list.replaceChildren(), ($("psn").textContent = ""));
+  await save().catch(() => {}); // the search reads the disk: what was typed counts too
+  const r = await invoke<{ hits: FoundLine[]; capped: boolean }>("search_project", { path: p.path, query: q });
+  if (run !== psRun) return;
+  const files = new Set(r.hits.map((h) => h.file)).size;
+  $("psn").textContent = !r.hits.length ? "No matches" : r.capped ? `First ${r.hits.length} matches; more are not shown` : `${r.hits.length} line${r.hits.length === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}`;
+  list.replaceChildren(
+    ...r.hits.map((h, i) => {
+      const b = el("button", i ? "hit" : "hit on");
+      const snip = el("span", "snip");
+      snip.append(h.before, Object.assign(document.createElement("mark"), { textContent: h.hit }), h.after);
+      b.append(el("span", "where", `${h.file}:${h.line}`), snip);
+      b.onclick = () => openFile(h.file, h.line, h.col, h.hit.length).catch(fail);
+      return b;
+    }),
+  );
+}
+psq.oninput = () => {
+  clearTimeout(psTimer);
+  psTimer = window.setTimeout(() => findAll().catch(fail), 200);
+};
+$("psearch").onkeydown = (e) => {
+  const rows = [...$("psl").querySelectorAll<HTMLElement>(".hit")];
+  const on = rows.findIndex((r) => r.classList.contains("on"));
+  if (e.key === "Escape") (e.preventDefault(), closeSearch());
+  else if (e.target === psq && (e.key === "ArrowDown" || e.key === "ArrowUp") && rows.length) {
+    e.preventDefault();
+    rows[on]?.classList.remove("on");
+    const to = rows[(on + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length];
+    to.classList.add("on");
+    to.scrollIntoView({ block: "nearest" });
+  } else if (e.target === psq && e.key === "Enter") (e.preventDefault(), rows[Math.max(on, 0)]?.click());
+};
+$("psx").onclick = closeSearch;
+$("findall").onclick = openSearch;
 
 async function lineBoxes(pdf: string, file: string, line: number) {
   const r = await invoke<Rect[]>("synctex_boxes", { path: project!.path, pdf, file, lines: [line] });
@@ -1027,16 +2339,13 @@ async function gitDo(action: "fetch" | "pull" | "commit" | "push", message?: str
       status(why === "rejected" ? `${action}: the server rejected the saved token` : `${action}: the server wants a token`, true);
     } else status(`${action} failed: ${err.split("\n").filter(Boolean).slice(-2).join(" ")}`, true);
   } finally {
-    if (!ran) {
-      // save failed before git ran: nothing on disk changed
-    } else if (action === "pull" && p === project && file && dirty) {
-      status("Pulled, but you typed meanwhile: the open file was not reloaded. Save, then pull again to see their version.", true);
-    } else if (action === "pull" && p === project && file) {
-      // pull rewrote files on disk (maybe with conflict markers): show what is there now
-      const cur = file;
-      file = "";
-      dirty = false;
-      await openFile(cur).catch(fail);
+    if (ran && action === "pull" && p === project) {
+      // pull rewrote files on disk (maybe with conflict markers): show what is there now, and the files it
+      // brought. If the user typed meanwhile, the next save asks which version of the open file to keep.
+      await fromDisk();
+      const now = await invoke<{ files: string[] }>("list_tex", { path: p.path }).catch(() => null);
+      if (now && p === project && String(now.files) !== String(texFiles)) (buildTree((texFiles = now.files)), markActive());
+      index = null; // their labels and keys
     }
     gitButtons.forEach((b) => (b.disabled = false));
     refreshGit();
@@ -1080,4 +2389,423 @@ $("commitform").onsubmit = async (e) => {
   await gitDo("commit", m.value);
   m.value = "";
 };
-window.addEventListener("focus", () => project && refreshGit());
+// coming back to the window: a project shows its git state and the open file as they are now; the list is
+// checked again if its last round is old
+window.addEventListener("focus", () => (project ? (refreshGit(), fromDisk()) : checkedAt && Date.now() - checkedAt > HALF_HOUR && checkAll()));
+window.addEventListener("blur", () => save().catch(fail)); // leaving the window saves at once
+
+// ---- zoom any PDF column with ⌘/Ctrl + wheel or a trackpad pinch (WebKit sends pinch as ctrl+wheel) ----
+/** Where the cursor was when a zoom gesture began: page index, fraction inside that page, and the
+ * cursor's position in the column, so the re-render puts that spot back under the cursor. */
+type Anchor = { i: number; fx: number; fy: number; mx: number; my: number };
+const zoomAnchor = new Map<HTMLElement, Anchor>();
+
+/** Scrolls `col` so that the spot its anchor names is back where the reader had it; false when there is no anchor. */
+function keepAnchor(col: HTMLElement) {
+  const a = zoomAnchor.get(col);
+  zoomAnchor.delete(col);
+  const pg = a && col.querySelectorAll(".page")[a.i];
+  if (!a || !pg) return false;
+  const c = col.getBoundingClientRect();
+  const r = pg.getBoundingClientRect();
+  col.scrollTop += r.top - c.top + a.fy * r.height - a.my;
+  col.scrollLeft += r.left - c.left + a.fx * r.width - a.mx;
+  return true;
+}
+
+for (const id of ["pdf", "pa", "pb"]) {
+  const col = $(id);
+  let timer = 0;
+  let gesture: Anchor | null = null;
+  col.addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const drawn = pdfDocs.get(col);
+      const wrap = col.querySelector<HTMLElement>(".pages");
+      if (!drawn || !wrap) return;
+      // a mouse notch is ~100, a pinch step ~2: clamp so a notch is one gentle step, not ×2.7
+      const d = Math.max(-25, Math.min(25, e.deltaY));
+      const z = Math.min(4, Math.max(0.4, (zooms.get(col) ?? 1) * Math.exp(-d * 0.01)));
+      zooms.set(col, z);
+      if (!gesture) {
+        const pages = [...wrap.children] as HTMLElement[];
+        const dist = (p: HTMLElement) => {
+          const r = p.getBoundingClientRect();
+          return e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
+        };
+        const i = pages.reduce((best, p, k) => (dist(p) < dist(pages[best]) ? k : best), 0);
+        const r = pages[i].getBoundingClientRect();
+        const c = col.getBoundingClientRect();
+        gesture = { i, fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height, mx: e.clientX - c.left, my: e.clientY - c.top };
+        // scale around the cursor's spot in the content (transform doesn't move the scroll box)
+        wrap.style.transformOrigin = `${col.scrollLeft + gesture.mx}px ${col.scrollTop + gesture.my}px`;
+      }
+      wrap.style.transform = `scale(${z / drawn.zoom})`; // instant; a sharp re-render follows
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        zoomAnchor.set(col, gesture!);
+        gesture = null;
+        rescale(col);
+      }, 200);
+    },
+    { passive: false },
+  );
+}
+
+// ---- ⌘F with the pointer or the focus on a PDF: a find bar over that PDF ----
+type Find = { wrap: HTMLElement; input: HTMLInputElement; count: HTMLElement; hits: PdfHit[]; capped: boolean; cur: number; lit: number; els: HTMLElement[][]; run: number; timer: number };
+const finds = new Map<HTMLElement, Find>(); // the PDF columns whose find bar is open
+const texts = new Map<string, Promise<PageText[]>>(); // what each PDF says, by what identifies the document: a zoom, or the recompile of an unchanged file, reads nothing again
+let pointerCol: HTMLElement | null = null;
+document.addEventListener("pointerover", (e) => (pointerCol = (e.target as Element).closest?.<HTMLElement>(".pdfcol") ?? null));
+
+/** The text of every page, read once per document; pages are read whether or not they are drawn. */
+function pageTexts(doc: pdfjs.PDFDocumentProxy) {
+  const key = `${doc.fingerprints[0]}`;
+  let t = texts.get(key);
+  if (!t) {
+    const mine = (t = (async () => {
+      const out: PageText[] = [];
+      for (let i = 1; i <= doc.numPages; i++) {
+        const page = await doc.getPage(i);
+        const [tc, vp] = [await page.getTextContent(), page.getViewport({ scale: 1 })];
+        out.push(indexPage(tc.items, (f) => tc.styles[f]?.fontFamily ?? "serif", (x, y) => vp.convertToViewportPoint(x, y)));
+      }
+      return out;
+    })());
+    texts.set(key, mine);
+    if (texts.size > 6) texts.delete(texts.keys().next().value!);
+    mine.catch(() => texts.get(key) === mine && texts.delete(key)); // a document destroyed meanwhile is read again next time
+  }
+  return t;
+}
+
+function openFind(col: HTMLElement) {
+  if (!pdfDocs.has(col) || !col.querySelector(".page")) return status("There is no PDF here to search yet");
+  let f = finds.get(col);
+  if (!f) {
+    const input = Object.assign(document.createElement("input"), { placeholder: "Find in PDF", spellcheck: false });
+    input.setAttribute("aria-label", "Find in this PDF");
+    const count = el("span", "cnt");
+    count.setAttribute("role", "status");
+    const btn = (label: string, title: string, on: () => void) => {
+      const b = Object.assign(el("button", "quiet step", label), { title, onclick: on });
+      b.setAttribute("aria-label", title);
+      return b;
+    };
+    const [wrap, bar] = [el("div", "pfindwrap"), el("div", "pfind")];
+    bar.append(input, count, btn("↑", "Previous match (⇧↵)", () => stepFind(col, -1)), btn("↓", "Next match (↵)", () => stepFind(col, 1)), btn("×", "Close (Esc)", () => closeFind(col)));
+    wrap.append(bar);
+    const mine: Find = { wrap, input, count, hits: [], capped: false, cur: -1, lit: -1, els: [], run: 0, timer: 0 };
+    finds.set(col, (f = mine));
+    input.oninput = () => (clearTimeout(mine.timer), (mine.timer = window.setTimeout(() => runFind(col, true), 120)));
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") (e.preventDefault(), stepFind(col, e.shiftKey ? -1 : 1));
+      else if (e.key === "Escape") (e.preventDefault(), closeFind(col));
+    };
+  }
+  col.prepend(f.wrap);
+  const sel = getSelection();
+  const picked = sel?.toString().trim() ?? "";
+  if (picked && picked.length <= 100 && !picked.includes("\n") && sel?.anchorNode && col.contains(sel.anchorNode)) f.input.value = picked;
+  f.input.focus();
+  f.input.select();
+  runFind(col, true);
+}
+
+function closeFind(col: HTMLElement) {
+  const f = finds.get(col);
+  if (!f) return;
+  f.run++;
+  clearTimeout(f.timer);
+  f.wrap.remove();
+  col.querySelectorAll(".finds").forEach((e) => e.remove());
+  finds.delete(col);
+}
+const closeFinds = () => [...finds.keys()].forEach(closeFind);
+
+/** A PDF was drawn anew (a recompile, a new version): the bar is put back and the matches are found on the new pages. */
+function findRefresh(col: HTMLElement) {
+  const f = finds.get(col);
+  if (!f) return;
+  col.prepend(f.wrap);
+  runFind(col, false);
+}
+
+async function runFind(col: HTMLElement, fresh: boolean) {
+  const [f, d] = [finds.get(col), pdfDocs.get(col)];
+  if (!f || !d) return;
+  const run = ++f.run;
+  const q = f.input.value;
+  let pages: PageText[] = [];
+  if (foldQuery(q)) {
+    if (!texts.has(`${d.doc.fingerprints[0]}`)) f.count.textContent = "Reading text…";
+    try {
+      pages = await pageTexts(d.doc);
+    } catch {
+      if (run === f.run) f.count.textContent = "Can't read the text of this PDF";
+      return;
+    }
+    if (run !== f.run) return; // a newer search, or the bar was closed
+  }
+  const r = search(pages, q, 5000, glyph); // shortcut: 5000 matches, shown as "n / 5000+"; one letter in a thesis has more
+  [f.hits, f.capped] = [r.hits, r.capped];
+  const top = Number([...col.querySelectorAll<HTMLElement>(".page")].find((p) => p.getBoundingClientRect().bottom > col.getBoundingClientRect().top)?.dataset.page ?? 1);
+  f.cur = !r.hits.length ? -1 : fresh ? Math.max(0, r.hits.findIndex((h) => h.page >= top)) : Math.min(Math.max(f.cur, 0), r.hits.length - 1); // a new search starts at what is in view
+  paintFinds(col);
+  showFind(col, fresh);
+}
+
+/** Puts a box on its page for every match. They are in points, so a zoom moves them, and the page need not be drawn. */
+function paintFinds(col: HTMLElement) {
+  col.querySelectorAll(".finds").forEach((e) => e.remove());
+  const f = finds.get(col)!;
+  const layers = new Map<number, HTMLElement>();
+  const pages = new Map([...col.querySelectorAll<HTMLElement>(".page")].map((p) => [Number(p.dataset.page), p]));
+  f.lit = -1;
+  f.els = f.hits.map((h) => {
+    const page = pages.get(h.page);
+    if (!page) return [];
+    let layer = layers.get(h.page);
+    if (!layer) (layer = el("div", "finds"), page.append(layer), layers.set(h.page, layer));
+    const into = layer;
+    return h.boxes.map((b) => {
+      const m = el("div", "find");
+      Object.assign(m.style, at(b));
+      into.append(m);
+      return m;
+    });
+  });
+}
+
+/** Shows which match is the current one (the stronger mark), and "n / N"; `scroll` brings it to the middle of the view. */
+function showFind(col: HTMLElement, scroll: boolean) {
+  const f = finds.get(col)!;
+  const asked = !!foldQuery(f.input.value);
+  f.count.textContent = !asked ? "" : f.hits.length ? `${f.cur + 1} / ${f.hits.length}${f.capped ? "+" : ""}` : "No matches";
+  f.input.classList.toggle("none", asked && !f.hits.length);
+  f.els[f.lit]?.forEach((m) => m.classList.remove("on"));
+  f.els[f.cur]?.forEach((m) => m.classList.add("on"));
+  f.lit = f.cur;
+  if (scroll) f.els[f.cur]?.[0]?.scrollIntoView({ block: "center", inline: "nearest" });
+}
+
+function stepFind(col: HTMLElement, by: number) {
+  const f = finds.get(col)!;
+  if (!f.hits.length) return;
+  f.cur = (f.cur + by + f.hits.length) % f.hits.length;
+  showFind(col, true);
+}
+
+// ⌘F (Ctrl+F) finds in the PDF the pointer or the focus is on; in the editor it stays CodeMirror's own search.
+// ⇧⌘F searches all the files, ⇧⌘H highlights the selected PDF text. Capturing: before CodeMirror and the webview see them.
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if ($("work").hidden || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const t = e.target as HTMLElement;
+    const stop = () => (e.preventDefault(), e.stopPropagation());
+    if (e.code === "KeyF" && e.shiftKey) {
+      if ($("cmp").hidden) (stop(), openSearch());
+    } else if (e.code === "KeyH" && e.shiftKey) {
+      if (pdfSelection() && highlightSelection()) stop();
+    } else if (e.code === "KeyF") {
+      if (t.closest?.(".cm-editor") || (t.closest?.("input, textarea, select") && !t.closest(".pfind"))) return;
+      const col = t.closest?.<HTMLElement>(".pdfcol") ?? (pointerCol?.offsetParent ? pointerCol : null);
+      if (col) (stop(), openFind(col));
+    }
+  },
+  true,
+);
+
+// ---- draggable dividers between the panes; widths remembered per layout ----
+let refitTimer = 0;
+/** Fits every shown PDF to its column's new width in place (zoom stays relative to it); what
+ * was at the top of the view stays there. */
+function refitPdfs() {
+  clearTimeout(refitTimer);
+  refitTimer = window.setTimeout(() => {
+    for (const col of pdfDocs.keys()) {
+      if (!col.isConnected || !col.offsetParent) continue;
+      const c = col.getBoundingClientRect();
+      const pages = [...col.querySelectorAll<HTMLElement>(".page")];
+      const i = pages.findIndex((p) => p.getBoundingClientRect().bottom > c.top);
+      if (i >= 0) {
+        const r = pages[i].getBoundingClientRect();
+        const gap = Math.max(0, r.top - c.top); // the view starts in the space above this page
+        zoomAnchor.set(col, { i, fx: 0, fy: gap ? 0 : (c.top - r.top) / r.height, mx: r.left - c.left, my: gap });
+      }
+      rescale(col);
+    }
+  }, 150);
+}
+window.addEventListener("resize", refitPdfs);
+
+/** Splits `container` into resizable panes (drag the gutters; widths are remembered) that fold into a thin strip
+ * (the − in a header, or a click on the strip) so the others take the room. At least one stays open. Returns
+ * `restore`, which lays the panes out again after one was shown or hidden, `toggle` (the nth shown pane) and
+ * `reveal` (opens a pane if it is folded). */
+function splitters(container: HTMLElement) {
+  const all = () => [...container.children].filter((c) => !c.classList.contains("gutter")) as HTMLElement[];
+  const panes = () => all().filter((p) => !p.hidden);
+  const folded = (p: HTMLElement) => p.classList.contains("folded");
+  all().slice(1).forEach((p) => {
+    const g = document.createElement("div");
+    g.className = "gutter";
+    g.setAttribute("role", "separator");
+    g.setAttribute("aria-orientation", "vertical");
+    g.title = "Drag to resize";
+    p.before(g);
+  });
+  // one layout per number of panes shown (Compare's old PDF comes and goes); widths also per set of folded panes
+  const layout = () => `${container.id}${panes().length === all().length ? "" : `:${panes().length}`}`;
+  const key = () => `split:${layout()}${panes().some(folded) ? `:f${panes().map((p) => +folded(p)).join("")}` : ""}`;
+  const apply = (ws: number[]) => panes().forEach((p, i) => (p.style.flex = folded(p) ? "" : `${ws[i]} 1 0px`));
+  const stored = (k: string): unknown => {
+    try {
+      return JSON.parse(localStorage.getItem(k) ?? "null");
+    } catch {
+      return null; // no saved layout: CSS defaults
+    }
+  };
+  const store = (k: string, v: unknown) => {
+    try {
+      localStorage.setItem(k, JSON.stringify(v));
+    } catch {
+      // storage off: the layout just isn't remembered
+    }
+  };
+  const widths = () => {
+    const saved = stored(key());
+    if (Array.isArray(saved) && saved.length === panes().length) apply(saved);
+  };
+
+  // the scroll places inside a pane are lost when it is hidden: kept while it is folded
+  const places = new WeakMap<HTMLElement, [HTMLElement, number, number][]>();
+  const setFolded = (p: HTMLElement, on: boolean) => {
+    if (folded(p) === on) return;
+    if (on) places.set(p, [...p.querySelectorAll<HTMLElement>(".pdfcol, .cm-scroller, #tree, #diff, #psl, #hllist, #errlist")].map((e) => [e, e.scrollTop, e.scrollLeft]));
+    p.classList.toggle("folded", on);
+    if (!on) for (const [e, top, left] of places.get(p) ?? []) [e.scrollTop, e.scrollLeft] = [top, left];
+  };
+  const buttons = new Map<HTMLElement, HTMLButtonElement>();
+  const sync = () => {
+    const open = panes().filter((p) => !folded(p));
+    for (const [p, b] of buttons) {
+      const [on, title] = [folded(p), p.querySelector(".ptitle")?.textContent ?? "pane"];
+      const last = !on && open.length === 1 && open[0] === p;
+      b.textContent = on ? "+" : "−";
+      b.disabled = last;
+      b.title = last ? "The last open pane stays open" : `${on ? "Expand" : "Collapse"} ${title}`;
+      b.setAttribute("aria-label", b.title);
+      b.setAttribute("aria-expanded", String(!on));
+    }
+  };
+  const toggle = (p: HTMLElement, on = !folded(p)) => {
+    if (on && !panes().some((q) => q !== p && !folded(q))) return status("One pane always stays open"); // not the last one
+    setFolded(p, on);
+    store(`fold:${layout()}`, panes().map(folded));
+    widths();
+    sync();
+    refitPdfs(); // the PDFs fit their new widths in place
+  };
+  for (const p of all()) {
+    const head = p.querySelector<HTMLElement>(":scope > .panehead");
+    if (!head) continue;
+    const b = Object.assign(document.createElement("button"), { className: "quiet fold", type: "button", onclick: () => toggle(p) });
+    head.prepend(b);
+    buttons.set(p, b);
+  }
+  container.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const p = all().find((q) => q.contains(t));
+    if (p && folded(p) && t.closest(".panehead") && !t.closest(".fold")) toggle(p, false); // the strip opens the pane
+  });
+
+  const restore = () => {
+    const list = panes();
+    list.forEach((p) => (p.style.flex = ""));
+    const saved = stored(`fold:${layout()}`);
+    const want = Array.isArray(saved) && saved.length === list.length ? saved.map(Boolean) : list.map(() => false);
+    if (want.every(Boolean)) want[0] = false;
+    all().filter((p) => p.hidden).forEach((p) => setFolded(p, false));
+    list.forEach((p, i) => setFolded(p, want[i]));
+    widths();
+    sync();
+  };
+  restore();
+  container.addEventListener("pointerdown", (e) => {
+    const g = e.target as HTMLElement;
+    if (!g.classList.contains("gutter")) return;
+    e.preventDefault();
+    const items = panes();
+    const ws = items.map((p) => p.getBoundingClientRect().width);
+    const i = items.indexOf(g.nextElementSibling as HTMLElement) - 1; // the pane before it in the markup may be hidden
+    if (i < 0) return;
+    const [a, b, x0] = [ws[i], ws[i + 1], e.clientX];
+    g.setPointerCapture(e.pointerId);
+    g.classList.add("drag");
+    const move = (m: PointerEvent) => {
+      const d = Math.max(120 - a, Math.min(b - 120, m.clientX - x0)); // no pane narrower than 120px
+      [ws[i], ws[i + 1]] = [a + d, b - d];
+      apply(ws);
+    };
+    const up = () => {
+      g.removeEventListener("pointermove", move);
+      g.removeEventListener("pointerup", up);
+      g.classList.remove("drag");
+      store(key(), ws);
+      refitPdfs();
+    };
+    g.addEventListener("pointermove", move);
+    g.addEventListener("pointerup", up);
+  });
+  return { restore, toggle: (n: number) => panes()[n] && toggle(panes()[n]), reveal: (p: HTMLElement) => folded(p) && toggle(p, false) };
+}
+const editSplit = splitters($("edit"));
+const cmpSplit = splitters($("cmp"));
+// ⌥⌘1, ⌥⌘2, ⌥⌘3 fold or open the first, second, third pane of the layout on screen
+window.addEventListener(
+  "keydown",
+  (e) => {
+    const n = /^Digit([1-9])$/.exec(e.code)?.[1];
+    if (!n || !e.altKey || !(e.metaKey || e.ctrlKey) || e.shiftKey || $("work").hidden) return;
+    e.preventDefault();
+    e.stopPropagation();
+    ($("cmp").hidden ? editSplit : cmpSplit).toggle(Number(n) - 1);
+  },
+  true,
+);
+
+// ---- people from Overleaf's own history (the git bridge books group edits on one person) ----
+async function readOverleafHistory(loud: boolean) {
+  try {
+    if (loud) say("Reading Overleaf history…");
+    const n = await invoke<number>("overleaf_people", { force: loud }); // in the background, only the projects that changed
+    if (loud) say(`Overleaf history: ${n} people across your projects`);
+    olConnected(true);
+    if (loud || !typingInList()) await refresh();
+  } catch (e) {
+    const err = String(e);
+    if (err === "NO_SESSION") return olConnected(false);
+    if (err.includes("OVERLEAF_LOGIN")) {
+      olConnected(false);
+      say("Overleaf signed you out — press Connect Overleaf to sign in again", true);
+    } else if (loud) say(err, true);
+  }
+}
+let olOn = false;
+/** The button says whether Overleaf is linked; once it is, a click re-reads the history. */
+function olConnected(on: boolean) {
+  olOn = on;
+  const b = $("olbtn");
+  b.textContent = on ? "✓ Overleaf connected" : "Connect Overleaf";
+  b.classList.toggle("ok", on);
+  b.title = on
+    ? "Signed in to Overleaf: authors include everyone in each project's Overleaf history. Click to read it again."
+    : "Sign in to Overleaf once so overtree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)";
+}
+$("olbtn").onclick = () => (olOn ? readOverleafHistory(true) : invoke("overleaf_connect").catch(oops));
+listen("overleaf-connected", () => readOverleafHistory(true));

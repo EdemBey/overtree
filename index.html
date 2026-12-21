@@ -17,7 +17,7 @@
       <form id="add" class="card">
         <label for="url">Clone a project</label>
         <div class="row">
-          <input id="url" placeholder="https://github.com/you/paper.git" spellcheck="false" autocorrect="off" required />
+          <input id="url" placeholder="Overleaf project link (overleaf.com/project/…) or a git URL" spellcheck="false" autocorrect="off" required />
           <button type="submit" id="clonebtn" class="primary spin">Clone</button>
         </div>
         <div class="row">
@@ -39,10 +39,19 @@
       <div class="row">
         <h2>Projects</h2>
         <span id="filter" hidden>Filter: <b id="ftag"></b> <button id="fclear" class="x" aria-label="Clear filter">×</button></span>
+        <button id="olbtn" title="Sign in to Overleaf once so overtree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)">Connect Overleaf</button>
+        <button id="fetchall" class="spin" title="Check every project's server for new commits now. This also happens when overtree starts.">Fetch all</button>
+        <select id="sort" aria-label="Sort projects" title="Sort projects">
+          <option value="recent">Last edited</option>
+          <option value="name">Name</option>
+          <option value="manual">My order</option>
+        </select>
+        <button id="greset" hidden title="Forget where the graph's nodes stand and lay it all out again">Reset layout</button>
         <button id="graphbtn" aria-pressed="false" title="Show how projects are linked by their authors">Graph</button>
       </div>
-      <div id="graph" hidden></div>
-      <p class="hint muted">A line joins two projects that share an author. Click a project to open it.</p>
+      <p id="news" role="status"></p>
+      <div id="graph" role="img" aria-label="Projects and the people they were written with" hidden></div>
+      <p id="ghint" class="hint muted"></p>
       <ul id="list"></ul>
       <p id="empty" hidden></p>
     </main>
@@ -53,18 +62,23 @@
         <b id="pname"></b>
         <div class="group edit-only">
           <button id="setmain" title="Use this file as the root document">Set as main</button>
+          <button id="addcomment" title="Leave a comment for your co-authors above the cursor's line (⇧⌘C): a signed % line that git carries to them and the PDF does not print. ⌘/ comments the selected lines out.">Comment</button>
+          <button id="topdf" title="Show where the cursor's line is printed in the PDF (⌥⌘J). The other way: double-click a word in the PDF, or ⌘-click it.">Find in PDF</button>
+          <button id="findall" title="Search every text file of the project (⇧⌘F). To search the PDF's text, press ⌘F with the pointer on the PDF.">Find</button>
         </div>
         <div class="group cmp-only">
           <span class="mode">Compare</span>
           <label>Old <select id="va"></select></label>
           <label>New <select id="vb"></select></label>
+          <button id="oldbtn" aria-pressed="false" title="Also build the old version and show its PDF beside the new one">Old PDF</button>
         </div>
         <div class="group">
           <select id="engine" aria-label="TeX engine" title="TeX engine">
-            <option>pdflatex</option><option>xelatex</option><option>lualatex</option>
+            <option value="pdflatex">pdfLaTeX</option><option value="latex">LaTeX</option><option value="xelatex">XeLaTeX</option><option value="lualatex">LuaLaTeX</option>
           </select>
-          <button id="compile" class="primary spin edit-only" title="Build the main file">Compile <kbd>⌘↵</kbd></button>
-          <button id="runcmp" class="primary spin cmp-only" title="Build both versions and show what changed">Compare <kbd>⌘↵</kbd></button>
+          <button id="compile" class="primary spin edit-only" title="One quick TeX pass. References and the table of contents may lag one build behind.">Compile <kbd>⌘↵</kbd></button>
+          <button id="fullbuild" class="spin edit-only" title="Full build with latexmk: reruns TeX and BibTeX until references settle">Full <kbd>⇧⌘↵</kbd></button>
+          <button id="runcmp" class="primary spin cmp-only" title="Compare the two versions again. An Overleaf version is fetched only when you press this.">Compare <kbd>⌘↵</kbd></button>
         </div>
         <div class="group edit-only" id="gitgroup">
           <span id="gitstate" class="gitstate" title="Branch · commits to push ↑ / to pull ↓ (as of the last fetch) · changed files"></span>
@@ -89,30 +103,66 @@
       </div>
 
       <div class="split" id="edit">
-        <nav id="tree" aria-label="Project files"></nav>
-        <div class="pane">
+        <div class="pane" id="treepane">
+          <h3 class="panehead"><span class="ptitle">Files</span></h3>
+          <nav id="tree" aria-label="Project files"></nav>
+        </div>
+        <div class="pane" id="editpane">
+          <h3 class="panehead"><span class="ptitle">Editor</span></h3>
+          <div id="psearch" hidden role="search">
+            <div class="row">
+              <input id="psq" placeholder="Find in all files" aria-label="Find in all files" spellcheck="false" autocomplete="off" />
+              <span id="psn" role="status"></span>
+              <button id="psx" class="quiet" aria-label="Close the search" title="Close (Esc)">×</button>
+            </div>
+            <ul id="psl"></ul>
+          </div>
           <div id="editor"></div>
           <details id="errors" open hidden>
             <summary id="errcount"></summary>
             <ul id="errlist"></ul>
           </details>
         </div>
-        <div id="pdf" class="pdfcol" role="region" aria-label="PDF preview" data-empty="No PDF yet. Press Compile (⌘↵) to build it. Double-click the PDF to leave yourself a note."></div>
+        <div class="pane" id="pdfpane">
+          <h3 class="panehead">
+            <span class="ptitle">PDF</span><i class="sp"></i>
+            <button id="hlmenu" class="quiet" aria-pressed="false" title="Your highlights and notes in this project">Highlights <b id="hlcount">0</b></button>
+          </h3>
+          <div id="hlpanel" hidden>
+            <div class="row">
+              <select id="hlshow" aria-label="Show"><option value="all">Highlights and notes</option><option value="hl">Highlights only</option><option value="note">Notes only</option></select>
+              <span class="sp"></span>
+              <button id="hlcopy" class="quiet" title="Copy every highlight and note as text, to paste elsewhere">Copy all</button>
+            </div>
+            <ul id="hllist"></ul>
+          </div>
+          <div id="pdf" class="pdfcol" role="region" aria-label="PDF preview" data-empty="No PDF yet. Press Compile (⌘↵) to build it. Then double-click a word in the PDF, or ⌘-click it, to open that place in the source. Select text to highlight it or leave a note."></div>
+        </div>
       </div>
 
       <div class="split" id="cmp" hidden>
         <div class="pane">
-          <h3 class="panehead">Changes <span id="dstat"></span></h3>
-          <div id="diff" data-empty="Pick an old and a new version, then press Compare."></div>
+          <h3 class="panehead">
+            <span class="ptitle">Changes</span> <span id="dstat" title="Changes, then the words added and removed"></span><i class="sp"></i>
+            <button id="cprev" class="quiet step" title="Previous change (K)" aria-label="Previous change">‹</button>
+            <span id="cpos" title="The change being read"></span>
+            <button id="cnext" class="quiet step" title="Next change (J)" aria-label="Next change">›</button>
+          </h3>
+          <div id="diff" data-empty="Pick an old and a new version: what changed between them is listed here."></div>
+        </div>
+        <div class="pane" id="oldpane" hidden>
+          <h3 class="panehead"><i class="dot del"></i><span class="ptitle">Old</span> <span id="la"></span></h3>
+          <div class="pdfcol" id="pa" role="region" aria-label="Old PDF" data-empty="The old version appears here, with a red bar beside what was changed or removed."></div>
         </div>
         <div class="pane">
-          <h3 class="panehead"><i class="dot del"></i>Old <span id="la"></span></h3>
-          <div class="pdfcol" id="pa" role="region" aria-label="Old PDF" data-empty="The old version appears here, with removed lines in red."></div>
+          <h3 class="panehead"><i class="dot"></i><span class="ptitle">New</span> <span id="lb"></span></h3>
+          <div class="pdfcol" id="pb" role="region" aria-label="New PDF" data-empty="The new version appears here, with a green bar beside every change."></div>
         </div>
-        <div class="pane">
-          <h3 class="panehead"><i class="dot"></i>New <span id="lb"></span></h3>
-          <div class="pdfcol" id="pb" role="region" aria-label="New PDF" data-empty="The new version appears here, with added lines in green."></div>
-        </div>
+      </div>
+
+      <div id="selbar" hidden>
+        <button id="hlbtn" class="primary" title="Keep the selected text marked in the PDF">Highlight <kbd>⇧⌘H</kbd></button>
+        <button id="notebtn" title="Leave a note of your own here, on this computer only (⌥-double-click does it anywhere)">Note</button>
       </div>
 
       <div class="statusbar">

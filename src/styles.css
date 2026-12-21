@@ -126,7 +126,7 @@ select {
 #graphbtn { margin-left: auto; }
 #filter { display: inline-flex; align-items: center; gap: var(--s1); height: 22px; padding: 0 2px 0 10px; border-radius: 11px; background: var(--accent-soft); color: var(--accent-fg); font-size: 12px; }
 #graph { height: min(52vh, 440px); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.hint { font-size: 12px; }
+.hint { display: -webkit-box; height: 2.9em; overflow: hidden; font-size: 12px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } /* two lines, always: what the pointer is on must not move the list */
 #graph[hidden] + .hint { display: none; }
 #list { display: grid; gap: var(--s2); }
 #empty { padding: 36px var(--s4); border: 1px dashed var(--border); border-radius: var(--radius-lg); color: var(--muted); text-align: center; }
@@ -181,7 +181,10 @@ input.addtag:focus { width: 11em; border-style: solid; }
 #editor .cm-cursor { border-left-color: var(--accent-fg); }
 #editor .cm-gutters { border-right: 1px solid var(--border); background: var(--surface); color: var(--muted); }
 #editor .cm-activeLine, #editor .cm-activeLineGutter { background: var(--tint); }
-#editor .cm-selectionBackground { background: var(--accent-soft); }
+/* the selection is the strongest mark, focused or not (after a jump from the PDF the focus is still there);
+   CodeMirror's "same text elsewhere" stays a quiet underline so it doesn't outshine it */
+#editor .cm-selectionBackground, #editor .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: #4caf5099; }
+#editor .cm-selectionMatch { background: none; border-bottom: 2px solid #4caf5088; }
 #editor .cm-tooltip, #editor .cm-panels { border: 1px solid var(--border); background: var(--surface); color: var(--fg); }
 #editor .cm-button, #editor .cm-textfield { height: 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 12px; } /* the ⌘F panel */
 .tok-typeName { color: var(--syn-command); } /* \commands */
@@ -204,20 +207,40 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .statusbar { display: flex; gap: var(--s4); align-items: center; height: 24px; padding: 0 var(--s3); border-top: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 #status { flex: 1; overflow: hidden; text-overflow: ellipsis; -webkit-user-select: text; user-select: text; cursor: auto; } /* errors land here: let them be copied */
 
-/* ---- compare ---- */
-#diff { flex: 1; overflow: auto; font: 12px/1.5 var(--mono); }
-#diff h4 { position: sticky; top: 0; margin: 0; padding: 5px var(--s3); border-bottom: 1px solid var(--border); background: var(--surface); font: 600 12px var(--font); }
-#diff div { padding: 0 var(--s3) 0 calc(var(--s3) + 2ch); text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; } /* wrapped text lines up after the +/− */
-#diff .add { background: var(--add); }
-#diff .del { background: var(--del); }
-#diff .hunk { margin-top: var(--s2); background: var(--tint); color: var(--muted); }
+/* ---- compare: the list of changes ---- */
+#diff { flex: 1; overflow: auto; }
+#diff h4 { position: sticky; top: 0; z-index: 1; margin: var(--s2) 0 0; padding: 5px var(--s3); border-block: 1px solid var(--border); background: var(--surface); font: 600 12px var(--font); }
+#diff h4 span { margin-left: var(--s2); color: var(--muted); font: 400 11px var(--mono); }
+.who, .other { margin: 0; padding: var(--s1) var(--s3); color: var(--muted); font-size: 12px; -webkit-user-select: text; user-select: text; }
+.sum { display: grid; padding: var(--s1) var(--s2); border-block: 1px solid var(--border); }
+.srow { justify-content: space-between; gap: var(--s3); height: 22px; padding: 0 var(--s1); font-size: 12px; }
+.srow span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.cnt { display: inline-flex; flex: none; gap: 6px; font: 11px var(--mono); }
+.cnt b { font-weight: 400; }
+.cnt .plus { color: var(--ok); }
+.cnt .minus { color: var(--danger); }
+.chg { margin: 6px var(--s2); padding: 2px var(--s2) 6px; border: 1px solid var(--border); border-left: 3px solid var(--muted); border-radius: var(--radius); cursor: pointer; scroll-margin: 40px 0 var(--s2); } /* clear of the sticky heading */
+.chg.add { border-left-color: var(--ok); }
+.chg.del { border-left-color: var(--danger); }
+.chg:hover { background: var(--tint); }
+.chg.on { border-color: var(--accent-fg); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-fg); }
+.chg .meta { display: flex; gap: var(--s2); align-items: center; height: 22px; color: var(--muted); font-size: 11px; }
+.chg .src { height: 18px; margin-left: -4px; padding: 0 var(--s1); color: var(--muted); font: 11px var(--mono); }
+.chg .out { display: none; }
+.chg.nopdf .out { display: inline; } /* a comment, the preamble, a file the document does not read */
+.chg p { margin: 0; font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.chg ins, .chg del { padding: 0 1px; border-radius: 2px; text-decoration: none; }
+.chg ins { background: var(--add); }
+.chg del { background: var(--del); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+.panehead .sp { flex: 1; }
+.panehead .step { flex: none; width: 22px; height: 20px; padding: 0; font-size: 14px; }
+#cpos { flex: none; min-width: 5ch; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* ---- PDF pages (preview and compare) ---- */
 .pdfcol { flex: 1; overflow: auto; min-height: 0; background: var(--well); }
 .pdfcol .page { position: relative; margin: 8px auto; background: #fff; box-shadow: 0 1px 3px #0003; }
 .pdfcol canvas { display: block; }
-.pdfcol .mark { position: absolute; border-radius: 2px; background: #2da44e55; mix-blend-mode: multiply; pointer-events: none; }
-.pdfcol .mark.del { background: #e5534b55; }
+.pdfcol .page > canvas { width: 100%; height: 100%; } /* a page changes size at once; its picture is drawn again after, and stretches until then */
 .note { padding: var(--s5); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .note.busy { text-align: center; }
 .note.busy::before { margin-right: var(--s2); vertical-align: -1px; }
@@ -228,11 +251,15 @@ input.addtag:focus { width: 11em; border-style: solid; }
 /* notes on the PDF */
 .pdfcol .pin { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; padding: 0; border-radius: 50% 50% 50% 0; background: #f5c518; border: 1px solid #b38f00; box-shadow: 0 1px 3px #0006; cursor: pointer; z-index: 2; }
 .pdfcol .pin:focus-visible { outline: 2px solid #f5c518; outline-offset: 2px; }
-.pdfcol .notepop { position: absolute; z-index: 3; width: 250px; padding: 8px; border-radius: 8px; background: #fff8d6; color: #222; box-shadow: 0 4px 16px #0005; }
+.pdfcol .notepop { position: absolute; z-index: 3; width: 320px; padding: 8px; border-radius: 8px; background: #fff8d6; color: #222; box-shadow: 0 4px 16px #0005; }
 .notepop textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 13px -apple-system, system-ui, sans-serif; background: #fffdf0; color: #222; border: 1px solid #d9c76a; border-radius: 4px; padding: 4px; }
 .notepop .row { display: flex; gap: 4px; align-items: center; margin-top: 6px; }
 .notepop .sp { flex: 1; }
 .notepop .src { font: 11px ui-monospace, monospace; color: #555; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.notepop button { padding: 0 8px; }
+/* "Find in PDF": where the cursor's line is printed */
+.pdfcol .selmark { position: absolute; z-index: 2; border-radius: 2px; background: color-mix(in srgb, var(--accent) 28%, transparent); mix-blend-mode: multiply; pointer-events: none; }
+.pdfcol .here { position: absolute; z-index: 2; border-radius: 2px; background: color-mix(in srgb, var(--accent) 22%, transparent); mix-blend-mode: multiply; pointer-events: none; animation: flash 1.2s ease-out; }
 
 /* home: activity and rename */
 .project .title { display: flex; gap: 4px; align-items: center; min-width: 0; }
@@ -241,17 +268,15 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .project .renamebox { font: 600 14px -apple-system, system-ui, sans-serif; min-width: 16em; }
 .project .meta { grid-column: 1; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .chip.new { border-style: solid; border-color: var(--accent); color: var(--accent); font-weight: 600; }
-
-/* compare: word-level changes and jump targets */
-#diff mark { border-radius: 2px; padding: 0 1px; color: inherit; }
-#diff .del mark { background: #e5484d66; text-decoration: line-through; text-decoration-color: #e5484daa; }
-#diff .add mark { background: #30a46c77; }
-#diff .add, #diff .del { cursor: pointer; }
-.pdfcol .mark.flash { animation: flash 1.2s ease-out; }
-@keyframes flash { 0%, 40% { outline: 3px solid var(--accent); outline-offset: 2px; } 100% { outline: 3px solid transparent; outline-offset: 2px; } }
+.pill .chip.new + .x { border-color: var(--accent); color: var(--accent); } /* × marks them as seen */
+/* the check for new commits: a line over the list, and why a project could not be checked */
+#news { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
+#news:empty { display: none; }
+.warn { overflow: hidden; max-width: 46ch; color: var(--danger); text-overflow: ellipsis; white-space: nowrap; }
 
 /* file tree */
-#tree { width: 210px; flex: none; overflow: auto; padding: 6px 4px; border-right: 1px solid var(--border); background: var(--bg); font-size: 12.5px; }
+#treepane { flex: none; width: 210px; }
+#tree { flex: 1; min-height: 0; overflow: auto; padding: 6px 4px; background: var(--bg); font-size: 12.5px; }
 #tree details details, #tree details > .tfile { margin-left: 12px; }
 #tree summary { padding: 2px 6px; border-radius: 4px; cursor: pointer; color: var(--muted); white-space: nowrap; }
 #tree summary:hover, #tree .tfile:hover { background: var(--tint); }
@@ -259,8 +284,115 @@ input.addtag:focus { width: 11em; border-style: solid; }
 #tree > .tfile { width: 100%; }
 #tree .tfile.active { background: var(--accent-soft); font-weight: 600; }
 #tree .tfile.main::after { content: " ★"; color: var(--accent); }
+#tree.dirty .tfile.active::before { content: "● "; color: var(--accent-fg); } /* typed and not saved yet */
 
-/* compare: changed words inside a changed line */
-.pdfcol .mark.soft { opacity: 0.35; }
-.pdfcol .wmark { position: absolute; border-radius: 2px; background: #2da44eaa; mix-blend-mode: multiply; pointer-events: none; }
-.pdfcol .wmark.del { background: #e5534baa; }
+/* draggable dividers */
+.split > * { min-width: 0; }
+.split > .gutter { flex: none; width: 5px; margin: 0 -2px; z-index: 1; cursor: col-resize; background: transparent; touch-action: none; }
+.split > .gutter:hover, .split > .gutter.drag { background: var(--accent); opacity: 0.5; }
+.split > .gutter:has(+ [hidden]) { display: none; }
+.pdfcol .pages { width: max-content; min-width: 100%; }
+
+#olbtn.ok { color: var(--accent); border-color: var(--accent); }
+
+/* sort and drag-to-reorder */
+#sort { margin-left: auto; }
+.project { cursor: grab; }
+.project button, .project input { cursor: auto; }
+.project { transition: box-shadow 0.18s ease, scale 0.18s ease; }
+/* lifted out of the list: it grows a little (animated), casts a deep shadow and rides on the
+   pointer (translate, not animated, so it doesn't lag) */
+.project.dragging { cursor: grabbing; position: relative; z-index: 10; scale: 1.03; box-shadow: 0 14px 34px #0006, 0 3px 8px #0004; border-color: var(--accent); }
+.project.dragging.settling { scale: 1; transition: translate 0.18s ease, scale 0.18s ease, box-shadow 0.18s ease; box-shadow: 0 1px 3px #0003; }
+@media (prefers-reduced-motion: reduce) { .project, .project.dragging.settling { transition: none; } }
+.noselect, .noselect * { -webkit-user-select: none; user-select: none; }
+
+/* compare marks on the PDF: a bar beside every changed stretch, a tint on the changed words, a
+   caret where the other version has words this one lacks. --c is this version's colour, --o the other's. */
+.pdfcol .marks { position: absolute; inset: 0; pointer-events: none; --c: #2da44e; --o: #e5534b; }
+.pdfcol .marks.del { --c: #e5534b; --o: #2da44e; }
+.marks > * { position: absolute; cursor: pointer; pointer-events: auto; scroll-margin-top: 48px; }
+.marks .cbar { border-radius: 2px; background: var(--c); }
+.marks .cbar.near { background: repeating-linear-gradient(var(--c) 0 3px, transparent 3px 6px); } /* the change prints nothing itself (a label, a comment): it is next to here */
+.marks .tint { border-bottom: 1.5px solid var(--c); border-radius: 2px; background: color-mix(in srgb, var(--c) 22%, transparent); mix-blend-mode: multiply; }
+.marks .gap { border-left: 1.5px solid var(--o); }
+.marks .gap::before { content: ""; position: absolute; top: -4px; left: -4.75px; border: 4px solid transparent; border-top: 5px solid var(--o); border-bottom: 0; }
+.marks .gone { min-width: 9px; }
+.marks .gone::before { content: ""; position: absolute; top: calc(50% - 5px); border: 5px solid transparent; border-right: 0; border-left: 8px solid var(--o); }
+/* the change being read */
+.marks .cbar.on { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 35%, transparent); }
+.marks .tint.on { background: color-mix(in srgb, var(--c) 40%, transparent); }
+.marks .cbar.flash, .marks .gap.flash, .marks .gone.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { 0%, 40% { outline: 3px solid var(--accent); outline-offset: 2px; } 100% { outline: 3px solid transparent; outline-offset: 2px; } }
+
+/* ---- selectable PDF text: pdf.js's text layer, sized by the page's --s (pixels per point), so a zoom needs no new layer ---- */
+.textLayer { --total-scale-factor: var(--s); --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); position: absolute; inset: 0; overflow: clip; z-index: 0; color-scheme: only light; line-height: 1; text-align: initial; text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; }
+.textLayer :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; -webkit-user-select: text; user-select: text; }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.textLayer .markedContent { display: contents; }
+.textLayer ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
+.textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; -webkit-user-select: none; user-select: none; }
+.textLayer.selecting .endOfContent { top: 0; }
+#selbar { position: fixed; z-index: 20; display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 4px 16px #0005; }
+
+/* ---- highlights, and matches of a find in the PDF: boxes in points on the page, above the picture and under the marks ---- */
+.pdfcol .hls, .pdfcol .finds { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
+.hls .hl { position: absolute; border-radius: 2px; opacity: 0.55; }
+.hls .hl.noted { box-shadow: inset 0 -2px #b38f00; }
+.finds .find { position: absolute; border-radius: 2px; background: #ffe14d; }
+.finds .find.on { background: #ff9a1f; outline: 2px solid #ff9a1f; }
+.notepop .quote { display: block; max-height: 4.5em; margin-bottom: 6px; overflow: hidden; color: #555; font-size: 12px; quotes: none; }
+.notepop .quote::before { content: "“"; } .notepop .quote::after { content: "”"; }
+
+/* the find bar over a PDF: a zero-height strip pinned to the top of the scrolling column, so it neither scrolls away nor pushes the pages */
+.pfindwrap { position: sticky; top: 0; left: 0; z-index: 6; width: 100%; height: 0; }
+.pfind { position: absolute; top: var(--s2); right: var(--s4); display: flex; gap: 2px; align-items: center; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 4px 16px #0004; }
+.pfind input { width: 150px; height: 24px; }
+.pfind input.none { border-color: var(--danger); }
+.pfind .cnt { min-width: 7ch; padding: 0 4px; color: var(--muted); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pfind .step { flex: none; width: 24px; height: 24px; padding: 0; font-size: 14px; }
+
+/* ---- search all files (⇧⌘F) ---- */
+#psearch { flex: none; border-bottom: 1px solid var(--border); background: var(--surface); }
+#psearch .row { display: flex; gap: var(--s2); align-items: center; padding: var(--s2) var(--s3); }
+#psq { flex: 1; }
+#psn { flex: none; color: var(--muted); font-size: 12px; }
+#psl { max-height: 38vh; overflow: auto; border-top: 1px solid var(--border); }
+#psl:empty { display: none; }
+#psl .hit { display: flex; justify-content: flex-start; gap: var(--s3); align-items: baseline; width: 100%; height: auto; padding: 3px var(--s3); border: 0; border-radius: 0; background: none; text-align: left; font: 12px/1.5 var(--mono); }
+#psl .hit.on { background: var(--accent-soft); }
+#psl .where { flex: none; max-width: 40%; overflow: hidden; color: var(--accent-fg); text-overflow: ellipsis; }
+#psl .snip { min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+#psl mark { padding: 0 1px; border-radius: 2px; background: #ffe14d; color: #1f1f1d; }
+
+/* ---- collapsing a pane: its header becomes a thin strip with the title set upright-sideways; the strip opens it again ---- */
+.panehead .ptitle { color: var(--fg); font-weight: 600; }
+.panehead .fold { flex: none; width: 20px; height: 20px; margin-left: -6px; padding: 0; font-size: 14px; line-height: 1; color: var(--muted); }
+.pane.folded { flex: none !important; width: 30px !important; min-width: 30px; cursor: pointer; background: var(--bg); }
+.pane.folded > :not(.panehead) { display: none !important; }
+.pane.folded .panehead { flex: 1; flex-direction: column; align-items: center; height: auto; padding: 6px 0; border-bottom: 0; }
+.pane.folded .panehead > :not(.fold):not(.ptitle) { display: none; }
+.pane.folded .ptitle { writing-mode: vertical-rl; }
+.split > .gutter:has(+ .folded), .split > .folded + .gutter { pointer-events: none; }
+
+/* ---- the highlights menu: a list at the top of the PDF pane ---- */
+#hlmenu b { min-width: 1.5em; padding: 0 5px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-fg); font-size: 11px; font-weight: 600; text-align: center; }
+#hlpanel { flex: none; display: flex; flex-direction: column; max-height: 45%; border-bottom: 1px solid var(--border); background: var(--surface); }
+#hlpanel .row { display: flex; flex: none; gap: var(--s2); align-items: center; padding: var(--s2) var(--s3); }
+#hlpanel .sp { flex: 1; }
+#hllist { min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
+#hllist .none { padding: var(--s3); color: var(--muted); }
+.hli { display: grid; grid-template-columns: 10px 1fr auto; gap: 2px var(--s2); align-items: start; padding: 6px var(--s3); border-bottom: 1px solid var(--border); cursor: pointer; }
+.hli:hover { background: var(--tint); }
+.hli .swatch { width: 10px; height: 10px; margin-top: 4px; border-radius: 2px; }
+.hli .swatch.pin { border-radius: 50% 50% 50% 0; background: #f5c518; }
+.hli .meta { color: var(--muted); font-size: 11px; }
+.hli .q { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12.5px; overflow-wrap: anywhere; }
+.hli .n { color: var(--muted); font-size: 12px; font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hli .acts { display: flex; grid-row: 1; grid-column: 3; gap: 2px; }
+.hli .acts button { height: 22px; padding: 0 var(--s2); font-size: 11.5px; }
+.hls .hl.flash, .pdfcol .pin.flash { animation: flash 1.2s ease-out; }
+
+/* the source line a double-click in the PDF lands on */
+.cm-line.cm-flash { animation: lineflash 1.3s ease-out; }
+@keyframes lineflash { 0%, 35% { background: color-mix(in srgb, var(--accent) 30%, transparent); } 100% { background: transparent; } }

@@ -28,6 +28,10 @@ directories = "6.0.0"
 toml = "1.2.3"
 url = "2.5.9"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# already in the tree through wry; turns on the system spell check of the webview
+objc2-foundation = { version = "0.3.2", features = ["NSUserDefaults", "NSString"] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
