@@ -5,9 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Command,
 };
-use tauri::Manager;
 
-const KEYRING_SERVICE: &str = "overtree";
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Project {
@@ -16,6 +14,9 @@ struct Project {
     path: PathBuf,
     #[serde(default)]
     tags: Vec<String>,
+    /// Newest commit the user has looked at; "what's new" counts from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -48,13 +49,26 @@ fn save_config(cfg: &Config) -> Result<(), String> {
     fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
-fn token_for(host: &str) -> Option<String> {
-    keyring::Entry::new(KEYRING_SERVICE, host).ok()?.get_password().ok()
+/// Tokens live in `tokens.toml` next to the config, readable only by the user (0600).
+fn tokens_path() -> Result<PathBuf, String> {
+    Ok(config_path()?.with_file_name("tokens.toml"))
 }
 
-/// Parses an https git URL into (host, repo name).
-fn parse_url(raw: &str) -> Result<(String, String), String> {
-    let u = url::Url::parse(raw.trim()).map_err(|_| "not a valid URL".to_string())?;
+fn load_tokens() -> std::collections::BTreeMap<String, String> {
+    tokens_path()
+        .ok()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| toml::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn token_for(host: &str) -> Option<String> {
+    load_tokens().remove(host)
+}
+
+/// Parses an https git URL into (host, repo name, URL without user:pass@).
+fn parse_url(raw: &str) -> Result<(String, String, String), String> {
+    let mut u = url::Url::parse(raw.trim()).map_err(|_| "not a valid URL".to_string())?;
     if u.scheme() != "https" {
         return Err("only https:// git URLs are supported".into());
     }
@@ -65,7 +79,10 @@ fn parse_url(raw: &str) -> Result<(String, String), String> {
         .map(|p| p.trim_end_matches(".git").to_string())
         .filter(|n| !n.is_empty() && n != "." && n != "..")
         .ok_or("cannot get repo name from URL")?;
-    Ok((host, name))
+    // libgit2 never asks for the token when the URL already names a user (Overleaf's "git@")
+    let _ = u.set_username("");
+    let _ = u.set_password(None);
+    Ok((host, name, u.to_string()))
 }
 
 #[tauri::command]
@@ -75,21 +92,32 @@ fn list_projects() -> Result<Vec<Project>, String> {
 
 #[tauri::command]
 fn set_token(host: String, token: String) -> Result<(), String> {
-    keyring::Entry::new(KEYRING_SERVICE, &host)
-        .and_then(|e| e.set_password(token.trim()))
-        .map_err(|e| e.to_string())
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Ok(s) = fs::read_to_string(tokens_path()?) {
+        toml::from_str::<std::collections::BTreeMap<String, String>>(&s).map_err(|e| format!("tokens.toml is broken, fix or delete it: {e}"))?;
+    }
+    let mut tokens = load_tokens();
+    tokens.insert(host, token.trim().to_string());
+    let path = tokens_path()?;
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("toml.tmp");
+    let _ = fs::remove_file(&tmp); // mode applies only on create
+    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut f, toml::to_string(&tokens).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
+    fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
 /// Clones `url` into `parent/<repo name>`. Errors with `AUTH_REQUIRED:<host>` when the
 /// server wants credentials we don't have (or the stored token was rejected).
 #[tauri::command]
 async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
-    let (host, name) = parse_url(&url)?;
+    let (host, name, url) = parse_url(&url)?;
     let dest = parent.join(&name);
     if dest.exists() {
         return Err(format!("{} already exists", dest.display()));
     }
     let token = token_for(&host);
+    let had_token = token.is_some();
     let (u, d) = (url.trim().to_string(), dest.clone());
     let res = tauri::async_runtime::spawn_blocking(move || {
         let mut tried = false;
@@ -118,10 +146,12 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
             || e.message().contains("auth")
             || e.message().contains("401")
             || e.message().contains("403");
-        return Err(if auth { format!("AUTH_REQUIRED:{host}") } else { e.message().to_string() });
+        eprintln!("clone failed (token found: {had_token}): {}", e.message());
+        // the UI says "token rejected" vs "token needed" based on the extra flag
+        return Err(if auth { format!("AUTH_REQUIRED:{host}:{}", if had_token { "rejected" } else { "missing" }) } else { e.message().to_string() });
     }
 
-    let project = Project { name, url: url.trim().to_string(), path: dest, tags: vec![] };
+    let project = Project { name, url: url.trim().to_string(), path: dest, tags: vec![], seen: None };
     let mut cfg = load_config()?;
     cfg.projects.push(project.clone());
     save_config(&cfg)?;
@@ -158,36 +188,137 @@ fn set_tags(path: PathBuf, tags: Vec<String>) -> Result<(), String> {
     save_config(&cfg)
 }
 
-/// Commit authors of every project, keyed by path (names deduped case-insensitively).
+#[derive(Serialize)]
+struct Overview {
+    authors: Vec<String>,
+    /// Newest commit time among HEAD and its upstream (unix seconds), for sorting.
+    last: i64,
+    /// Upstream tip if the branch has one, else HEAD: the newest version anyone pushed.
+    tip: Option<String>,
+    /// Commits in `tip` the user hasn't seen yet, newest first (at most 50).
+    new: Vec<Commit>,
+}
+
+fn commit_info(c: &git2::Commit) -> Commit {
+    Commit {
+        sha: c.id().to_string(),
+        summary: String::from_utf8_lossy(c.summary_bytes().unwrap_or_default()).into_owned(),
+        author: merge_authors(vec![(String::from_utf8_lossy(c.author().name_bytes()).into_owned(), String::new())])
+            .pop()
+            .unwrap_or_default(),
+        time: c.time().seconds(),
+    }
+}
+
+/// Upstream tip of the checked-out branch, if it has one.
+fn upstream(repo: &git2::Repository) -> Option<git2::Oid> {
+    let head = repo.head().ok()?;
+    git2::Branch::wrap(head).upstream().ok()?.get().target()
+}
+
+fn overview_of(p: &Project) -> Overview {
+    let mut o = Overview { authors: vec![], last: 0, tip: None, new: vec![] };
+    let Ok(repo) = git2::Repository::open(&p.path) else { return o };
+    let head = repo.head().ok().and_then(|h| h.target());
+    let tip = upstream(&repo).or(head);
+    o.tip = tip.map(|t| t.to_string());
+    let mut pairs = vec![];
+    if let Ok(mut walk) = repo.revwalk() {
+        head.into_iter().chain(tip).for_each(|id| drop(walk.push(id)));
+        for c in walk.flatten().filter_map(|id| repo.find_commit(id).ok()) {
+            o.last = o.last.max(c.time().seconds());
+            let a = c.author();
+            pairs.push((String::from_utf8_lossy(a.name_bytes()).into_owned(), String::from_utf8_lossy(a.email_bytes()).into_owned()));
+        }
+    }
+    o.authors = merge_authors(pairs);
+    let seen = p.seen.as_deref().and_then(|s| git2::Oid::from_str(s).ok()).filter(|s| repo.find_commit(*s).is_ok());
+    if let (Some(tip), Some(seen)) = (tip, seen) {
+        if let Ok(mut walk) = repo.revwalk() {
+            if walk.push(tip).is_ok() && walk.hide(seen).is_ok() {
+                o.new = walk.flatten().take(50).filter_map(|id| repo.find_commit(id).ok()).map(|c| commit_info(&c)).collect();
+            }
+        }
+    }
+    o
+}
+
+/// Authors, last activity and unseen commits of every project, keyed by path. With `fetch`,
+/// every project fetches from origin first (in parallel; offline ones just stay as they were).
+/// A project seen for the first time starts with nothing new.
 #[tauri::command]
-async fn all_authors() -> Result<std::collections::HashMap<PathBuf, Vec<String>>, String> {
-    let projects = load_config()?.projects;
+async fn overview(fetch: bool) -> Result<std::collections::HashMap<PathBuf, Overview>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        projects
-            .into_iter()
-            .map(|p| {
-                let mut names: Vec<String> = vec![];
-                let mut add = |n: String| {
-                    let key = n.to_lowercase();
-                    if !n.is_empty() && !names.iter().any(|x| x.to_lowercase() == key) {
-                        names.push(n);
-                    }
-                };
-                if let Ok(repo) = git2::Repository::open(&p.path) {
-                    if let Ok(mut walk) = repo.revwalk() {
-                        if walk.push_head().is_ok() {
-                            for c in walk.flatten().filter_map(|id| repo.find_commit(id).ok()) {
-                                add(String::from_utf8_lossy(c.author().name_bytes()).trim().to_string());
-                            }
-                        }
-                    }
+        if fetch {
+            let projects = load_config()?.projects;
+            std::thread::scope(|s| {
+                for p in &projects {
+                    s.spawn(|| git_remote(&p.path, &["fetch", "--prune", "--quiet"]));
                 }
-                (p.path, names)
+            });
+        }
+        let mut cfg = load_config()?; // read after the fetch, so edits made meanwhile survive
+        let mut changed = false;
+        let out = cfg
+            .projects
+            .iter_mut()
+            .map(|p| {
+                let o = overview_of(p);
+                if p.seen.is_none() && o.tip.is_some() {
+                    p.seen = o.tip.clone();
+                    changed = true;
+                }
+                (p.path.clone(), o)
             })
-            .collect()
+            .collect();
+        if changed {
+            save_config(&cfg)?;
+        }
+        Ok(out)
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn set_seen(path: PathBuf, sha: String) -> Result<(), String> {
+    let mut cfg = load_config()?;
+    cfg.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?.seen = Some(sha);
+    save_config(&cfg)
+}
+
+#[tauri::command]
+fn set_name(path: PathBuf, name: String) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("name is empty".into());
+    }
+    let mut cfg = load_config()?;
+    cfg.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?.name = name.to_string();
+    save_config(&cfg)
+}
+
+/// One name per person: commits sharing an email get the longest name seen for it
+/// ("Edem" + "Edem Beytullaev" → "Edem Beytullaev"), then equal names merge case-insensitively.
+/// Overleaf writes a missing last name as "undefined"; that word is dropped.
+fn merge_authors(pairs: Vec<(String, String)>) -> Vec<String> {
+    let clean = |n: &str| n.trim().trim_end_matches(" undefined").trim().to_string();
+    let mut best: std::collections::HashMap<String, String> = Default::default();
+    for (n, e) in &pairs {
+        let n = clean(n);
+        let b = best.entry(e.to_lowercase()).or_default();
+        if n.len() > b.len() {
+            *b = n;
+        }
+    }
+    let mut names: Vec<String> = vec![];
+    for (_, e) in &pairs {
+        let n = &best[&e.to_lowercase()];
+        if !n.is_empty() && !names.iter().any(|x| x.to_lowercase() == n.to_lowercase()) {
+            names.push(n.clone());
+        }
+    }
+    names
 }
 
 fn walk_tex(dir: &Path, root: &Path, out: &mut Vec<String>) {
@@ -198,9 +329,10 @@ fn walk_tex(dir: &Path, root: &Path, out: &mut Vec<String>) {
         if name.to_string_lossy().starts_with('.') {
             continue; // .git, .cache
         }
-        if p.is_dir() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            // file_type doesn't follow symlinks, so a link loop can't recurse forever
             walk_tex(&p, root, out);
-        } else if p.extension().is_some_and(|x| x == "tex") {
+        } else if p.extension().is_some_and(|x| ["tex", "bib", "sty", "cls"].iter().any(|e| x == *e)) {
             out.push(p.strip_prefix(root).unwrap().to_string_lossy().into_owned());
         }
     }
@@ -212,14 +344,15 @@ struct TexFiles {
     main: Option<String>,
 }
 
-/// All .tex files plus a guess at the root document (main.tex wins, else first with \documentclass).
+/// All .tex/.bib/.sty/.cls files plus a guess at the root document (main.tex wins, else first with \documentclass).
 #[tauri::command]
 fn list_tex(path: PathBuf) -> TexFiles {
     let mut files = vec![];
     walk_tex(&path, &path, &mut files);
     files.sort();
     let is_root = |f: &String| {
-        fs::read_to_string(path.join(f))
+        f.ends_with(".tex")
+            && fs::read_to_string(path.join(f))
             .is_ok_and(|s| s.lines().any(|l| l.trim_start().starts_with("\\documentclass")))
     };
     let main = files
@@ -291,20 +424,170 @@ fn engine_flag(engine: &str) -> Result<&'static str, String> {
     }
 }
 
-/// Creates `.cache`, hides it from git status, and lets the webview load files from it.
-fn prepare_cache(app: &tauri::AppHandle, path: &Path) -> Result<PathBuf, String> {
+/// Creates `.cache` and hides it from git status.
+fn prepare_cache(path: &Path) -> Result<PathBuf, String> {
     let cache = path.join(".cache");
     fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
-    // keep .cache out of `git status` without touching the repo's own .gitignore
+    git_exclude(path, "/.cache/");
+    Ok(cache)
+}
+
+/// Keeps our own folders out of `git status` without touching the repo's .gitignore.
+fn git_exclude(path: &Path, pattern: &str) {
     let exclude = path.join(".git/info/exclude");
     let ex = fs::read_to_string(&exclude).unwrap_or_default();
-    if !ex.lines().any(|l| l.trim() == "/.cache/") {
+    if !ex.lines().any(|l| l.trim() == pattern) {
         let _ = fs::create_dir_all(exclude.parent().unwrap());
         let sep = if ex.is_empty() || ex.ends_with('\n') { "" } else { "\n" };
-        let _ = fs::write(&exclude, format!("{ex}{sep}/.cache/\n"));
+        let _ = fs::write(&exclude, format!("{ex}{sep}{pattern}\n"));
     }
-    app.asset_protocol_scope().allow_directory(&cache, true).map_err(|e| e.to_string())?;
-    Ok(cache)
+}
+
+// ---- personal PDF notes: <project>/.overtree/notes.json, never committed ----
+
+#[tauri::command]
+fn load_notes(path: PathBuf) -> Result<serde_json::Value, String> {
+    match fs::read_to_string(path.join(".overtree/notes.json")) {
+        Ok(s) => serde_json::from_str(&s).map_err(|e| format!("notes.json is broken: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!([])),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn save_notes(path: PathBuf, notes: serde_json::Value) -> Result<(), String> {
+    let dir = path.join(".overtree");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    git_exclude(&path, "/.overtree/");
+    let tmp = dir.join("notes.json.tmp"); // write-then-rename: a crash never eats the notes
+    fs::write(&tmp, serde_json::to_string_pretty(&notes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::rename(tmp, dir.join("notes.json")).map_err(|e| e.to_string())
+}
+
+/// Source file (relative to the project) and line under point `x,y` (PDF points from the
+/// top-left) of `page`, via `synctex edit`.
+#[tauri::command]
+async fn synctex_edit(path: PathBuf, pdf: PathBuf, page: u32, x: f64, y: f64) -> Result<Option<(String, u32)>, String> {
+    if !pdf.starts_with(path.join(".cache")) || pdf.components().any(|c| c == Component::ParentDir) {
+        return Err("pdf outside project cache".into());
+    }
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        cmd("synctex").arg("edit").arg("-o").arg(format!("{page}:{x}:{y}:{}", pdf.display())).output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("cannot run synctex: {e}"))?;
+    Ok(parse_synctex_edit(&String::from_utf8_lossy(&out.stdout), &path))
+}
+
+fn parse_synctex_edit(out: &str, project: &Path) -> Option<(String, u32)> {
+    let input = out.lines().find_map(|l| l.strip_prefix("Input:"))?;
+    let line = out.lines().find_map(|l| l.strip_prefix("Line:"))?.trim().parse().ok()?;
+    let p = Path::new(input.trim());
+    let rel = p.strip_prefix(project).unwrap_or(p);
+    let mut rel: PathBuf = rel.components().filter(|c| !matches!(c, Component::CurDir)).collect();
+    if let Ok(r) = rel.strip_prefix(".cache/wt") {
+        rel = r.components().skip(1).collect(); // built by Compare in .cache/wt/<sha>/
+    }
+    Some((rel.to_string_lossy().into_owned(), line))
+}
+
+// ---- git sync: the system git, so merges, hooks and the user's config all work ----
+
+#[derive(Serialize, Default, Debug, PartialEq)]
+struct GitState {
+    branch: String,
+    upstream: bool,
+    ahead: u32,
+    behind: u32,
+    changed: u32,
+}
+
+fn parse_git_status(out: &str) -> GitState {
+    let mut st = GitState::default();
+    for l in out.lines() {
+        if let Some(b) = l.strip_prefix("# branch.head ") {
+            st.branch = b.to_string();
+        } else if l.starts_with("# branch.upstream ") {
+            st.upstream = true;
+        } else if let Some(ab) = l.strip_prefix("# branch.ab ") {
+            let mut it = ab.split(' ');
+            st.ahead = it.next().and_then(|a| a.trim_start_matches('+').parse().ok()).unwrap_or(0);
+            st.behind = it.next().and_then(|b| b.trim_start_matches('-').parse().ok()).unwrap_or(0);
+        } else if !l.starts_with('#') && !l.is_empty() {
+            st.changed += 1;
+        }
+    }
+    st
+}
+
+fn git(path: &Path) -> Command {
+    let mut c = cmd("git");
+    c.arg("-C").arg(path).env("GIT_TERMINAL_PROMPT", "0"); // never hang waiting for a password
+    c
+}
+
+/// Branch, ahead/behind of upstream (as of the last fetch) and number of changed files.
+#[tauri::command]
+fn git_state(path: PathBuf) -> Result<GitState, String> {
+    let out = git(&path).args(["status", "--porcelain=v2", "--branch"]).output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    Ok(parse_git_status(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn run_git(c: &mut Command) -> Result<String, String> {
+    let out = c.output().map_err(|e| format!("cannot run git: {e}"))?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if out.status.success() { Ok(text.trim().to_string()) } else { Err(text.trim().to_string()) }
+}
+
+/// A git command that talks to origin, with the saved token for origin's host if there is one.
+fn git_remote(path: &Path, args: &[&str]) -> Result<String, String> {
+    let mut c = git(path);
+    let url = run_git(git(path).args(["remote", "get-url", "origin"])).unwrap_or_default();
+    let host = parse_url(&url).ok().map(|(host, ..)| host);
+    if let Some((host, token)) = host.as_ref().and_then(|h| Some((h, token_for(h)?))) {
+        // the token reaches git through the environment, never the command line, and only
+        // for origin's host: another remote or a submodule elsewhere never sees it
+        c.env("OVERTREE_TOKEN", token).env("OVERTREE_HOST", host).args([
+            "-c",
+            "credential.helper=",
+            "-c",
+            "credential.helper=!f() { test \"$1\" = get || return 0; h=; while read -r l; do case \"$l\" in host=*) h=\"${l#host=}\";; esac; done; test \"$h\" = \"$OVERTREE_HOST\" && echo username=git && echo \"password=$OVERTREE_TOKEN\"; }; f",
+        ]);
+    }
+    run_git(c.args(args)).map_err(|e| {
+        // the UI asks for a new token on this prefix (same as a failed clone)
+        let auth = ["Authentication failed", "could not read Username", "returned error: 403", "returned error: 401"].iter().any(|m| e.contains(m));
+        match (&host, auth) {
+            (Some(h), true) => format!("AUTH_REQUIRED:{h}:{}", if token_for(h).is_some() { "rejected" } else { "missing" }),
+            _ => e,
+        }
+    })
+}
+
+/// Runs fetch / pull / push (with the saved token for origin's host) or commit (`git add -A`
+/// then commit with `message`). Returns git's output; a failure is an Err with it.
+#[tauri::command]
+async fn git_run(path: PathBuf, action: String, message: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let remote = |args: &[&str]| git_remote(&path, args);
+        match action.as_str() {
+            "fetch" => remote(&["fetch", "--prune"]),
+            "pull" => remote(&["pull", "--no-rebase", "--no-edit"]),
+            "push" => remote(&["push"]),
+            "commit" => {
+                let msg = message.as_deref().map(str::trim).filter(|m| !m.is_empty()).ok_or("empty commit message")?;
+                run_git(git(&path).args(["add", "-A"]))?;
+                run_git(git(&path).args(["commit", "-m", msg]))
+            }
+            _ => Err(format!("unknown git action {action}")),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn cmd(program: &str) -> Command {
@@ -359,10 +642,10 @@ fn cached(k: &Path) -> Option<Build> {
 /// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept as
 /// `.cache/<sha>-<engine>.pdf` and reused next time without running TeX.
 #[tauri::command]
-async fn compile(app: tauri::AppHandle, path: PathBuf, main: String, engine: String) -> Result<Build, String> {
+async fn compile(path: PathBuf, main: String, engine: String) -> Result<Build, String> {
     let flag = engine_flag(&engine)?;
     let src = inside(&path, &main)?;
-    let cache = prepare_cache(&app, &path)?;
+    let cache = prepare_cache(&path)?;
     let keep = clean_head(&path).map(|s| cache.join(format!("{s}-{engine}.pdf")));
     if let Some(b) = keep.as_deref().and_then(cached) {
         return Ok(b);
@@ -379,13 +662,13 @@ async fn compile(app: tauri::AppHandle, path: PathBuf, main: String, engine: Str
 /// Builds commit `sha` in a throwaway worktree under `.cache/wt/` and caches the PDF as
 /// `.cache/<sha>-<engine>.pdf`; returns the cached one right away if it is there.
 #[tauri::command]
-async fn build_version(app: tauri::AppHandle, path: PathBuf, sha: String, main: String, engine: String) -> Result<Build, String> {
+async fn build_version(path: PathBuf, sha: String, main: String, engine: String) -> Result<Build, String> {
     if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("bad commit id {sha}")); // it goes on a git command line
     }
     let flag = engine_flag(&engine)?;
     inside(&path, &main)?;
-    let cache = prepare_cache(&app, &path)?;
+    let cache = prepare_cache(&path)?;
     let keep = cache.join(format!("{sha}-{engine}.pdf"));
     if let Some(b) = cached(&keep) {
         return Ok(b);
@@ -431,17 +714,12 @@ fn list_commits(path: PathBuf) -> Result<Vec<Commit>, String> {
     let repo = git2::Repository::open(&path).map_err(|e| e.to_string())?;
     let mut walk = repo.revwalk().map_err(|e| e.to_string())?;
     walk.push_head().map_err(|e| e.to_string())?;
-    // shortcut: only the last 300 commits of HEAD's history; add paging if projects grow past that
-    Ok(walk
-        .take(300)
-        .filter_map(|id| repo.find_commit(id.ok()?).ok())
-        .map(|c| Commit {
-            sha: c.id().to_string(),
-            summary: String::from_utf8_lossy(c.summary_bytes().unwrap_or_default()).into_owned(),
-            author: String::from_utf8_lossy(c.author().name_bytes()).into_owned(),
-            time: c.time().seconds(),
-        })
-        .collect())
+    if let Some(up) = upstream(&repo) {
+        let _ = walk.push(up); // co-authors' fetched commits are comparable before a pull
+    }
+    walk.set_sorting(git2::Sort::TIME).map_err(|e| e.to_string())?;
+    // shortcut: only the last 300 commits; add paging if projects grow past that
+    Ok(walk.take(300).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect())
 }
 
 #[derive(Serialize, Default)]
@@ -495,6 +773,8 @@ fn read_pdf(path: PathBuf, pdf: PathBuf) -> Result<tauri::ipc::Response, String>
 
 #[derive(Serialize)]
 struct Rect {
+    /// The source line this box belongs to.
+    line: u32,
     page: u32,
     x: f64,
     y: f64,
@@ -517,7 +797,7 @@ async fn synctex_boxes(path: PathBuf, pdf: PathBuf, file: String, lines: Vec<u32
             else {
                 return Err("cannot run synctex".to_string());
             };
-            rects.extend(parse_synctex(&String::from_utf8_lossy(&out.stdout)));
+            rects.extend(parse_synctex(&String::from_utf8_lossy(&out.stdout)).into_iter().map(|r| Rect { line, ..r }));
         }
         Ok(rects)
     })
@@ -536,7 +816,7 @@ fn parse_synctex(out: &str) -> Vec<Rect> {
         match k {
             "Page" => {
                 rects.extend(cur.take());
-                cur = Some(Rect { page: n as u32, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+                cur = Some(Rect { line: 0, page: n as u32, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
             }
             "h" => cur.iter_mut().for_each(|r| r.x = n),
             "v" => cur.iter_mut().for_each(|r| r.y = n),
@@ -572,8 +852,15 @@ pub fn run() {
             diff_tex,
             synctex_boxes,
             read_pdf,
+            load_notes,
+            save_notes,
+            synctex_edit,
+            git_state,
+            git_run,
             set_tags,
-            all_authors
+            overview,
+            set_seen,
+            set_name
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -585,7 +872,9 @@ mod tests {
 
     #[test]
     fn parses_urls() {
-        assert_eq!(parse_url("https://github.com/a/paper.git").unwrap(), ("github.com".into(), "paper".into()));
+        assert_eq!(parse_url("https://github.com/a/paper.git").unwrap().0, "github.com");
+        assert_eq!(parse_url("https://github.com/a/paper.git").unwrap().1, "paper");
+        assert_eq!(parse_url("https://git@git.overleaf.com/64ab").unwrap().2, "https://git.overleaf.com/64ab");
         assert_eq!(parse_url("https://git.overleaf.com/64ab12/").unwrap().1, "64ab12");
         assert!(parse_url("git@github.com:a/b.git").is_err());
         assert!(parse_url("http://github.com/a/b").is_err());
@@ -613,5 +902,27 @@ mod tests {
         let r = parse_synctex(out);
         assert_eq!(r.len(), 1); // zero-size box dropped
         assert_eq!((r[0].page, r[0].x, r[0].y, r[0].w, r[0].h), (1, 133.5, 140.0, 343.7, 8.5));
+    }
+
+    #[test]
+    fn merges_authors() {
+        let p = |n: &str, e: &str| (n.to_string(), e.to_string());
+        let pairs = vec![
+            p("Edem Beytullaev", "gh@noreply"),
+            p("Edem", "edem@ruc.dk"),
+            p("Edem Beytullaev", "edem@ruc.dk"),
+            p("MaxNorm undefined", "max@x"),
+        ];
+        assert_eq!(merge_authors(pairs), vec!["Edem Beytullaev", "MaxNorm"]);
+    }
+
+    #[test]
+    fn parses_git_status_and_synctex_edit() {
+        let st = parse_git_status("# branch.oid abc\n# branch.head master\n# branch.upstream origin/master\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b main.tex\n? new.tex\n");
+        assert_eq!(st, GitState { branch: "master".into(), upstream: true, ahead: 2, behind: 1, changed: 2 });
+        let out = "SyncTeX result begin\nOutput:/p/.cache/build/main.pdf\nInput:/p/./sections/a.tex\nLine:42\nColumn:-1\nSyncTeX result end\n";
+        assert_eq!(parse_synctex_edit(out, Path::new("/p")), Some(("sections/a.tex".into(), 42)));
+        let wt = "Input:/p/.cache/wt/abc/./main.tex\nLine:3\n";
+        assert_eq!(parse_synctex_edit(wt, Path::new("/p")), Some(("main.tex".into(), 3)));
     }
 }

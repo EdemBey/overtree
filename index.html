@@ -9,53 +9,115 @@
   </head>
   <body>
     <main id="app">
-      <h1>overtree</h1>
-      <form id="add">
-        <input id="url" placeholder="https://github.com/you/paper.git" required />
-        <button type="button" id="pick">Folder…</button>
-        <span id="parent" class="muted">no folder chosen</span>
-        <button type="submit">Clone</button>
-      </form>
-      <form id="token" hidden>
-        <label>Token for <b id="host"></b> <input id="tok" type="password" required /></label>
-        <button type="submit">Save &amp; retry</button>
+      <header>
+        <h1>overtree</h1>
+        <p class="muted">Local LaTeX projects, cloned from git</p>
+      </header>
+
+      <form id="add" class="card">
+        <label for="url">Clone a project</label>
+        <div class="row">
+          <input id="url" placeholder="https://github.com/you/paper.git" spellcheck="false" autocorrect="off" required />
+          <button type="submit" id="clonebtn" class="primary spin">Clone</button>
+        </div>
+        <div class="row">
+          <span class="muted">into</span>
+          <button type="button" id="pick">Folder…</button>
+          <span id="parent" class="path">no folder chosen</span>
+        </div>
       </form>
       <p id="msg" role="status"></p>
-      <div class="bar0">
-        <button id="graphbtn">Graph</button>
-        <span id="filter" hidden>Filter: <b id="ftag"></b> <button id="fclear" aria-label="Clear filter">×</button></span>
+      <form id="token" class="card" hidden>
+        <label for="tok">Token for <b id="host"></b></label>
+        <div class="row">
+          <input id="tok" type="password" placeholder="Paste the access token" required />
+          <button type="submit" class="primary">Save &amp; retry</button>
+          <button type="button" id="tokcancel" class="quiet">Cancel</button>
+        </div>
+      </form>
+
+      <div class="row">
+        <h2>Projects</h2>
+        <span id="filter" hidden>Filter: <b id="ftag"></b> <button id="fclear" class="x" aria-label="Clear filter">×</button></span>
+        <button id="graphbtn" aria-pressed="false" title="Show how projects are linked by their authors">Graph</button>
       </div>
       <div id="graph" hidden></div>
+      <p class="hint muted">A line joins two projects that share an author. Click a project to open it.</p>
       <ul id="list"></ul>
+      <p id="empty" hidden></p>
     </main>
+
     <section id="work" hidden>
       <div class="bar">
-        <button id="back">← Projects</button>
+        <button id="back" class="quiet">‹ Projects</button>
         <b id="pname"></b>
-        <select id="file" aria-label="File"></select>
-        <button id="setmain" title="Use this file as the root document">Set as main</button>
-        <select id="engine" aria-label="Engine">
-          <option>pdflatex</option><option>xelatex</option><option>lualatex</option>
-        </select>
-        <button id="compile">Compile ⌘↵</button>
-        <button id="cmpbtn">Compare…</button>
-        <span id="status" class="muted" role="status"></span>
+        <div class="group edit-only">
+          <button id="setmain" title="Use this file as the root document">Set as main</button>
+        </div>
+        <div class="group cmp-only">
+          <span class="mode">Compare</span>
+          <label>Old <select id="va"></select></label>
+          <label>New <select id="vb"></select></label>
+        </div>
+        <div class="group">
+          <select id="engine" aria-label="TeX engine" title="TeX engine">
+            <option>pdflatex</option><option>xelatex</option><option>lualatex</option>
+          </select>
+          <button id="compile" class="primary spin edit-only" title="Build the main file">Compile <kbd>⌘↵</kbd></button>
+          <button id="runcmp" class="primary spin cmp-only" title="Build both versions and show what changed">Compare <kbd>⌘↵</kbd></button>
+        </div>
+        <div class="group edit-only" id="gitgroup">
+          <span id="gitstate" class="gitstate" title="Branch · commits to push ↑ / to pull ↓ (as of the last fetch) · changed files"></span>
+          <button id="gfetch" title="Check the server for co-authors' commits">Fetch</button>
+          <button id="gpull" title="Merge co-authors' commits into your files">Pull</button>
+          <button id="gcommit" title="Commit all changed files">Commit…</button>
+          <button id="gpush" title="Send your commits to the server">Push</button>
+        </div>
+        <form id="gtokform" class="group edit-only" hidden>
+          <label>New token for <b id="gtokhost"></b> <input id="gtok" type="password" required /></label>
+          <button class="primary">Save &amp; retry</button>
+          <button type="button" id="gtokcancel" class="quiet">Cancel</button>
+        </form>
+        <form id="commitform" class="group edit-only" hidden>
+          <input id="cmsg" placeholder="What changed?" aria-label="Commit message" required />
+          <button class="primary">Commit</button>
+          <button type="button" id="ccancel" class="quiet">Cancel</button>
+        </form>
+        <div class="group end">
+          <button id="cmpbtn">Compare…</button>
+        </div>
       </div>
-      <div class="bar" id="cmpbar" hidden>
-        <label>Old <select id="va"></select></label>
-        <label>New <select id="vb"></select></label>
-        <button id="runcmp">Compare</button>
-        <span id="cmpstatus" class="muted" role="status"></span>
-      </div>
-      <ul id="errors"></ul>
+
       <div class="split" id="edit">
-        <div id="editor"></div>
-        <iframe id="pdf" title="PDF preview"></iframe>
+        <nav id="tree" aria-label="Project files"></nav>
+        <div class="pane">
+          <div id="editor"></div>
+          <details id="errors" open hidden>
+            <summary id="errcount"></summary>
+            <ul id="errlist"></ul>
+          </details>
+        </div>
+        <div id="pdf" class="pdfcol" role="region" aria-label="PDF preview" data-empty="No PDF yet. Press Compile (⌘↵) to build it. Double-click the PDF to leave yourself a note."></div>
       </div>
+
       <div class="split" id="cmp" hidden>
-        <div id="diff"></div>
-        <div class="pdfcol" id="pa"></div>
-        <div class="pdfcol" id="pb"></div>
+        <div class="pane">
+          <h3 class="panehead">Changes <span id="dstat"></span></h3>
+          <div id="diff" data-empty="Pick an old and a new version, then press Compare."></div>
+        </div>
+        <div class="pane">
+          <h3 class="panehead"><i class="dot del"></i>Old <span id="la"></span></h3>
+          <div class="pdfcol" id="pa" role="region" aria-label="Old PDF" data-empty="The old version appears here, with removed lines in red."></div>
+        </div>
+        <div class="pane">
+          <h3 class="panehead"><i class="dot"></i>New <span id="lb"></span></h3>
+          <div class="pdfcol" id="pb" role="region" aria-label="New PDF" data-empty="The new version appears here, with added lines in green."></div>
+        </div>
+      </div>
+
+      <div class="statusbar">
+        <span id="status" role="status"></span>
+        <span id="mainname" title="The root document that Compile and Compare build"></span>
       </div>
     </section>
   </body>
