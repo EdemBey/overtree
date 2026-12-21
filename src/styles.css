@@ -152,7 +152,6 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .group.end { margin-left: auto; border-left: 0; }
 .bar label { display: flex; gap: 6px; align-items: center; min-width: 0; color: var(--muted); }
 #pname { overflow: hidden; max-width: 26ch; text-overflow: ellipsis; white-space: nowrap; }
-#file { max-width: 30ch; }
 #va, #vb { max-width: 22vw; }
 /* compare is a mode: the toolbar is tinted and trades its file and Compile controls for the two versions */
 #work.comparing .bar { background: linear-gradient(var(--accent-soft), var(--accent-soft)); }

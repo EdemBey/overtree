@@ -50,6 +50,14 @@ fn save_config(cfg: &Config) -> Result<(), String> {
     fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
+/// Held across every load_config → save_config, so two jobs (overview runs on a background thread) cannot
+/// overwrite each other's change.
+static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn config_lock() -> std::sync::MutexGuard<'static, ()> {
+    CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Tokens live in `tokens.toml` next to the config, readable only by the user (0600).
 fn tokens_path() -> Result<PathBuf, String> {
     Ok(config_path()?.with_file_name("tokens.toml"))
@@ -96,6 +104,7 @@ fn parse_url(raw: &str) -> Result<(String, String, String), String> {
 /// Projects; one still named by its URL's id (Overleaf's hex) gets its document title instead.
 #[tauri::command]
 fn list_projects() -> Result<Vec<Project>, String> {
+    let _lock = config_lock();
     let mut cfg = load_config()?;
     let mut changed = false;
     for p in &mut cfg.projects {
@@ -273,6 +282,7 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
         // a clone of this very project already there (e.g. after Forget): just list it again
         let origin = git2::Repository::open(&dest).ok().and_then(|r| Some(String::from_utf8_lossy(r.find_remote("origin").ok()?.url_bytes()).into_owned()));
         if origin.is_some_and(|o| parse_url(&o).is_ok_and(|(_, _, o)| o == url)) {
+            let _lock = config_lock();
             let mut cfg = load_config()?;
             if let Some(p) = cfg.projects.iter().find(|p| p.path == dest) {
                 return Ok(p.clone());
@@ -320,6 +330,7 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
     }
 
     let project = Project { name, url: url.trim().to_string(), path: dest, tags: vec![], seen: None };
+    let _lock = config_lock();
     let mut cfg = load_config()?;
     cfg.projects.push(project.clone());
     save_config(&cfg)?;
@@ -329,6 +340,7 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
 /// Forgets the project; files on disk are left alone.
 #[tauri::command]
 fn remove_project(path: PathBuf) -> Result<(), String> {
+    let _lock = config_lock();
     let mut cfg = load_config()?;
     cfg.projects.retain(|p| p.path != path);
     save_config(&cfg)
@@ -345,6 +357,7 @@ fn inside(project: &Path, rel: &str) -> Result<PathBuf, String> {
 
 #[tauri::command]
 fn set_tags(path: PathBuf, tags: Vec<String>) -> Result<(), String> {
+    let _lock = config_lock();
     let mut cfg = load_config()?;
     let p = cfg.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?;
     p.tags.clear();
@@ -535,6 +548,8 @@ async fn overleaf_connect(app: tauri::AppHandle) -> Result<(), String> {
             let _ = w.close();
             return;
         }
+        log("connect: gave up after 30 minutes".into());
+        let _ = w.close(); // else the window stays open and listens to nobody
     });
     Ok(())
 }
@@ -590,7 +605,7 @@ fn overleaf_history_people(url: &str, cookie: &str, floor: Option<i64>, since: O
 }
 
 /// GET `url` on overleaf.com with the saved cookies (handed to curl on stdin, never on its
-/// command line). 401/403 or a login page instead of JSON mean the session has expired.
+/// command line). 401 or a login page instead of JSON mean the session has expired.
 fn overleaf_get(url: &str, cookie: &str) -> Result<String, String> {
     overleaf_curl(url, cookie, None)
 }
@@ -615,7 +630,8 @@ fn overleaf_curl(url: &str, cookie: &str, to: Option<&Path>) -> Result<String, S
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if err.contains("401") || err.contains("403") {
+        // only 401 (or a login page, see the parsers) means signed out; a 403 is one project we may not read
+        if err.contains("401") {
             return Err("OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into());
         }
         return Err(format!("Overleaf: {err}"));
@@ -740,43 +756,46 @@ async fn overleaf_version_commit(path: PathBuf, url: String, v: i64, time: i64, 
         let cache = prepare_cache(&path)?;
         let dir = cache.join("overleaf").join(format!("v{v}"));
         let zip = dir.with_extension("zip");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        overleaf_curl(&format!("https://www.overleaf.com/project/{id}/version/{v}/zip"), &cookie, Some(&zip))?;
-        let out = cmd("ditto").args(["-x", "-k"]).arg(&zip).arg(&dir).output().map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            return Err(format!("cannot unpack Overleaf version {v}: {}", String::from_utf8_lossy(&out.stderr)));
-        }
-        // a zip that wraps everything in one folder: commit that folder's contents
-        let mut root = dir.clone();
-        let entries: Vec<_> = fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().filter(|e| e.file_name() != "__MACOSX").collect();
-        if entries.len() == 1 && entries[0].path().is_dir() {
-            root = entries[0].path();
-        }
-        // commit the folder with a private index, leaving the user's index and branches alone
         let index = cache.join("overleaf").join(format!("v{v}.index"));
-        let with_index = |args: &[&str]| {
+        // whatever happens, the zip, the private index and the unpacked folder go: the commit holds the files
+        let done = (|| -> Result<String, String> {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            overleaf_curl(&format!("https://www.overleaf.com/project/{id}/version/{v}/zip"), &cookie, Some(&zip))?;
+            let out = cmd("ditto").args(["-x", "-k"]).arg(&zip).arg(&dir).output().map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(format!("cannot unpack Overleaf version {v}: {}", String::from_utf8_lossy(&out.stderr)));
+            }
+            // a zip that wraps everything in one folder: commit that folder's contents
+            let mut root = dir.clone();
+            let entries: Vec<_> = fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().filter(|e| e.file_name() != "__MACOSX").collect();
+            if entries.len() == 1 && entries[0].path().is_dir() {
+                root = entries[0].path();
+            }
+            // commit the folder with a private index, leaving the user's index and branches alone
+            let with_index = |args: &[&str]| {
+                let mut c = git(&path);
+                c.env("GIT_INDEX_FILE", &index).arg("--work-tree").arg(&root).args(args);
+                run_git(&mut c)
+            };
+            with_index(&["add", "-A", "-f", "."])?;
+            let tree = with_index(&["write-tree"])?;
+            let who = if authors.is_empty() { "Overleaf".to_string() } else { authors.join(", ") };
+            let date = format!("@{time} +0000");
             let mut c = git(&path);
-            c.env("GIT_INDEX_FILE", &index).arg("--work-tree").arg(&root).args(args);
-            run_git(&mut c)
-        };
-        with_index(&["add", "-A", "-f", "."])?;
-        let tree = with_index(&["write-tree"])?;
-        let who = if authors.is_empty() { "Overleaf".to_string() } else { authors.join(", ") };
-        let date = format!("@{time} +0000");
-        let mut c = git(&path);
-        c.args(["commit-tree", &tree, "-m", &format!("Overleaf history version {v}")])
-            .env("GIT_AUTHOR_NAME", &who)
-            .env("GIT_AUTHOR_EMAIL", "overleaf-history@overtree.local")
-            .env("GIT_AUTHOR_DATE", &date)
-            .env("GIT_COMMITTER_NAME", "overtree")
-            .env("GIT_COMMITTER_EMAIL", "overleaf-history@overtree.local")
-            .env("GIT_COMMITTER_DATE", &date);
-        let sha = run_git(&mut c)?;
-        run_git(git(&path).args(["update-ref", &refname, &sha]))?;
-        let _ = fs::remove_file(&index);
-        let _ = fs::remove_dir_all(&dir); // the commit holds the files now; the zip stays as the download cache
-        Ok(sha)
+            c.args(["commit-tree", &tree, "-m", &format!("Overleaf history version {v}")])
+                .env("GIT_AUTHOR_NAME", &who)
+                .env("GIT_AUTHOR_EMAIL", "overleaf-history@overtree.local")
+                .env("GIT_AUTHOR_DATE", &date)
+                .env("GIT_COMMITTER_NAME", "overtree")
+                .env("GIT_COMMITTER_EMAIL", "overleaf-history@overtree.local")
+                .env("GIT_COMMITTER_DATE", &date);
+            let sha = run_git(&mut c)?;
+            run_git(git(&path).args(["update-ref", &refname, &sha]))?;
+            Ok(sha)
+        })();
+        let _ = (fs::remove_file(&zip), fs::remove_file(&index), fs::remove_dir_all(&dir));
+        done
     })
     .await
     .map_err(|e| e.to_string())?
@@ -849,8 +868,9 @@ async fn overleaf_people(force: bool) -> Result<usize, String> {
                 .collect();
             workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|_| vec![Err("crashed".into())])).collect()
         });
-        // an expired cookie fails every project the same way: report it once
-        if let Some(Err(e)) = results.iter().find(|r| r.is_err()) {
+        // an expired cookie fails every project the same way: report it once. Any other failure (a 403 on a
+        // project we may not read, a network error) only costs that project; the rest still count.
+        if let Some(Err(e)) = results.iter().find(|r| r.as_ref().is_err_and(|e| e.starts_with("OVERLEAF_LOGIN"))) {
             return Err(e.clone());
         }
         Ok(results.into_iter().flatten().sum())
@@ -891,6 +911,7 @@ async fn check_project(path: PathBuf) -> Result<Check, String> {
 #[tauri::command]
 async fn overview() -> Result<std::collections::HashMap<PathBuf, Overview>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _lock = config_lock();
         let mut cfg = load_config()?;
         let mut changed = false;
         let out = cfg
@@ -916,6 +937,7 @@ async fn overview() -> Result<std::collections::HashMap<PathBuf, Overview>, Stri
 
 #[tauri::command]
 fn set_seen(path: PathBuf, sha: String) -> Result<(), String> {
+    let _lock = config_lock();
     let mut cfg = load_config()?;
     cfg.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?.seen = Some(sha);
     save_config(&cfg)
@@ -925,6 +947,7 @@ fn set_seen(path: PathBuf, sha: String) -> Result<(), String> {
 /// their relative order after the named ones.
 #[tauri::command]
 fn reorder_projects(paths: Vec<PathBuf>) -> Result<(), String> {
+    let _lock = config_lock();
     let mut cfg = load_config()?;
     let rank = |p: &Project| paths.iter().position(|x| *x == p.path).unwrap_or(usize::MAX);
     cfg.projects.sort_by_key(rank); // stable: unnamed ones keep their order
@@ -937,6 +960,7 @@ fn set_name(path: PathBuf, name: String) -> Result<(), String> {
     if name.is_empty() {
         return Err("name is empty".into());
     }
+    let _lock = config_lock();
     let mut cfg = load_config()?;
     cfg.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?.name = name.to_string();
     save_config(&cfg)
@@ -1118,7 +1142,27 @@ fn write_file(path: PathBuf, rel: String, content: String, base: Option<String>)
     if base.is_some_and(|b| fs::read_to_string(&file).is_ok_and(|now| now != b)) {
         return Err(format!("CHANGED_ON_DISK: {rel} was changed by another program"));
     }
-    fs::write(file, content).map_err(|e| e.to_string())
+    save_atomic(&file, &content)
+}
+
+/// Writes `<name>.tmp` next to the file, then renames it over the original, so a full disk or a crash never
+/// leaves a half-written file. A symlink is resolved first, so a linked file stays a link.
+fn save_atomic(file: &Path, content: &str) -> Result<(), String> {
+    let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let mut name = file.file_name().ok_or("bad path")?.to_os_string();
+    name.push(".tmp");
+    let tmp = file.with_file_name(name);
+    let put = || -> std::io::Result<()> {
+        fs::write(&tmp, content)?;
+        if let Ok(m) = fs::metadata(&file) {
+            fs::set_permissions(&tmp, m.permissions())?;
+        }
+        fs::rename(&tmp, &file)
+    };
+    put().map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 /// The user's name as git has it for this project: how their comments are signed.
@@ -1308,6 +1352,10 @@ fn run_git(c: &mut Command) -> Result<String, String> {
     if out.status.success() { Ok(text.trim().to_string()) } else { Err(text.trim().to_string()) }
 }
 
+/// Git credential helper that answers only for `$OVERTREE_HOST` (git sends `host=name:port`, so the port is cut
+/// off before comparing). printf, not echo: a token with a backslash must survive.
+const CRED_HELPER: &str = r#"credential.helper=!f() { test "$1" = get || return 0; h=; while read -r l; do case "$l" in host=*) h="${l#host=}";; esac; done; h="${h%:*}"; test "$h" = "$OVERTREE_HOST" && printf '%s\n' username=git "password=$OVERTREE_TOKEN"; }; f"#;
+
 /// A git command that talks to origin, with the saved token for origin's host if there is one.
 fn git_remote(path: &Path, args: &[&str]) -> Result<String, String> {
     let mut c = git(path);
@@ -1320,7 +1368,7 @@ fn git_remote(path: &Path, args: &[&str]) -> Result<String, String> {
             "-c",
             "credential.helper=",
             "-c",
-            "credential.helper=!f() { test \"$1\" = get || return 0; h=; while read -r l; do case \"$l\" in host=*) h=\"${l#host=}\";; esac; done; test \"$h\" = \"$OVERTREE_HOST\" && echo username=git && echo \"password=$OVERTREE_TOKEN\"; }; f",
+            CRED_HELPER,
         ]);
     }
     run_git(c.args(args)).map_err(|e| {
@@ -2240,7 +2288,6 @@ pub fn run() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             list_projects,
             add_project,
@@ -2438,6 +2485,46 @@ mod tests {
         assert!(own_pdf(p, Path::new("/p/builds/../../etc/x.pdf")).is_err());
         assert!(own_pdf(p, Path::new("/p/main.pdf")).is_err());
         assert_eq!(synctex_for(Path::new("/p/builds/a b · lualatex.pdf")), Path::new("/p/.cache/synctex/a b · lualatex.synctex.gz"));
+    }
+
+    #[test]
+    fn saves_atomically_and_through_a_link() {
+        let d = std::env::temp_dir().join(format!("overtree-atomic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("real")).unwrap();
+        fs::write(d.join("real/refs.bib"), "old").unwrap();
+        std::os::unix::fs::symlink(d.join("real/refs.bib"), d.join("refs.bib")).unwrap();
+        write_file(d.clone(), "refs.bib".into(), "new".into(), Some("old".into())).unwrap();
+        assert!(fs::symlink_metadata(d.join("refs.bib")).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(d.join("real/refs.bib")).unwrap(), "new");
+        assert!(!d.join("real/refs.bib.tmp").exists());
+        assert!(write_file(d.clone(), "refs.bib".into(), "x".into(), Some("stale".into())).unwrap_err().starts_with("CHANGED_ON_DISK"));
+        write_file(d.clone(), "fresh.tex".into(), "a".into(), None).unwrap(); // a file that does not exist yet
+        assert_eq!(fs::read_to_string(d.join("fresh.tex")).unwrap(), "a");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn credential_helper_matches_host_with_port_and_keeps_backslashes() {
+        let fill = |input: &str| {
+            let mut c = cmd("git");
+            c.args(["-c", "credential.helper=", "-c", CRED_HELPER, "credential", "fill"])
+                .env("OVERTREE_HOST", "git.example.org")
+                .env("OVERTREE_TOKEN", r"tok\n%s")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            let mut child = c.spawn().unwrap();
+            std::io::Write::write_all(child.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
+            drop(child.stdin.take());
+            String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned()
+        };
+        for host in ["git.example.org", "git.example.org:3000"] {
+            let out = fill(&format!("protocol=https\nhost={host}\n\n"));
+            assert!(out.contains("username=git") && out.contains(r"password=tok\n%s"), "{host}: {out}");
+        }
+        assert!(!fill("protocol=https\nhost=evil.example.org:3000\n\n").contains("password="));
     }
 
     #[test]
