@@ -1063,7 +1063,8 @@ $("setmain").onclick = () => {
 $("compile").onclick = () => compile();
 $("fullbuild").onclick = () => compile(true);
 $("back").onclick = async () => {
-  await save().catch((e) => say(`Could not save ${file}: ${e}`, true)); // on the home screen, where it is still visible
+  // stay in the project when the save fails: leaving would drop what was typed
+  if (await save().then(() => false, (e) => (fail(`Could not save ${file}: ${e}`), true))) return;
   showCompare(false);
   cmpRun++; // a build still running has nowhere to show its result
   $("work").hidden = true;
