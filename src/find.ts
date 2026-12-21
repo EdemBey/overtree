@@ -83,11 +83,13 @@ export function search(pages: PageText[], query: string, cap: number, glyph: (fa
   const want = foldQuery(query);
   const hits: Hit[] = [];
   if (!want) return { hits, capped: false };
+  // as in `locate`: inside a word a stray space or the hyphen of a line break ("detec- tor" is "detector")
+  const re = new RegExp(want.split(" ").map((w) => [...w].map((c) => c.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("-? ?")).join(" "), "gu");
   for (let n = 0; n < pages.length; n++) {
     const p = pages[n];
-    for (let at = p.s.indexOf(want); at >= 0; at = p.s.indexOf(want, at + want.length)) {
+    for (const m of p.s.matchAll(re)) {
       if (hits.length >= cap) return { hits, capped: true };
-      hits.push({ page: n + 1, boxes: boxesOf(p, at, at + want.length, glyph) });
+      hits.push({ page: n + 1, boxes: boxesOf(p, m.index, m.index + m[0].length, glyph) });
     }
   }
   return { hits, capped: false };

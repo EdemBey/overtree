@@ -19,5 +19,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/*.test.ts"] /* node:test has no types here; node checks nothing, the tests run as they are */
 }
