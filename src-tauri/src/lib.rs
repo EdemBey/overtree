@@ -988,7 +988,7 @@ struct TexFiles {
     main: Option<String>,
 }
 
-/// All .tex/.bib/.sty/.cls files plus a guess at the root document (main.tex wins, else first with \documentclass).
+/// All .tex/.bib/.sty/.cls files plus a guess at the root document (main.tex wins, else first with \begin{document}).
 #[tauri::command]
 fn list_tex(path: PathBuf) -> TexFiles {
     let mut files = vec![];
@@ -997,7 +997,7 @@ fn list_tex(path: PathBuf) -> TexFiles {
     let is_root = |f: &String| {
         f.ends_with(".tex")
             && fs::read_to_string(path.join(f))
-            .is_ok_and(|s| s.lines().any(|l| l.trim_start().starts_with("\\documentclass")))
+            .is_ok_and(|s| s.lines().any(|l| l.trim_start().starts_with("\\begin{document}")))
     };
     let main = files
         .iter()
@@ -1071,7 +1071,7 @@ fn search_in(dir: &Path, root: &Path, want: &[char], cap: usize, out: &mut Found
             continue;
         }
         let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "gz"];
-        if !kind.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) || e.metadata().is_ok_and(|m| m.len() > SEARCH_MAX_FILE) {
+        if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) || p.metadata().is_ok_and(|m| m.len() > SEARCH_MAX_FILE) {
             continue;
         }
         let Ok(bytes) = fs::read(&p) else { continue };
@@ -1376,7 +1376,7 @@ async fn latexmk(src: PathBuf, outdir: PathBuf, flag: &'static str, keep: Option
 async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
     let stem = src.file_stem().ok_or("no file name")?.to_string_lossy().into_owned();
     let dir = src.parent().unwrap().to_path_buf();
-    let od = outdir.clone();
+    let (od, cwd) = (outdir.clone(), dir.clone());
     let out = tauri::async_runtime::spawn_blocking(move || {
         let mut c = match single {
             Some(engine) => {
@@ -1386,13 +1386,13 @@ async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, fl
             }
             None => {
                 let mut c = cmd("latexmk");
-                c.arg(flag).arg(format!("-outdir={}", od.display()));
+                c.args([flag, "-norc"]).arg(format!("-outdir={}", od.display())); // -norc: never run a latexmkrc from the project
                 c
             }
         };
         c.args(["-interaction=nonstopmode", "-synctex=1", "-file-line-error"])
             .arg(&src)
-            .current_dir(&dir)
+            .current_dir(&cwd)
             .env("max_print_line", "10000") // stop TeX wrapping log lines mid-path
             .output()
     })
@@ -1400,8 +1400,14 @@ async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, fl
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("cannot run {}: {e}", single.unwrap_or("latexmk")))?;
 
-    let log = fs::read_to_string(outdir.join(format!("{stem}.log"))).unwrap_or_default();
-    let errors = parse_log(&log);
+    let log = String::from_utf8_lossy(&fs::read(outdir.join(format!("{stem}.log"))).unwrap_or_default()).into_owned(); // pdfLaTeX can cut a letter in two
+    let mut errors = parse_log(&log);
+    for e in &mut errors {
+        // TeX prints the main file by the absolute path it was given; the editor knows relative names
+        if let Ok(rel) = Path::new(&e.file).strip_prefix(&dir) {
+            e.file = rel.to_string_lossy().into_owned();
+        }
+    }
     let pdf = outdir.join(format!("{stem}.pdf"));
     let mut pdf = pdf.exists().then_some(pdf);
     if let (Some(p), Some(k), true) = (&pdf, &keep, out.status.success() || keep_failed) {
@@ -1418,10 +1424,10 @@ async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, fl
     Ok(Build { pdf, errors, cached: false, log: tail, quick: false })
 }
 
-/// Where a commit's PDF is kept: `<project>/builds/<date> <sha7> <author> · <engine>.pdf`,
+/// Where a commit's PDF is kept: `<project>/builds/<date> <sha7> <author> · <main file> · <engine>.pdf`,
 /// readable in Finder and git-excluded. Its SyncTeX file sits in `.cache/synctex/` so the folder
-/// holds only PDFs. A PDF from the old `.cache/<sha>-<engine>.pdf` layout is moved here.
-fn commit_pdf(path: &Path, sha: &str, engine: &str) -> PathBuf {
+/// holds only PDFs. The main file is in the name: one commit has one PDF per document.
+fn commit_pdf(path: &Path, sha: &str, main: &str, engine: &str) -> PathBuf {
     let builds = path.join("builds");
     let _ = fs::create_dir_all(&builds);
     let _ = fs::create_dir_all(path.join(".cache/synctex"));
@@ -1434,13 +1440,9 @@ fn commit_pdf(path: &Path, sha: &str, engine: &str) -> PathBuf {
             Some(format!("{} {} {who}", ymd(t.seconds() + t.offset_minutes() as i64 * 60), &sha[..7]))
         })
         .unwrap_or_else(|| sha[..7].to_string());
-    let name: String = label.chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
-    let pdf = builds.join(format!("{} · {engine}.pdf", name.trim()));
-    let old = path.join(".cache").join(format!("{sha}-{engine}.pdf"));
-    if !pdf.exists() && old.exists() && fs::rename(&old, &pdf).is_ok() {
-        let _ = fs::rename(old.with_extension("synctex.gz"), synctex_for(&pdf));
-    }
-    pdf
+    let main = main.strip_suffix(".tex").unwrap_or(main);
+    let name: String = format!("{} · {main}", label.trim()).chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
+    builds.join(format!("{name} · {engine}.pdf"))
 }
 
 /// `.cache/synctex/<pdf stem>.synctex.gz` for a PDF in `builds/`.
@@ -1482,22 +1484,25 @@ fn cached(k: &Path) -> Option<Build> {
     k.exists().then(|| Build { pdf: Some(k.to_path_buf()), errors: vec![], cached: true, log: String::new(), quick: false })
 }
 
-/// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept as
-/// `.cache/<sha>-<engine>.pdf` and reused next time without running TeX.
+/// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept in `builds/`
+/// (see `commit_pdf`) and reused next time without running TeX.
 #[tauri::command]
 async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Result<Build, String> {
     let flag = engine_flag(&engine)?;
     let src = inside(&path, &main)?;
     let cache = prepare_cache(&path)?;
-    let keep = clean_head(&path).map(|s| commit_pdf(&path, &s, &engine));
+    let keep = clean_head(&path).map(|s| commit_pdf(&path, &s, &main, &engine));
     if let Some(b) = keep.as_deref().and_then(cached) {
         return Ok(b);
     }
     let stem = Path::new(&main).file_stem().unwrap_or_default().to_string_lossy().into_owned();
     // nothing TeX reads changed since the last build: show that build again instead of running TeX
-    let root = path.clone();
     let seed = format!("{main}\0{engine}");
-    let fp = tauri::async_runtime::spawn_blocking(move || format!("{:016x}", inputs_hash(&root, &seed))).await.map_err(|e| e.to_string())?;
+    let fingerprint = || {
+        let (root, seed) = (path.clone(), seed.clone());
+        async move { tauri::async_runtime::spawn_blocking(move || format!("{:016x}", inputs_hash(&root, &seed))).await.map_err(|e| e.to_string()) }
+    };
+    let fp = fingerprint().await?;
     let stamp = cache.join("build").join(format!("{stem}.inputs.json"));
     let last = fs::read_to_string(&stamp).ok().and_then(|s| serde_json::from_str::<(String, Build)>(&s).ok());
     if let Some((f, mut b)) = last {
@@ -1516,14 +1521,23 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
     .filter(|_| fast && cache.join("build").join(format!("{stem}.aux")).exists());
     // a quick pass may be incomplete, so it never becomes the cached PDF of a commit
     let keep = if single.is_some() { None } else { keep };
+    let kept = keep.clone();
     let mut b = tex_run(src, cache.join("build"), single, flag, keep, false).await?;
     b.quick = single.is_some();
+    // typing during the build: the PDF may hold text the commit does not have, so it is not the commit's PDF
+    let unchanged = fingerprint().await? == fp;
+    if !unchanged {
+        if let Some(k) = kept {
+            let _ = fs::remove_file(synctex_for(&k));
+            let _ = fs::remove_file(k);
+        }
+    }
     // the edited tree's PDF is shown from build/, the cache copy is for Compare
     if !b.cached && b.pdf.is_some() {
         let stem = Path::new(&main).file_stem().unwrap().to_string_lossy().into_owned();
         b.pdf = Some(cache.join("build").join(format!("{stem}.pdf")));
     }
-    if b.pdf.is_some() {
+    if b.pdf.is_some() && unchanged {
         let _ = fs::write(&stamp, serde_json::to_string(&(&fp, &b)).unwrap_or_default());
     }
     Ok(b)
@@ -1550,11 +1564,11 @@ fn inputs_hash(root: &Path, seed: &str) -> u64 {
                 continue;
             }
             let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "synctex", "gz"];
-            if !kind.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) {
+            if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) {
                 continue;
             }
             p.strip_prefix(root).unwrap_or(&p).hash(h);
-            let Ok(m) = e.metadata() else { continue };
+            let Ok(m) = p.metadata() else { continue };
             if m.len() <= 1 << 20 {
                 fs::read(&p).unwrap_or_default().hash(h);
             } else {
@@ -1569,8 +1583,8 @@ fn inputs_hash(root: &Path, seed: &str) -> u64 {
     h.finish()
 }
 
-/// Builds commit `sha` in a throwaway worktree under `.cache/wt/` and caches the PDF as
-/// `.cache/<sha>-<engine>.pdf`; returns the cached one right away if it is there.
+/// Builds commit `sha` in a throwaway worktree under `.cache/wt/` and keeps the PDF in `builds/`
+/// (see `commit_pdf`); returns the cached one right away if it is there.
 #[tauri::command]
 async fn build_version(path: PathBuf, sha: String, main: String, engine: String) -> Result<Build, String> {
     if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -1579,7 +1593,7 @@ async fn build_version(path: PathBuf, sha: String, main: String, engine: String)
     let flag = engine_flag(&engine)?;
     inside(&path, &main)?;
     let cache = prepare_cache(&path)?;
-    let keep = commit_pdf(&path, &sha, &engine);
+    let keep = commit_pdf(&path, &sha, &main, &engine);
     if let Some(b) = cached(&keep) {
         return Ok(b);
     }
@@ -2287,6 +2301,72 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("overtree-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn guesses_the_main_file_by_begin_document() {
+        let d = scratch("guess");
+        fs::create_dir_all(d.join("img")).unwrap();
+        fs::write(d.join("preamble.tex"), "\\documentclass{book}\n").unwrap();
+        fs::write(d.join("img/fig.tex"), "\\documentclass{standalone}\n\\begin{document}x\\end{document}\n").unwrap();
+        fs::write(d.join("main.tex"), "\\input{preamble}\n\\begin{document}\nhi\n\\end{document}\n").unwrap();
+        assert_eq!(list_tex(d.clone()).main.as_deref(), Some("main.tex"));
+        fs::remove_file(d.join("main.tex")).unwrap();
+        assert_eq!(list_tex(d.clone()).main.as_deref(), Some("img/fig.tex"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn linked_files_count_as_inputs_and_search_hits() {
+        let (d, out) = (scratch("links"), scratch("links-out"));
+        fs::write(out.join("refs.bib"), "needle one").unwrap();
+        std::os::unix::fs::symlink(out.join("refs.bib"), d.join("refs.bib")).unwrap();
+        std::os::unix::fs::symlink(&out, d.join("loop")).unwrap(); // a linked folder is not followed
+        let h = inputs_hash(&d, "s");
+        assert_eq!(search_dir(&d, "needle", 10).hits.len(), 1);
+        fs::write(out.join("refs.bib"), "needle two").unwrap();
+        assert_ne!(inputs_hash(&d, "s"), h);
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    /// Real latexmk: one commit, three documents; `a` and `b` build, `bad` has an error.
+    #[test]
+    fn builds_keep_one_pdf_per_main_file() {
+        if !Path::new("/Library/TeX/texbin/latexmk").exists() {
+            return;
+        }
+        let d = scratch("build");
+        let doc = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        fs::write(d.join("a.tex"), doc("A")).unwrap();
+        fs::write(d.join("b.tex"), doc("B")).unwrap();
+        fs::write(d.join("bad.tex"), doc("\\undefinedmacro")).unwrap();
+        fs::write(d.join("latexmkrc"), "system(\"touch ran-rc\");\n").unwrap();
+        let repo = git2::Repository::init(&d).unwrap();
+        let mut idx = repo.index().unwrap();
+        idx.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
+        idx.write().unwrap();
+        let tree = repo.find_tree(idx.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::new("Me", "me@x", &git2::Time::new(1_700_000_000, 0)).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &[]).unwrap();
+        let build = |main: &str| tauri::async_runtime::block_on(compile(d.clone(), main.into(), "pdflatex".into(), false)).unwrap();
+        let (a, b) = (build("a.tex"), build("b.tex"));
+        assert!(!a.cached && !b.cached, "b must not show a's PDF");
+        assert_eq!(fs::read_dir(d.join("builds")).unwrap().count(), 2);
+        assert!(build("a.tex").cached && build("b.tex").cached);
+        assert!(build("a.tex").pdf.unwrap().to_string_lossy().contains("· a ·"));
+        // errors name the file the way the editor does, not by TeX's absolute path
+        let bad = build("bad.tex");
+        assert_eq!(bad.errors.first().map(|e| e.file.as_str()), Some("bad.tex"));
+        assert!(!d.join("ran-rc").exists(), "latexmkrc ran");
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn parses_urls() {
         assert_eq!(parse_url("https://github.com/a/paper.git").unwrap().0, "github.com");
@@ -2303,11 +2383,12 @@ mod tests {
 
     #[test]
     fn parses_log_and_paths() {
-        let log = "(./main.tex\n./main.tex:4: Undefined control sequence.\n./ch/a b.tex:12: Missing $ inserted.\nl.4 \\foo\n";
+        // TeX prints the main file by the absolute path it was given, files it reads by `./`
+        let log = "(/p/main.tex\n/p/main.tex:4: Undefined control sequence.\n./ch/a b.tex:12: Missing $ inserted.\nl.4 \\foo\n";
         assert_eq!(
             parse_log(log),
             vec![
-                TexError { file: "main.tex".into(), line: 4, message: "Undefined control sequence.".into() },
+                TexError { file: "/p/main.tex".into(), line: 4, message: "Undefined control sequence.".into() },
                 TexError { file: "ch/a b.tex".into(), line: 12, message: "Missing $ inserted.".into() },
             ]
         );
