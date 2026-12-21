@@ -1418,10 +1418,10 @@ async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, fl
     Ok(Build { pdf, errors, cached: false, log: tail, quick: false })
 }
 
-/// Where a commit's PDF is kept: `<project>/builds/<date> <sha7> <author> · <engine>.pdf`,
+/// Where a commit's PDF is kept: `<project>/builds/<date> <sha7> <author> · <main file> · <engine>.pdf`,
 /// readable in Finder and git-excluded. Its SyncTeX file sits in `.cache/synctex/` so the folder
-/// holds only PDFs. A PDF from the old `.cache/<sha>-<engine>.pdf` layout is moved here.
-fn commit_pdf(path: &Path, sha: &str, engine: &str) -> PathBuf {
+/// holds only PDFs. The main file is in the name: one commit has one PDF per document.
+fn commit_pdf(path: &Path, sha: &str, main: &str, engine: &str) -> PathBuf {
     let builds = path.join("builds");
     let _ = fs::create_dir_all(&builds);
     let _ = fs::create_dir_all(path.join(".cache/synctex"));
@@ -1434,13 +1434,9 @@ fn commit_pdf(path: &Path, sha: &str, engine: &str) -> PathBuf {
             Some(format!("{} {} {who}", ymd(t.seconds() + t.offset_minutes() as i64 * 60), &sha[..7]))
         })
         .unwrap_or_else(|| sha[..7].to_string());
-    let name: String = label.chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
-    let pdf = builds.join(format!("{} · {engine}.pdf", name.trim()));
-    let old = path.join(".cache").join(format!("{sha}-{engine}.pdf"));
-    if !pdf.exists() && old.exists() && fs::rename(&old, &pdf).is_ok() {
-        let _ = fs::rename(old.with_extension("synctex.gz"), synctex_for(&pdf));
-    }
-    pdf
+    let main = main.strip_suffix(".tex").unwrap_or(main);
+    let name: String = format!("{} · {main}", label.trim()).chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
+    builds.join(format!("{name} · {engine}.pdf"))
 }
 
 /// `.cache/synctex/<pdf stem>.synctex.gz` for a PDF in `builds/`.
@@ -1482,14 +1478,14 @@ fn cached(k: &Path) -> Option<Build> {
     k.exists().then(|| Build { pdf: Some(k.to_path_buf()), errors: vec![], cached: true, log: String::new(), quick: false })
 }
 
-/// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept as
-/// `.cache/<sha>-<engine>.pdf` and reused next time without running TeX.
+/// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept in `builds/`
+/// (see `commit_pdf`) and reused next time without running TeX.
 #[tauri::command]
 async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Result<Build, String> {
     let flag = engine_flag(&engine)?;
     let src = inside(&path, &main)?;
     let cache = prepare_cache(&path)?;
-    let keep = clean_head(&path).map(|s| commit_pdf(&path, &s, &engine));
+    let keep = clean_head(&path).map(|s| commit_pdf(&path, &s, &main, &engine));
     if let Some(b) = keep.as_deref().and_then(cached) {
         return Ok(b);
     }
@@ -1569,8 +1565,8 @@ fn inputs_hash(root: &Path, seed: &str) -> u64 {
     h.finish()
 }
 
-/// Builds commit `sha` in a throwaway worktree under `.cache/wt/` and caches the PDF as
-/// `.cache/<sha>-<engine>.pdf`; returns the cached one right away if it is there.
+/// Builds commit `sha` in a throwaway worktree under `.cache/wt/` and keeps the PDF in `builds/`
+/// (see `commit_pdf`); returns the cached one right away if it is there.
 #[tauri::command]
 async fn build_version(path: PathBuf, sha: String, main: String, engine: String) -> Result<Build, String> {
     if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -1579,7 +1575,7 @@ async fn build_version(path: PathBuf, sha: String, main: String, engine: String)
     let flag = engine_flag(&engine)?;
     inside(&path, &main)?;
     let cache = prepare_cache(&path)?;
-    let keep = commit_pdf(&path, &sha, &engine);
+    let keep = commit_pdf(&path, &sha, &main, &engine);
     if let Some(b) = cached(&keep) {
         return Ok(b);
     }
