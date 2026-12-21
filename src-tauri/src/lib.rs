@@ -2301,6 +2301,72 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("overtree-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn guesses_the_main_file_by_begin_document() {
+        let d = scratch("guess");
+        fs::create_dir_all(d.join("img")).unwrap();
+        fs::write(d.join("preamble.tex"), "\\documentclass{book}\n").unwrap();
+        fs::write(d.join("img/fig.tex"), "\\documentclass{standalone}\n\\begin{document}x\\end{document}\n").unwrap();
+        fs::write(d.join("main.tex"), "\\input{preamble}\n\\begin{document}\nhi\n\\end{document}\n").unwrap();
+        assert_eq!(list_tex(d.clone()).main.as_deref(), Some("main.tex"));
+        fs::remove_file(d.join("main.tex")).unwrap();
+        assert_eq!(list_tex(d.clone()).main.as_deref(), Some("img/fig.tex"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn linked_files_count_as_inputs_and_search_hits() {
+        let (d, out) = (scratch("links"), scratch("links-out"));
+        fs::write(out.join("refs.bib"), "needle one").unwrap();
+        std::os::unix::fs::symlink(out.join("refs.bib"), d.join("refs.bib")).unwrap();
+        std::os::unix::fs::symlink(&out, d.join("loop")).unwrap(); // a linked folder is not followed
+        let h = inputs_hash(&d, "s");
+        assert_eq!(search_dir(&d, "needle", 10).hits.len(), 1);
+        fs::write(out.join("refs.bib"), "needle two").unwrap();
+        assert_ne!(inputs_hash(&d, "s"), h);
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    /// Real latexmk: one commit, three documents; `a` and `b` build, `bad` has an error.
+    #[test]
+    fn builds_keep_one_pdf_per_main_file() {
+        if !Path::new("/Library/TeX/texbin/latexmk").exists() {
+            return;
+        }
+        let d = scratch("build");
+        let doc = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        fs::write(d.join("a.tex"), doc("A")).unwrap();
+        fs::write(d.join("b.tex"), doc("B")).unwrap();
+        fs::write(d.join("bad.tex"), doc("\\undefinedmacro")).unwrap();
+        fs::write(d.join("latexmkrc"), "system(\"touch ran-rc\");\n").unwrap();
+        let repo = git2::Repository::init(&d).unwrap();
+        let mut idx = repo.index().unwrap();
+        idx.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
+        idx.write().unwrap();
+        let tree = repo.find_tree(idx.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::new("Me", "me@x", &git2::Time::new(1_700_000_000, 0)).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &[]).unwrap();
+        let build = |main: &str| tauri::async_runtime::block_on(compile(d.clone(), main.into(), "pdflatex".into(), false)).unwrap();
+        let (a, b) = (build("a.tex"), build("b.tex"));
+        assert!(!a.cached && !b.cached, "b must not show a's PDF");
+        assert_eq!(fs::read_dir(d.join("builds")).unwrap().count(), 2);
+        assert!(build("a.tex").cached && build("b.tex").cached);
+        assert!(build("a.tex").pdf.unwrap().to_string_lossy().contains("· a ·"));
+        // errors name the file the way the editor does, not by TeX's absolute path
+        let bad = build("bad.tex");
+        assert_eq!(bad.errors.first().map(|e| e.file.as_str()), Some("bad.tex"));
+        assert!(!d.join("ran-rc").exists(), "latexmkrc ran");
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn parses_urls() {
         assert_eq!(parse_url("https://github.com/a/paper.git").unwrap().0, "github.com");
@@ -2317,11 +2383,12 @@ mod tests {
 
     #[test]
     fn parses_log_and_paths() {
-        let log = "(./main.tex\n./main.tex:4: Undefined control sequence.\n./ch/a b.tex:12: Missing $ inserted.\nl.4 \\foo\n";
+        // TeX prints the main file by the absolute path it was given, files it reads by `./`
+        let log = "(/p/main.tex\n/p/main.tex:4: Undefined control sequence.\n./ch/a b.tex:12: Missing $ inserted.\nl.4 \\foo\n";
         assert_eq!(
             parse_log(log),
             vec![
-                TexError { file: "main.tex".into(), line: 4, message: "Undefined control sequence.".into() },
+                TexError { file: "/p/main.tex".into(), line: 4, message: "Undefined control sequence.".into() },
                 TexError { file: "ch/a b.tex".into(), line: 12, message: "Missing $ inserted.".into() },
             ]
         );
