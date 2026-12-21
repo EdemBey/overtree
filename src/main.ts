@@ -758,7 +758,7 @@ const save = () =>
     clearTimeout(saveTimer);
     if (!project || !file || !dirty) return;
     dirty = false; // cleared first: typing during the write sets it again
-    const [path, rel, content] = [project.path, file, view.state.doc.toString()];
+    const [path, rel, content] = [project.path, file, view.state.sliceDoc()];
     try {
       const mine = await invoke("write_file", { path, rel, content, base }).then(
         () => true,
@@ -872,7 +872,7 @@ let index: Promise<{ labels: Completion[]; cites: Completion[] }> | null = null;
 // shortcut: every .tex and .bib file is read again after each save; keep an index per file once a project has hundreds
 async function readIndex() {
   const path = project!.path;
-  const read = async (f: string) => (f === file ? view.state.doc.toString() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
+  const read = async (f: string) => (f === file ? view.state.sliceDoc() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
   const texts = await Promise.all(texFiles.filter((f) => /\.(tex|bib)$/.test(f)).map(async (f) => [f, await read(f)] as const));
   const labels: Completion[] = [];
   const cites: Completion[] = [];
@@ -924,6 +924,8 @@ function show(rel: string, text: string) {
     EditorState.create({
       doc: text,
       extensions: [
+        // a file with Windows line ends keeps them: the editor would otherwise turn them into \n and the save would rewrite every line
+        ...(text.includes("\r\n") && !/(^|[^\r])\n/.test(text) ? [EditorState.lineSeparator.of("\r\n")] : []),
         keys,
         flashField,
         basicSetup,
@@ -1554,7 +1556,10 @@ async function renderPdf(current: () => boolean, col: HTMLElement, pdf: string, 
     (entries) => {
       for (const e of entries) {
         const r = byDiv.get(e.target);
-        if (r && e.isIntersecting && r.shown !== r.scale) drawPage(r).catch(() => {}); // a page that fails to draw stays blank, the rest still work
+        if (!r) continue;
+        if (e.isIntersecting) {
+          if (r.shown !== r.scale) drawPage(r).catch(() => {}); // a page that fails to draw stays blank, the rest still work
+        } else releasePage(r);
       }
     },
     { root: col, rootMargin: "1500px 0px" },
@@ -1593,6 +1598,15 @@ async function drawPage(r: PageRec) {
     // a page whose text cannot be read is still drawn
   }
   await r.later?.(r.page); // a page whose text cannot be read keeps the marks it has
+}
+
+/** Frees a page's canvas when the page is far from the view (a canvas is megabytes); it is drawn again when it comes near. */
+function releasePage(r: PageRec) {
+  r.task?.cancel();
+  r.ver++; // a drawing still in flight must not put its canvas back
+  const c = r.div.querySelector<HTMLCanvasElement>(":scope > canvas");
+  if (c) (c.width = 0, c.remove()); // width 0 lets the backing store go at once, not when the garbage collector gets to it
+  r.shown = 0;
 }
 
 /** Sets every page of `col` to the column's width times its zoom, in place: nothing is loaded or built again. The
@@ -1865,7 +1879,7 @@ async function sourceAt(page: number, x: number, y: number, word = ""): Promise<
   if (word && ranked.length > 1) {
     const re = new RegExp(`(^|[^\\p{L}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu");
     for (const c of ranked) {
-      const text = c.hit[0] === file ? view.state.doc.toString() : await invoke<string>("read_file", { path: project!.path, rel: c.hit[0] }).catch(() => "");
+      const text = c.hit[0] === file ? view.state.sliceDoc() : await invoke<string>("read_file", { path: project!.path, rel: c.hit[0] }).catch(() => "");
       if (re.test(text.split("\n")[c.hit[1] - 1] ?? "")) return c.hit;
     }
   }
@@ -2266,8 +2280,13 @@ $("psx").onclick = closeSearch;
 $("findall").onclick = openSearch;
 
 async function lineBoxes(pdf: string, file: string, line: number) {
-  const r = await invoke<Rect[]>("synctex_boxes", { path: project!.path, pdf, file, lines: [line] });
-  return r.sort((a, b) => a.page - b.page || a.y - b.y);
+  return (await linesBoxes(pdf, file, [line]))[0];
+}
+
+/** The boxes of each of `lines` of `file` (one call to SyncTeX for all of them), sorted by page and height. */
+async function linesBoxes(pdf: string, file: string, lines: number[]) {
+  const r = await invoke<Rect[]>("synctex_boxes", { path: project!.path, pdf, file, lines });
+  return lines.map((l) => r.filter((b) => b.line === l).sort((a, b) => a.page - b.page || a.y - b.y));
 }
 
 function nearest(boxes: Rect[], n: Note) {
@@ -2279,10 +2298,17 @@ function nearest(boxes: Rect[], n: Note) {
  * have grown or shrunk). Notes without a source line, e.g. on a figure, stay put. */
 async function reanchorNotes(pdf: string) {
   let moved = false;
-  for (const n of notes) {
-    if (!n.file || !n.line || n.k === undefined) continue;
-    const boxes = await lineBoxes(pdf, n.file, n.line);
-    const b = boxes[Math.min(n.k, boxes.length - 1)];
+  const anchored = notes.filter((n) => n.file && n.line && n.k !== undefined);
+  // one SyncTeX call per file, with every line of its notes
+  const found = new Map<string, Rect[]>();
+  for (const f of new Set(anchored.map((n) => n.file!))) {
+    const ls = [...new Set(anchored.filter((n) => n.file === f).map((n) => n.line!))];
+    const boxes = await linesBoxes(pdf, f, ls);
+    ls.forEach((l, i) => found.set(`${f}:${l}`, boxes[i]));
+  }
+  for (const n of anchored) {
+    const boxes = found.get(`${n.file}:${n.line}`)!;
+    const b = boxes[Math.min(n.k!, boxes.length - 1)];
     if (!b) continue;
     const y = b.y + (n.dy ?? 0);
     if (b.page !== n.page || Math.abs(y - n.y) > 0.5) {
