@@ -988,7 +988,7 @@ struct TexFiles {
     main: Option<String>,
 }
 
-/// All .tex/.bib/.sty/.cls files plus a guess at the root document (main.tex wins, else first with \documentclass).
+/// All .tex/.bib/.sty/.cls files plus a guess at the root document (main.tex wins, else first with \begin{document}).
 #[tauri::command]
 fn list_tex(path: PathBuf) -> TexFiles {
     let mut files = vec![];
@@ -997,7 +997,7 @@ fn list_tex(path: PathBuf) -> TexFiles {
     let is_root = |f: &String| {
         f.ends_with(".tex")
             && fs::read_to_string(path.join(f))
-            .is_ok_and(|s| s.lines().any(|l| l.trim_start().starts_with("\\documentclass")))
+            .is_ok_and(|s| s.lines().any(|l| l.trim_start().starts_with("\\begin{document}")))
     };
     let main = files
         .iter()
@@ -1071,7 +1071,7 @@ fn search_in(dir: &Path, root: &Path, want: &[char], cap: usize, out: &mut Found
             continue;
         }
         let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "gz"];
-        if !kind.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) || e.metadata().is_ok_and(|m| m.len() > SEARCH_MAX_FILE) {
+        if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) || p.metadata().is_ok_and(|m| m.len() > SEARCH_MAX_FILE) {
             continue;
         }
         let Ok(bytes) = fs::read(&p) else { continue };
@@ -1376,7 +1376,7 @@ async fn latexmk(src: PathBuf, outdir: PathBuf, flag: &'static str, keep: Option
 async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
     let stem = src.file_stem().ok_or("no file name")?.to_string_lossy().into_owned();
     let dir = src.parent().unwrap().to_path_buf();
-    let od = outdir.clone();
+    let (od, cwd) = (outdir.clone(), dir.clone());
     let out = tauri::async_runtime::spawn_blocking(move || {
         let mut c = match single {
             Some(engine) => {
@@ -1386,13 +1386,13 @@ async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, fl
             }
             None => {
                 let mut c = cmd("latexmk");
-                c.arg(flag).arg(format!("-outdir={}", od.display()));
+                c.args([flag, "-norc"]).arg(format!("-outdir={}", od.display())); // -norc: never run a latexmkrc from the project
                 c
             }
         };
         c.args(["-interaction=nonstopmode", "-synctex=1", "-file-line-error"])
             .arg(&src)
-            .current_dir(&dir)
+            .current_dir(&cwd)
             .env("max_print_line", "10000") // stop TeX wrapping log lines mid-path
             .output()
     })
@@ -1400,8 +1400,14 @@ async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, fl
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("cannot run {}: {e}", single.unwrap_or("latexmk")))?;
 
-    let log = fs::read_to_string(outdir.join(format!("{stem}.log"))).unwrap_or_default();
-    let errors = parse_log(&log);
+    let log = String::from_utf8_lossy(&fs::read(outdir.join(format!("{stem}.log"))).unwrap_or_default()).into_owned(); // pdfLaTeX can cut a letter in two
+    let mut errors = parse_log(&log);
+    for e in &mut errors {
+        // TeX prints the main file by the absolute path it was given; the editor knows relative names
+        if let Ok(rel) = Path::new(&e.file).strip_prefix(&dir) {
+            e.file = rel.to_string_lossy().into_owned();
+        }
+    }
     let pdf = outdir.join(format!("{stem}.pdf"));
     let mut pdf = pdf.exists().then_some(pdf);
     if let (Some(p), Some(k), true) = (&pdf, &keep, out.status.success() || keep_failed) {
@@ -1491,9 +1497,12 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
     }
     let stem = Path::new(&main).file_stem().unwrap_or_default().to_string_lossy().into_owned();
     // nothing TeX reads changed since the last build: show that build again instead of running TeX
-    let root = path.clone();
     let seed = format!("{main}\0{engine}");
-    let fp = tauri::async_runtime::spawn_blocking(move || format!("{:016x}", inputs_hash(&root, &seed))).await.map_err(|e| e.to_string())?;
+    let fingerprint = || {
+        let (root, seed) = (path.clone(), seed.clone());
+        async move { tauri::async_runtime::spawn_blocking(move || format!("{:016x}", inputs_hash(&root, &seed))).await.map_err(|e| e.to_string()) }
+    };
+    let fp = fingerprint().await?;
     let stamp = cache.join("build").join(format!("{stem}.inputs.json"));
     let last = fs::read_to_string(&stamp).ok().and_then(|s| serde_json::from_str::<(String, Build)>(&s).ok());
     if let Some((f, mut b)) = last {
@@ -1512,14 +1521,23 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
     .filter(|_| fast && cache.join("build").join(format!("{stem}.aux")).exists());
     // a quick pass may be incomplete, so it never becomes the cached PDF of a commit
     let keep = if single.is_some() { None } else { keep };
+    let kept = keep.clone();
     let mut b = tex_run(src, cache.join("build"), single, flag, keep, false).await?;
     b.quick = single.is_some();
+    // typing during the build: the PDF may hold text the commit does not have, so it is not the commit's PDF
+    let unchanged = fingerprint().await? == fp;
+    if !unchanged {
+        if let Some(k) = kept {
+            let _ = fs::remove_file(synctex_for(&k));
+            let _ = fs::remove_file(k);
+        }
+    }
     // the edited tree's PDF is shown from build/, the cache copy is for Compare
     if !b.cached && b.pdf.is_some() {
         let stem = Path::new(&main).file_stem().unwrap().to_string_lossy().into_owned();
         b.pdf = Some(cache.join("build").join(format!("{stem}.pdf")));
     }
-    if b.pdf.is_some() {
+    if b.pdf.is_some() && unchanged {
         let _ = fs::write(&stamp, serde_json::to_string(&(&fp, &b)).unwrap_or_default());
     }
     Ok(b)
@@ -1546,11 +1564,11 @@ fn inputs_hash(root: &Path, seed: &str) -> u64 {
                 continue;
             }
             let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "synctex", "gz"];
-            if !kind.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) {
+            if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) {
                 continue;
             }
             p.strip_prefix(root).unwrap_or(&p).hash(h);
-            let Ok(m) = e.metadata() else { continue };
+            let Ok(m) = p.metadata() else { continue };
             if m.len() <= 1 << 20 {
                 fs::read(&p).unwrap_or_default().hash(h);
             } else {
