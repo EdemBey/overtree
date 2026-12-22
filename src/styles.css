@@ -230,6 +230,9 @@ input.addtag:focus { border-style: solid; }
 .statusbar label { display: flex; flex: none; gap: 2px; align-items: center; }
 .statusbar select { flex: none; max-width: 30ch; height: 20px; padding: 0 18px 0 var(--s1); border-color: transparent; background-color: transparent; background-position: right 5px center; }
 .statusbar select:hover { border-color: var(--border); }
+.statusbar label input { margin: 0 4px 0 0; }
+.autobadge { align-self: center; padding: 0 var(--s1); color: var(--muted); font-size: 11px; }
+.autobadge.paused { color: var(--accent-fg); }
 #status { flex: 1; overflow: hidden; text-overflow: ellipsis; -webkit-user-select: text; user-select: text; cursor: auto; } /* errors land here: let them be copied */
 
 /* ---- compare: the list of changes ---- */
