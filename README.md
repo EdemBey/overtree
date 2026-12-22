@@ -37,13 +37,13 @@ Clone from an Overleaf link (`overleaf.com/project/<id>`) or any git URL. Projec
 
 ### Editor and PDF
 
-Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵; a full build the first time, and always for LaTeX) or a full latexmk build (⇧⌘↵). Nothing is rebuilt when no input changed. Spell check and autosave.
+Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵, Ctrl+Enter on Linux and Windows; a full build the first time, and always for LaTeX) or a full latexmk build (⇧⌘↵, Ctrl+Shift+Enter). Nothing is rebuilt when no input changed. Spell check and autosave.
 
 **Source and PDF follow each other.** Text selected in the source is marked in the PDF; double-click a word in the PDF to land on it in the source.
 
 ![A sentence selected in the source and marked in the PDF](docs/screenshots/selection.png)
 
-**Search** all files with ⇧⌘F, and the PDF with ⌘F.
+**Search** all files with ⇧⌘F (Ctrl+Shift+F), and the PDF with ⌘F (Ctrl+F).
 
 ![Project search results above the editor](docs/screenshots/search.png)
 
@@ -83,7 +83,7 @@ One button: commit (with a message written from the changes), fetch, merge, push
 
 ### Sandboxed TeX (macOS)
 
-latexmk and the engines run under `sandbox-exec`: no network, no writes outside the project and the app's TeX cache, no reads elsewhere in your home folder (only your TeX and font folders), so no tokens or browser cookies, and a 10-minute limit. Linux and Windows have the limit but no sandbox.
+latexmk and the engines run under `sandbox-exec`: no network, no writes outside the project and the app's TeX cache, no reads elsewhere in your home folder (only your TeX and font folders), so no tokens or browser cookies, and a 10-minute limit. Linux and Windows have the limit but no sandbox, so open only projects you trust there.
 
 ### About the screenshots
 
@@ -107,8 +107,23 @@ On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` 
   - Debian/Ubuntu: `sudo apt install latexmk texlive-latex-extra texlive-xetex texlive-luatex` (or `texlive-full`); webkit2gtk is `libwebkit2gtk-4.1-0`.
   - Fedora: `sudo dnf install texlive-latexmk texlive-scheme-medium`; webkit2gtk is `webkit2gtk4.1`.
 - **Windows:** [TeX Live](https://tug.org/texlive/windows.html) or [MiKTeX](https://miktex.org/), with latexmk. MiKTeX's latexmk needs Perl, for example [Strawberry Perl](https://strawberryperl.com/). Windows 10 or later (it includes `curl` and `tar`, which the app calls).
-- The TeX sandbox is macOS-only (see above): on Linux and Windows a co-author's document builds without one, with your user's rights, so open only projects you trust.
-- For Overleaf projects: Overleaf's git integration and a git token (Overleaf → Account settings). *Connect Overleaf* signs in once in an app window, so the app can read Overleaf's history: who edited what, and older versions for Compare.
+- For Overleaf projects: Overleaf's git integration (a paid Overleaf feature) and a git token; see [Signing in](#signing-in).
+
+## Signing in
+
+overtree asks for two kinds of sign-in, each only when it is first needed.
+
+**A git token,** to clone, fetch and sync. When a server wants one, a form appears over the project list, or in the editor's toolbar when you sync: *Token for www.overleaf.com* (or the host of your git URL). Paste the token and press *Save & retry*. It is kept per host on this computer (see [Where things are kept](#where-things-are-kept)), and asked again only if the server rejects it.
+
+Where to get one:
+
+- **Overleaf:** Account settings, the Git integration part → *Generate token*. Git integration is part of Overleaf's paid plans (the project owner's plan counts).
+- **GitHub:** Settings → Developer settings → Personal access tokens → *Fine-grained tokens*, with access to the repository and the *Contents: Read and write* permission.
+- **GitLab:** Edit profile → Access → Personal access tokens, with the `read_repository` and `write_repository` scopes.
+
+**Your Overleaf account** (optional), for the parts the git bridge doesn't carry: who wrote each change, and Overleaf's history versions in Compare. Press *Connect Overleaf* above the project list. Overleaf's own sign-in page opens in a window of the app; sign in as you do in the browser (password, Google, or your institution). The window closes by itself once your project list loads, and the button reads *✓ Overleaf connected*. Only Overleaf's cookies are kept, never your password.
+
+To sign out of Overleaf or forget a saved git token, use the ⋯ menu on the home screen. A forgotten token stays valid on the server until you revoke it there.
 
 ## Develop
 
@@ -128,13 +143,16 @@ The ⋯ menu on the home screen has *Check for updates*; the app also checks onc
 
 ## Where things are kept
 
-macOS paths. On Linux the config is in `~/.config/overtree` and the cache in `~/.cache/overtree`; on Windows in `%APPDATA%\overtree\overtree\config` and `%LOCALAPPDATA%\overtree\overtree\cache`.
+| Folder | macOS | Linux | Windows |
+|---|---|---|---|
+| config | `~/Library/Application Support/dev.overtree.overtree` | `~/.config/overtree` | `%APPDATA%\overtree\overtree\config` |
+| cache | `~/Library/Caches/dev.overtree.overtree` | `~/.cache/overtree` | `%LOCALAPPDATA%\overtree\overtree\cache` |
 
 | What | Where |
 |---|---|
-| Project list, groups, tags | `~/Library/Application Support/dev.overtree.overtree/config.toml` |
-| Git tokens, Overleaf session | `tokens.toml` next to it (mode 0600) |
-| TeX's font and Lua caches | `~/Library/Caches/dev.overtree.overtree/tex` |
+| Project list, groups, tags | `config.toml` in the config folder |
+| Git tokens, Overleaf session | `tokens.toml` next to it (readable only by you on macOS and Linux) |
+| TeX's font and Lua caches (macOS, inside the sandbox) | `tex` in the cache folder |
 | Build output, SyncTeX data | `<project>/.cache/` |
 | PDFs of committed versions | `<project>/builds/` (the 20 most recent) |
 | Notes and highlights | `<project>/.overtree/notes.json` |
