@@ -915,23 +915,27 @@ async fn check_project(path: PathBuf) -> Result<Check, String> {
 #[tauri::command]
 async fn overview() -> Result<std::collections::HashMap<PathBuf, Overview>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _lock = config_lock();
-        let mut cfg = load_config()?;
-        let mut changed = false;
-        let out = cfg
-            .projects
-            .iter_mut()
-            .map(|p| {
-                let o = overview_of(p);
-                if o.new.is_empty() && o.tip.is_some() && p.seen != o.tip {
-                    p.seen = o.tip.clone();
+        // the walk through every project's history runs without the lock, so renaming or tagging doesn't wait for it
+        let projects = load_config()?.projects;
+        let out: std::collections::HashMap<PathBuf, Overview> = projects.iter().map(|p| (p.path.clone(), overview_of(p))).collect();
+        let seen: Vec<_> = projects.iter().filter_map(|p| {
+            let o = &out[&p.path];
+            (o.new.is_empty() && o.tip.is_some() && p.seen != o.tip).then(|| (p.path.clone(), p.seen.clone(), o.tip.clone()))
+        }).collect();
+        if !seen.is_empty() {
+            let _lock = config_lock();
+            let mut cfg = load_config()?;
+            let mut changed = false;
+            for (path, was, now) in seen {
+                // only where nobody marked it meanwhile
+                if let Some(p) = cfg.projects.iter_mut().find(|p| p.path == path && p.seen == was) {
+                    p.seen = now;
                     changed = true;
                 }
-                (p.path.clone(), o)
-            })
-            .collect();
-        if changed {
-            save_config(&cfg)?;
+            }
+            if changed {
+                save_config(&cfg)?;
+            }
         }
         Ok(out)
     })
@@ -1098,7 +1102,7 @@ fn search_in(dir: &Path, root: &Path, want: &[char], cap: usize, out: &mut Found
             }
             continue;
         }
-        let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "gz"];
+        let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "gz", "overtree-tmp"];
         if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) || p.metadata().is_ok_and(|m| m.len() > SEARCH_MAX_FILE) {
             continue;
         }
@@ -1146,15 +1150,24 @@ fn write_file(path: PathBuf, rel: String, content: String, base: Option<String>)
     if base.is_some_and(|b| fs::read_to_string(&file).is_ok_and(|now| now != b)) {
         return Err(format!("CHANGED_ON_DISK: {rel} was changed by another program"));
     }
+    git_exclude(&path, &format!("*{TMP_SUFFIX}")); // before the first save can leave one behind
     save_atomic(&file, &content)
 }
 
-/// Writes `<name>.tmp` next to the file, then renames it over the original, so a full disk or a crash never
-/// leaves a half-written file. A symlink is resolved first, so a linked file stays a link.
+/// A save's temporary file: `.<name>.overtree-tmp`, kept out of git and the project search in case a crash
+/// leaves one behind.
+const TMP_SUFFIX: &str = ".overtree-tmp";
+
+/// Writes `.<name>.overtree-tmp` next to the file, then renames it over the original, so a full disk or a crash
+/// never leaves a half-written file. A symlink is resolved first, so a linked file stays a link.
 fn save_atomic(file: &Path, content: &str) -> Result<(), String> {
     let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let mut name = file.file_name().ok_or("bad path")?.to_os_string();
-    name.push(".tmp");
+    if file.exists() && fs::OpenOptions::new().write(true).open(&file).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
+        return Err(format!("{} is read-only", file.display())); // a rename would replace it regardless
+    }
+    let mut name = std::ffi::OsString::from(".");
+    name.push(file.file_name().ok_or("bad path")?);
+    name.push(TMP_SUFFIX);
     let tmp = file.with_file_name(name);
     let put = || -> std::io::Result<()> {
         fs::write(&tmp, content)?;
@@ -1235,6 +1248,7 @@ fn prepare_cache(path: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
     git_exclude(path, "/.cache/");
     git_exclude(path, "/builds/");
+    git_exclude(path, &format!("*{TMP_SUFFIX}"));
     Ok(cache)
 }
 
@@ -1492,9 +1506,33 @@ fn commit_pdf(path: &Path, sha: &str, main: &str, engine: &str) -> PathBuf {
             Some(format!("{} {} {who}", ymd(t.seconds() + t.offset_minutes() as i64 * 60), &sha[..7]))
         })
         .unwrap_or_else(|| sha[..7].to_string());
+    // PDFs kept under the old name ("<date> <sha> <author> · <engine>.pdf", no main file in it) are never read again
+    for e in fs::read_dir(&builds).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.ends_with(".pdf") && n.matches(" · ").count() == 1 {
+            let _ = fs::remove_file(e.path());
+            let _ = fs::remove_file(synctex_for(&e.path()));
+        }
+    }
     let main = main.strip_suffix(".tex").unwrap_or(main);
     let name: String = format!("{} · {main}", label.trim()).chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
     builds.join(format!("{name} · {engine}.pdf"))
+}
+
+/// TeX names files relative to the folder it ran in, the main file's; the editor names them from the project root.
+fn under_main(errors: &mut [TexError], main: &str) {
+    let Some(dir) = Path::new(main).parent().filter(|d| !d.as_os_str().is_empty()) else { return };
+    'errors: for e in errors.iter_mut().filter(|e| Path::new(&e.file).is_relative()) {
+        let mut p = PathBuf::new();
+        for c in dir.join(&e.file).components() {
+            match c {
+                Component::ParentDir if !p.pop() => continue 'errors, // above the project: left as TeX named it
+                Component::ParentDir | Component::CurDir => {}
+                c => p.push(c),
+            }
+        }
+        e.file = p.to_string_lossy().into_owned();
+    }
 }
 
 /// `.cache/synctex/<pdf stem>.synctex.gz` for a PDF in `builds/`.
@@ -1549,7 +1587,7 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
     }
     let stem = Path::new(&main).file_stem().unwrap_or_default().to_string_lossy().into_owned();
     // nothing TeX reads changed since the last build: show that build again instead of running TeX
-    let seed = format!("{main}\0{engine}");
+    let seed = format!("{main}\0{engine}\0v2"); // v2: stamps since errors are named from the project root
     let fingerprint = || {
         let (root, seed) = (path.clone(), seed.clone());
         async move { tauri::async_runtime::spawn_blocking(move || format!("{:016x}", inputs_hash(&root, &seed))).await.map_err(|e| e.to_string()) }
@@ -1576,6 +1614,7 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
     let kept = keep.clone();
     let mut b = tex_run(src, cache.join("build"), single, flag, keep, false).await?;
     b.quick = single.is_some();
+    under_main(&mut b.errors, &main);
     // typing during the build: the PDF may hold text the commit does not have, so it is not the commit's PDF
     let unchanged = fingerprint().await? == fp;
     if !unchanged {
@@ -1615,7 +1654,7 @@ fn inputs_hash(root: &Path, seed: &str) -> u64 {
                 }
                 continue;
             }
-            let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "synctex", "gz"];
+            let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "synctex", "gz", "overtree-tmp"];
             if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) {
                 continue;
             }
@@ -1686,6 +1725,7 @@ async fn build_version(path: PathBuf, sha: String, main: String, engine: String)
     };
     let _ = git(&["worktree", "remove", "--force"]).arg(&wt).output();
     let mut b = b?;
+    under_main(&mut b.errors, &main);
     if b.pdf.as_ref().is_some_and(|p| p.starts_with(&wt)) {
         b.pdf = None; // failed build: its PDF was in the worktree we just removed
     }
@@ -2419,6 +2459,32 @@ mod tests {
     }
 
     #[test]
+    fn refuses_read_only_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("overtree-ro-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("a.tex");
+        fs::write(&f, "old").unwrap();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(save_atomic(&f, "new").unwrap_err().contains("read-only"));
+        assert_eq!(fs::read_to_string(&f).unwrap(), "old");
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn names_errors_from_the_project_root() {
+        let err = |f: &str| TexError { file: f.into(), line: 1, message: String::new() };
+        let mut e = vec![err("main.tex"), err("../../x.tex"), err("ch/a.tex"), err("../shared/b.tex"), err("/usr/share/x.sty")];
+        under_main(&mut e, "sub/main.tex");
+        assert_eq!(e.iter().map(|e| e.file.as_str()).collect::<Vec<_>>(), ["sub/main.tex", "../../x.tex", "sub/ch/a.tex", "shared/b.tex", "/usr/share/x.sty"]);
+        let mut top = vec![err("main.tex")];
+        under_main(&mut top, "main.tex");
+        assert_eq!(top[0].file, "main.tex");
+    }
+
+    #[test]
     fn parses_urls() {
         assert_eq!(parse_url("https://github.com/a/paper.git").unwrap().0, "github.com");
         assert_eq!(parse_url("https://github.com/a/paper.git").unwrap().1, "paper");
@@ -2501,7 +2567,7 @@ mod tests {
         write_file(d.clone(), "refs.bib".into(), "new".into(), Some("old".into())).unwrap();
         assert!(fs::symlink_metadata(d.join("refs.bib")).unwrap().file_type().is_symlink());
         assert_eq!(fs::read_to_string(d.join("real/refs.bib")).unwrap(), "new");
-        assert!(!d.join("real/refs.bib.tmp").exists());
+        assert!(!d.join("real/.refs.bib.overtree-tmp").exists());
         assert!(write_file(d.clone(), "refs.bib".into(), "x".into(), Some("stale".into())).unwrap_err().starts_with("CHANGED_ON_DISK"));
         write_file(d.clone(), "fresh.tex".into(), "a".into(), None).unwrap(); // a file that does not exist yet
         assert_eq!(fs::read_to_string(d.join("fresh.tex")).unwrap(), "a");

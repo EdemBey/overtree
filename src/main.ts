@@ -1067,8 +1067,18 @@ $("setmain").onclick = () => {
 $("compile").onclick = () => compile();
 $("fullbuild").onclick = () => compile(true);
 $("back").onclick = async () => {
-  // stay in the project when the save fails: leaving would drop what was typed
-  if (await save().then(() => false, (e) => (fail(`Could not save ${file}: ${e}`), true))) return;
+  // a failed save asks first: leaving drops what was typed, staying may never end (the project's drive is gone)
+  const err = await save().then(() => null, (e) => String(e));
+  if (err !== null) {
+    const leave = await confirm(`Could not save ${file}: ${err}\n\nLeave anyway? What you typed in ${file} since the last save will be lost.`, {
+      title: "Not saved",
+      kind: "warning",
+      okLabel: "Leave without saving",
+      cancelLabel: "Stay",
+    }).catch(() => false);
+    if (!leave) return fail(`Could not save ${file}: ${err}`);
+    dirty = false;
+  }
   showCompare(false);
   cmpRun++; // a build still running has nowhere to show its result
   $("work").hidden = true;
