@@ -1,0 +1,567 @@
+// The editor: opening a project, the files tree, saving, comments, completion, compiling, and the project-wide search.
+import { invoke } from "@tauri-apps/api/core";
+import { basicSetup } from "codemirror";
+import { Decoration, type DecorationSet, EditorView, keymap } from "@codemirror/view";
+import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
+import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
+import { StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { classHighlighter } from "@lezer/highlight";
+import { stex } from "@codemirror/legacy-modes/mode/stex";
+import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
+import { confirm } from "@tauri-apps/plugin-dialog";
+import { conflictCount, conflictField } from "./conflictView";
+import type { Build, Highlight, Note, Project, TexError } from "./types";
+import { $, dark, el, fail, oops, say, status } from "./util";
+import { home, refresh } from "./home";
+import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
+import { closeFinds, renderPdf } from "./pdf";
+import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf } from "./preview";
+import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
+import { editSplit } from "./layout";
+
+// ---- editor + compile ----
+export let project: Project | null = null;
+/** Whether `p` is the project open now. By path: leaving a project and opening it again makes another object of it. */
+export const isOpen = (p: Project) => p.path === project?.path;
+export let file = "";
+export let dirty = false;
+export const setDirty = (v: typeof dirty) => (dirty = v);
+let base = ""; // the open file as it is on disk: the text last read from it or written to it
+export let texFiles: string[] = []; // the project's .tex, .bib, .sty and .cls files
+export const setTexFiles = (v: typeof texFiles) => (texFiles = v);
+let myName = ""; // the user's name in git, which signs their comments
+let errors: TexError[] = [];
+export let pdfRun = 0; // ignore a preview render that a newer compile replaced
+export const view = new EditorView({ parent: $("editor") });
+export const lockSlot = new Compartment(); // read-only while a sync merges: typing then would be saved over their merged text
+export let locked = false; // whether it is on, for a file opened meanwhile
+export const setLocked = (v: typeof locked) => (locked = v);
+const darkSlot = new Compartment(); // which of CodeMirror's built-in light/dark styles is on
+export const engineSel = $<HTMLSelectElement>("engine");
+const mainSel = $<HTMLSelectElement>("mainsel");
+export const mainKey = () => `main:${project!.path}`;
+const engineKey = () => `engine:${project!.path}`;
+export const plural = (n: number) => `${n} error${n === 1 ? "" : "s"}`;
+const NO_PDF = $("pdf").dataset.empty!; // what the empty PDF pane says before the first build
+
+
+function setMain(rel: string) {
+  localStorage.setItem(mainKey(), rel);
+  if (![...mainSel.options].some((o) => o.value === rel)) mainSel.add(new Option(rel)); // a root that is no .tex file
+  mainSel.value = rel;
+  // as wide as its choice, not as its longest option: in the status bar it should read like text
+  const [ctx, cs] = [document.createElement("canvas").getContext("2d")!, getComputedStyle(mainSel)];
+  ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  mainSel.style.width = `${Math.ceil(ctx.measureText(rel).width) + 26}px`;
+  markActive();
+}
+
+type Dir = { dirs: Map<string, Dir>; files: string[] };
+
+/** Folder tree on the left: folders collapse, the open file is highlighted, ★ marks main. */
+export function buildTree(files: string[]) {
+  const root: Dir = { dirs: new Map(), files: [] };
+  for (const f of files) {
+    let d = root;
+    for (const part of f.split("/").slice(0, -1)) {
+      if (!d.dirs.has(part)) d.dirs.set(part, { dirs: new Map(), files: [] });
+      d = d.dirs.get(part)!;
+    }
+    d.files.push(f);
+  }
+  const render = (d: Dir): HTMLElement[] => [
+    ...[...d.dirs].sort(([a], [b]) => a.localeCompare(b)).map(([name, sub]) => {
+      const det = document.createElement("details");
+      det.append(Object.assign(document.createElement("summary"), { textContent: name }), ...render(sub));
+      return det;
+    }),
+    ...d.files.map((f) => {
+      const b = Object.assign(document.createElement("button"), { className: "tfile", textContent: f.split("/").pop()!, title: f });
+      b.dataset.file = f;
+      b.onclick = () => openFile(f).catch(fail);
+      return b;
+    }),
+  ];
+  $("tree").replaceChildren(...render(root));
+  // the menu in the status bar offers the same files as roots; after a sync changed the list, it keeps its choice
+  const main = localStorage.getItem(mainKey());
+  mainSel.replaceChildren(...files.filter((f) => f.endsWith(".tex") || f === main).map((f) => new Option(f)));
+  if (main) mainSel.value = main;
+}
+
+export function markActive() {
+  const main = project ? localStorage.getItem(mainKey()) : null;
+  for (const b of $("tree").querySelectorAll<HTMLElement>(".tfile")) {
+    const on = b.dataset.file === file;
+    b.classList.toggle("active", on);
+    b.classList.toggle("main", b.dataset.file === main);
+    if (on) {
+      b.setAttribute("aria-current", "true");
+      for (let d = b.parentElement?.closest("details"); d; d = d.parentElement?.closest("details")) d.open = true;
+    } else b.removeAttribute("aria-current");
+  }
+}
+
+let saving: Promise<unknown> = Promise.resolve();
+let saveTimer = 0;
+/** Runs `job` once the saves and reloads before it are done: each one counts on what the last left on disk. */
+function inTurn<T>(job: () => Promise<T>) {
+  const run = saving.then(job);
+  saving = run.catch(() => {});
+  return run;
+}
+
+/** Typing is saved a second after it stops; until then the file's name in the tree carries a dot. */
+// shortcut: quitting the app within that second loses it; save from the window's close request if that ever bites
+function typed() {
+  dirty = true;
+  setTypedAt(Date.now());
+  setTouched(true);
+  $("tree").classList.add("dirty");
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => save().catch(fail), 1000);
+}
+
+/** Writes the open file if something typed is waiting. A file that another program changed meanwhile (a pull in
+ * the terminal, another editor, a script) is not written over without asking. */
+let crlf = false; // the open file's line ends, kept on save
+export const save = () =>
+  inTurn(async () => {
+    clearTimeout(saveTimer);
+    if (!project || !file || !dirty) return;
+    dirty = false; // cleared first: typing during the write sets it again
+    const [path, rel, content] = [project.path, file, crlf ? view.state.doc.toString().replace(/\n/g, "\r\n") : view.state.doc.toString()];
+    try {
+      const mine = await invoke("write_file", { path, rel, content, base }).then(
+        () => true,
+        async (e) => {
+          if (!String(e).startsWith("CHANGED_ON_DISK")) throw e;
+          const keep = await confirm(`Another program changed ${rel} on disk while you were editing it. Keep your version and write over theirs, or load theirs and drop what you typed since your last save?`, {
+            title: "The file changed on disk",
+            okLabel: "Keep mine",
+            cancelLabel: "Load theirs",
+            kind: "warning",
+          });
+          if (keep) await invoke("write_file", { path, rel, content });
+          return keep;
+        },
+      );
+      if (mine) base = content;
+      else await reload();
+      index = null; // a label or a key may be new
+      refreshGit(); // the chip beside Sync counts changed files
+    } catch (e) {
+      dirty = true;
+      throw e;
+    } finally {
+      $("tree").classList.toggle("dirty", dirty);
+    }
+  });
+
+/** Shows the open file as it is on disk now (`text`, if already read), the cursor on the line it was on. Typing
+ * that was not saved is dropped. */
+async function reload(text?: string) {
+  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+  show(file, text ?? (await invoke<string>("read_file", { path: project!.path, rel: file })));
+  showDiagnostics();
+  jump(Math.min(line, view.state.doc.lines));
+}
+
+/** A file that changed on disk while nothing typed was waiting is shown as it is now. With unsaved typing the
+ * next save asks which version to keep. */
+export const fromDisk = () =>
+  inTurn(async () => {
+    if (!project || !file || dirty) return;
+    const now = await invoke<string>("read_file", { path: project.path, rel: file });
+    if (now !== base && !dirty) await reload(now);
+  }).catch(() => {}); // a file that is gone stays in the editor as it was
+
+export function showDiagnostics() {
+  const doc = view.state.doc;
+  const diags: Diagnostic[] = errors
+    .filter((e) => e.file === file && e.line >= 1 && e.line <= doc.lines)
+    .map((e) => ({ from: doc.line(e.line).from, to: doc.line(e.line).to, severity: "error", message: e.message }));
+  view.dispatch(setDiagnostics(view.state, diags));
+}
+
+/** Fills the panel under the editor; `log` is the tail of latexmk's output when no error could be parsed. */
+function showErrors(log = "") {
+  $("errors").hidden = !errors.length && !log;
+  $("errcount").textContent = errors.length ? plural(errors.length) : "Build failed";
+  const rows: HTMLElement[] = errors.map((e) => {
+    const b = document.createElement("button");
+    b.append(Object.assign(document.createElement("span"), { textContent: `${e.file}:${e.line}` }), e.message);
+    b.onclick = () => openFile(e.file, e.line).catch(fail);
+    return b;
+  });
+  if (log) rows.push(Object.assign(document.createElement("pre"), { textContent: log }));
+  $("errlist").replaceChildren(
+    ...rows.map((r) => {
+      const li = document.createElement("li");
+      li.append(r);
+      return li;
+    }),
+  );
+}
+
+/** `\\cmd{…}` round each selection, which stays selected inside it. */
+const wrap = (cmd: string) => (v: EditorView) => {
+  if (v.state.readOnly) return true; // a sync is merging: the editor keeps the text the merge reads
+  const n = cmd.length + 2;
+  v.dispatch(
+    v.state.changeByRange((r) => ({
+      changes: [{ from: r.from, insert: `\\${cmd}{` }, { from: r.to, insert: "}" }],
+      range: EditorSelection.range(r.anchor + n, r.head + n),
+    })),
+    { userEvent: "input", scrollIntoView: true },
+  );
+  return true;
+};
+// before CodeMirror's own keys: its ⌘I selects the enclosing syntax node. ⌘/ (comment the lines out) is its own.
+const keys = Prec.high(
+  keymap.of([
+    { key: "Mod-b", run: wrap("textbf") },
+    { key: "Mod-i", run: wrap("textit") },
+    { key: "Shift-Mod-c", run: () => addComment() },
+    { key: "Alt-Mod-j", run: () => (findInPdf().catch(fail), true) },
+  ]),
+);
+
+/** A comment for the co-authors: a `%` line above the cursor's line, signed and dated. Git carries it to them and
+ * the PDF does not print it. `text` is the comment, when it is written already (a PDF note). False when the editor
+ * is held and nothing was written. */
+export function addComment(text = "") {
+  if (view.state.readOnly) return (status("A sync is merging this file: comment in a moment", true), false); // see `wrap`; false: a note sent from the PDF stays
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const indent = /^\s*/.exec(line.text)![0];
+  const sign = [myName, new Date().toLocaleDateString("sv")].filter(Boolean).join(", "); // "sv" writes 2026-12-21
+  const insert = `[${sign}] ${text}`.split("\n").map((l) => `${indent}% ${l}\n`).join("");
+  view.dispatch({ changes: { from: line.from, insert }, selection: { anchor: line.from + insert.length - 1 }, scrollIntoView: true, userEvent: "input" });
+  view.focus();
+  return true;
+}
+$("addcomment").onclick = () => addComment();
+
+// ---- \ref{…} offers the project's labels, \cite{…} the keys of its .bib files ----
+export let index: Promise<{ labels: Completion[]; cites: Completion[] }> | null = null; // read when first asked for, dropped by every save
+export const setIndex = (v: typeof index) => (index = v);
+
+// shortcut: every .tex and .bib file is read again after each save; keep an index per file once a project has hundreds
+async function readIndex() {
+  const path = project!.path;
+  const read = async (f: string) => (f === file ? view.state.doc.toString() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
+  const texts = await Promise.all(texFiles.filter((f) => /\.(tex|bib)$/.test(f)).map(async (f) => [f, await read(f)] as const));
+  const labels: Completion[] = [];
+  const cites: Completion[] = [];
+  for (const [f, text] of texts) {
+    if (f.endsWith(".bib")) {
+      // @article{key, … title = {…}: the key, with the title to tell it by
+      for (const m of text.matchAll(/@(?!comment|string|preamble)\w+\s*\{\s*([^,\s{}]+)\s*,([^@]*)/gi))
+        cites.push({ label: m[1], detail: /\btitle\s*=\s*[{"]+([^}"]+)/i.exec(m[2])?.[1].replace(/\s+/g, " ").slice(0, 70) ?? f });
+    } else {
+      for (const m of text.matchAll(/\\label\{([^{}]+)\}/g)) labels.push({ label: m[1], detail: f });
+      for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^{}]+)\}/g)) cites.push({ label: m[1], detail: f });
+    }
+  }
+  return { labels, cites };
+}
+
+async function complete(ctx: CompletionContext): Promise<CompletionResult | null> {
+  // \ref{…}, \eqref{…}, \cref{a,b…}; \cite{…}, \citep[p. 3]{a,b…}
+  const m = ctx.matchBefore(/\\(?:(?:eq|auto|page|name|[cCvV])?ref|[a-zA-Z]*cite[a-zA-Z]*)\*?(?:\[[^\]]*\])*\{[^{}]*$/);
+  if (!m) return null;
+  const { labels, cites } = await (index ??= readIndex());
+  const key = /[^{},\s]*$/.exec(m.text)![0]; // what is typed of this key so far
+  return { from: m.to - key.length, options: /^\\[a-zA-Z]*cite/.test(m.text) ? cites : labels, validFor: /^[^{},\s]*$/ };
+}
+
+// the line a double-click in the PDF lands on lights up for a moment
+const flashLine = StateEffect.define<number | null>();
+const flashField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(d, tr) {
+    for (const e of tr.effects) if (e.is(flashLine)) d = e.value === null ? Decoration.none : Decoration.set(Decoration.line({ class: "cm-flash" }).range(e.value));
+    return d.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+export function flash(from: number) {
+  view.dispatch({ effects: flashLine.of(from) });
+  setTimeout(() => view.dispatch({ effects: flashLine.of(null) }), 1300);
+}
+
+/** Puts `text`, which is what the file `rel` holds on disk, in the editor. */
+export function show(rel: string, text: string) {
+  file = rel;
+  base = text;
+  dirty = false;
+  // the editor's header names the file: its folders quietly, its name in full weight
+  const cut = rel.lastIndexOf("/") + 1;
+  $("fname").replaceChildren(el("span", "dir", rel.slice(0, cut)), rel.slice(cut) || "Editor");
+  $("fname").title = rel;
+  $("tree").classList.remove("dirty");
+  markActive();
+  // a file with Windows line ends keeps them: the editor works in \n (so pasted text and line numbers stay right)
+  // and the save puts \r\n back, instead of rewriting every line of the file
+  crlf = text.includes("\r\n") && !/(^|[^\r])\n/.test(text);
+  view.setState(
+    EditorState.create({
+      doc: text,
+      extensions: [
+        keys,
+        flashField,
+        basicSetup,
+        StreamLanguage.define(stex),
+        EditorState.languageData.of(() => [{ autocomplete: complete }]),
+        syntaxHighlighting(classHighlighter), // tok-* classes, coloured in styles.css
+        darkSlot.of(EditorView.darkTheme.of(dark.matches)),
+        lockSlot.of(EditorState.readOnly.of(locked)),
+        conflictField,
+        lintGutter(),
+        EditorView.lineWrapping,
+        // the system's spell check underlines typos (right-click for suggestions); autocorrect stays off, it would rewrite LaTeX
+        EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved())),
+      ],
+    }),
+  );
+}
+
+/** Puts the cursor on `line`, in the middle of the view; with `len`, the `len` chars from column `col` are selected. */
+export function jump(line?: number, col = 0, len = 0) {
+  if (!line || line > view.state.doc.lines) return;
+  const l = view.state.doc.line(line);
+  const pos = Math.min(l.from + col, l.to);
+  view.dispatch({ selection: { anchor: pos, head: Math.min(pos + len, l.to) }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+}
+
+export async function openFile(rel: string, line?: number, col?: number, len?: number, reveal = true) {
+  if (reveal) editSplit.reveal($("editpane")); // a folded editor opens for the file the reader asked for
+  if (rel !== file) {
+    await save();
+    show(rel, await invoke<string>("read_file", { path: project!.path, rel }));
+  }
+  showDiagnostics();
+  jump(line, col, len);
+  view.focus();
+}
+
+export async function openProject(p: Project) {
+  const { files, main } = await invoke<{ files: string[]; main: string | null }>("list_tex", { path: p.path });
+  if (!files.length) return say("No .tex files in this project", true);
+  project = p;
+  file = "";
+  setCmpRun(cmpRun + 1);
+  setShown(null);
+  for (const id of ["diff", "pa", "pb", "la", "lb", "dstat", "cpos"]) $(id).replaceChildren();
+  errors = [];
+  showErrors();
+  $("pname").textContent = p.name;
+  pdfRun++;
+  $("pdf").replaceChildren();
+  $("pdf").dataset.empty = NO_PDF;
+  setPreviewPdf(null);
+  setPreviewMain(null);
+  setNotesBroken(false);
+  const saved = await invoke<(Note | Highlight)[]>("load_notes", { path: p.path }).catch((e) => {
+    setNotesBroken(true); // never save over a file we couldn't read
+    say(String(e), true);
+    return [];
+  });
+  const isHighlight = (n: Note | Highlight) => "kind" in n && n.kind === "highlight"; // an older notes.json has none
+  setHighlights(saved.filter(isHighlight) as Highlight[]);
+  setNotes(saved.filter((n) => !isHighlight(n)) as Note[]);
+  closeFinds();
+  renderMenu();
+  $("psearch").hidden = true;
+  $("psl").replaceChildren();
+  psRun++;
+  $("commitform").hidden = $("gtokform").hidden = true; // neither a message nor a token asked for in the last project
+  $("gitgroup").hidden = false;
+  setGit(null);
+  refreshGit(true);
+  autoBox.checked = localStorage.getItem(autoKey()) === "1";
+  setTypedAt(0);
+  setTouched(false);
+  setSyncFails(0);
+  setRetryAt(0);
+  setConflictFiles(new Set()); // another project's stopped merge does not pause this one's auto-sync
+  armAuto();
+  texFiles = files;
+  index = null;
+  myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
+  buildTree(files);
+  engineSel.value = localStorage.getItem(engineKey()) ?? "pdflatex";
+  const m = localStorage.getItem(mainKey());
+  const root = m && files.includes(m) ? m : (main ?? files.find((f) => f.endsWith(".tex")) ?? files[0]);
+  setMain(root);
+  status("");
+  $("app").hidden = true;
+  $("work").hidden = false;
+  await openFile(root, undefined, undefined, undefined, false); // opening a project keeps the folded panes folded
+  compile().catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise
+}
+
+/** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle. */
+let workBuilt: Promise<unknown> = Promise.resolve();
+/** Builds the working tree. One build at a time: the editor's and Compare's share a folder. */
+export function buildWork(args: { path: string; main: string | null; engine: string; fast: boolean }) {
+  const b = workBuilt.then(() => invoke<Build>("compile", args));
+  workBuilt = b.catch(() => {});
+  return b;
+}
+
+/** `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
+export async function compile(full = false, after = "") {
+  const p = project;
+  if (!p) return;
+  const say = (text: string, error = false) => status(after ? `${after} · ${text}` : text, error);
+  const main = localStorage.getItem(mainKey())!;
+  const btns = [$<HTMLButtonElement>("compile"), $<HTMLButtonElement>("fullbuild")];
+  btns.forEach((x) => (x.disabled = true));
+  say(full ? `Full build of ${main}…` : `Compiling ${main}…`);
+  const t = performance.now();
+  let texSecs = "";
+  try {
+    await save();
+    const b = await buildWork({ path: p.path, main, engine: engineSel.value, fast: !full });
+    texSecs = ((performance.now() - t) / 1000).toFixed(1);
+    if (p !== project) return; // the user left for another project during the build
+    errors = b.errors;
+    showErrors(b.log);
+    showDiagnostics();
+    // an empty pane that still said "press Compile" after a build would send the user in a circle
+    $("pdf").dataset.empty = b.pdf ? NO_PDF : "The build failed before it made a PDF. The errors are listed under the editor: fix the first one, then compile again.";
+    // WebKit won't draw a PDF inside a frame, so the preview uses pdf.js like Compare
+    const r = ++pdfRun;
+    if (b.pdf) {
+      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf);
+      if (r === pdfRun) {
+        setPreviewPdf(b.pdf);
+        setPreviewMain(main);
+        drawNotes();
+        reanchor(p, r, b.pdf); // in the background: it reads the whole PDF, and the build is already done
+      }
+    }
+    const shown = ((performance.now() - t) / 1000 - Number(texSecs)).toFixed(1);
+    const failed = errors.length > 0 || !b.pdf || !!b.log; // a failed build can still leave an older PDF behind
+    const what = errors.length ? plural(errors.length) : failed ? "Build failed" : b.quick ? "Quick pass (refs may lag — Full for final)" : "Compiled";
+    say(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
+  } catch (e) {
+    const err = String(e);
+    say(err.startsWith("cannot run") ? `${err} — is TeX (MacTeX) installed?` : err, true);
+  } finally {
+    btns.forEach((x) => (x.disabled = false));
+  }
+}
+
+engineSel.onchange = () => localStorage.setItem(engineKey(), engineSel.value);
+mainSel.onchange = () => {
+  setMain(mainSel.value);
+  status(`${mainSel.value} is now the main file`);
+};
+$("compile").onclick = () => compile();
+$("fullbuild").onclick = () => compile(true);
+$("back").onclick = async () => {
+  // a failed save asks first: leaving drops what was typed, staying may never end (the project's drive is gone)
+  const err = await save().then(() => null, (e) => String(e));
+  if (err !== null) {
+    const leave = await confirm(`Could not save ${file}: ${err}\n\nLeave anyway? What you typed in ${file} since the last save will be lost.`, {
+      title: "Not saved",
+      kind: "warning",
+      okLabel: "Leave without saving",
+      cancelLabel: "Stay",
+    }).catch(() => false);
+    if (!leave) return fail(`Could not save ${file}: ${err}`);
+    dirty = false;
+  }
+  showCompare(false);
+  setCmpRun(cmpRun + 1); // a build still running has nowhere to show its result
+  $("work").hidden = true;
+  $("app").hidden = false;
+  project = null;
+  armAuto(); // no project: no timer
+  home().catch(oops);
+};
+// ⌘↵ runs the screen's main action and ⌘S saves, wherever the focus is. Capturing keeps the key
+// from CodeMirror, whose own ⌘↵ inserts a blank line.
+window.addEventListener(
+  "keydown",
+  (e) => {
+    const key = e.code === "KeyS" ? "s" : e.key; // .code, because a non-Latin layout reports another .key for S
+    if ($("work").hidden || !(e.metaKey || e.ctrlKey) || (key !== "Enter" && key !== "s")) return;
+    if (key === "Enter" && (e.target as HTMLElement).closest?.(".notepop, #commitform")) return; // ⌘↵ there means "done"
+    e.preventDefault();
+    e.stopPropagation();
+    if (key === "s") save().then(() => status(`Saved ${file}`), fail);
+    else $($("cmp").hidden ? (e.shiftKey ? "fullbuild" : "compile") : "runcmp").click();
+  },
+  true,
+);
+// CSS follows the system theme by itself; CodeMirror's built-in styles and the graph's canvas don't
+dark.addEventListener("change", () => {
+  view.dispatch({ effects: darkSlot.reconfigure(EditorView.darkTheme.of(dark.matches)) });
+  if (!$("graph").hidden) refresh().catch(oops);
+});
+
+// ---- ⇧⌘F: search every text file of the project ----
+type FoundLine = { file: string; line: number; before: string; hit: string; after: string; col: number };
+const psq = $<HTMLInputElement>("psq");
+let psRun = 0; // a search that a newer one replaced is dropped
+let psTimer = 0;
+
+export function openSearch() {
+  if (!project) return;
+  editSplit.reveal($("editpane")); // the search and its results live over the editor
+  const { from, to } = view.state.selection.main;
+  const sel = view.state.sliceDoc(from, to);
+  if (sel && sel.length <= 100 && !sel.includes("\n")) psq.value = sel;
+  $("psearch").hidden = false;
+  psq.focus();
+  psq.select();
+  findAll().catch(fail);
+}
+function closeSearch() {
+  psRun++;
+  $("psearch").hidden = true;
+  view.focus();
+}
+async function findAll() {
+  const [run, p, q] = [++psRun, project, psq.value];
+  const list = $("psl");
+  if (!p || !q) return void (list.replaceChildren(), ($("psn").textContent = ""));
+  await save().catch(() => {}); // the search reads the disk: what was typed counts too
+  const r = await invoke<{ hits: FoundLine[]; capped: boolean }>("search_project", { path: p.path, query: q });
+  if (run !== psRun) return;
+  const files = new Set(r.hits.map((h) => h.file)).size;
+  $("psn").textContent = !r.hits.length ? "No matches" : r.capped ? `First ${r.hits.length} matches; more are not shown` : `${r.hits.length} line${r.hits.length === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}`;
+  list.replaceChildren(
+    ...r.hits.map((h, i) => {
+      const b = el("button", i ? "hit" : "hit on");
+      const snip = el("span", "snip");
+      snip.append(h.before, Object.assign(document.createElement("mark"), { textContent: h.hit }), h.after);
+      b.append(el("span", "where", `${h.file}:${h.line}`), snip);
+      b.onclick = () => openFile(h.file, h.line, h.col, h.hit.length).catch(fail);
+      return b;
+    }),
+  );
+}
+psq.oninput = () => {
+  clearTimeout(psTimer);
+  psTimer = window.setTimeout(() => findAll().catch(fail), 200);
+};
+$("psearch").onkeydown = (e) => {
+  const rows = [...$("psl").querySelectorAll<HTMLElement>(".hit")];
+  const on = rows.findIndex((r) => r.classList.contains("on"));
+  if (e.key === "Escape") (e.preventDefault(), closeSearch());
+  else if (e.target === psq && (e.key === "ArrowDown" || e.key === "ArrowUp") && rows.length) {
+    e.preventDefault();
+    rows[on]?.classList.remove("on");
+    const to = rows[(on + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length];
+    to.classList.add("on");
+    to.scrollIntoView({ block: "nearest" });
+  } else if (e.target === psq && e.key === "Enter") (e.preventDefault(), rows[Math.max(on, 0)]?.click());
+};
+$("psx").onclick = closeSearch;
+$("findall").onclick = openSearch;
+
