@@ -1428,57 +1428,146 @@ fn cmd(program: &str) -> Command {
     c
 }
 
-/// Runs latexmk on `src` into `outdir`. If it succeeds and `keep` is given, the PDF and its
-/// SyncTeX file are copied there (`<keep>.pdf`, `<keep>.synctex.gz`).
-/// latexmk's full cycle. A PDF is kept at `keep` only from a clean build, unless `keep_failed`:
-/// a past version is shown as it was, errors and all, the way Overleaf shows a PDF with errors.
-async fn latexmk(src: PathBuf, outdir: PathBuf, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
-    tex_run(src, outdir, None, flag, keep, keep_failed).await
+/// Longest a TeX run may take: a document that loops (`\def\a{\a}\a`) would lock the project for good.
+const TEX_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Runs `c` in its own process group and kills the whole group (TERM, then KILL) after `limit`;
+/// the flag says it was killed. latexmk leaves its engine running if only latexmk is killed.
+fn run_limited(mut c: Command, limit: std::time::Duration) -> std::io::Result<(std::process::Output, bool)> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::sync::mpsc::RecvTimeoutError::Timeout;
+    let child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+    let pgid = child.id();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let watcher = std::thread::spawn(move || {
+        if wait.recv_timeout(limit) != Err(Timeout) {
+            return false; // the run ended on its own
+        }
+        let kill = |sig: &str| drop(Command::new("/bin/kill").args([sig, "--", &format!("-{pgid}")]).status());
+        kill("-TERM");
+        if wait.recv_timeout(std::time::Duration::from_secs(5)) == Err(Timeout) {
+            kill("-KILL");
+        }
+        true
+    });
+    let out = child.wait_with_output();
+    drop(done);
+    let killed = watcher.join().unwrap_or(false);
+    out.map(|o| (o, killed))
+}
+
+/// Folders TeX may write to besides the project: its caches (luaotfload's font index, generated
+/// fonts), found once through kpsewhich.
+fn tex_caches() -> &'static Vec<PathBuf> {
+    static CACHES: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    CACHES.get_or_init(|| {
+        let mut v = vec![];
+        for var in ["TEXMFVAR", "TEXMFCONFIG"] {
+            if let Ok(o) = cmd("kpsewhich").args(["-var-value", var]).output() {
+                v.extend(String::from_utf8_lossy(&o.stdout).trim().split(':').filter(|p| p.starts_with('/')).map(PathBuf::from));
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            v.push(home.join("Library/texlive"));
+            for e in fs::read_dir(&home).into_iter().flatten().flatten() {
+                if e.file_name().to_string_lossy().starts_with(".texlive") {
+                    v.push(e.path());
+                }
+            }
+        }
+        v
+    })
+}
+
+/// A TeX program that cannot use the network, write outside the project (or into its `.git`), the
+/// build folder, TeX's caches and the temp folders, or read the app's settings (tokens, cookie):
+/// a document runs code (LuaTeX) and a fetched version is built before anyone has read it.
+/// macOS `sandbox-exec`; without it TeX runs unsandboxed, said on stderr.
+fn tex_cmd(program: &str, project: &Path, outdir: &Path) -> Command {
+    let sandbox = Path::new("/usr/bin/sandbox-exec");
+    if !sandbox.exists() {
+        eprintln!("sandbox-exec is missing: {program} runs without a sandbox");
+        return cmd(program);
+    }
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()); // the sandbox sees /private/var, not /var
+    let mut writable = vec![real(project), real(outdir), real(&std::env::temp_dir()), PathBuf::from("/private/tmp"), PathBuf::from("/dev")];
+    writable.extend(tex_caches().iter().map(|p| real(p)));
+    // paths go in as -D parameters, so a quote in a folder name cannot change the profile
+    let mut profile = String::from("(version 1)(allow default)(deny network*)(deny file-write*)");
+    let mut c = Command::new(sandbox);
+    for (i, w) in writable.iter().enumerate() {
+        profile += &format!("(allow file-write* (subpath (param \"W{i}\")))");
+        c.arg(format!("-DW{i}={}", w.display()));
+    }
+    profile += "(deny file-write* (subpath (param \"GIT\")))(deny file-read* (subpath (param \"SETTINGS\")))";
+    c.arg(format!("-DGIT={}", real(project).join(".git").display()));
+    let settings = config_path().ok().and_then(|p| p.parent().map(real)).unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    c.arg(format!("-DSETTINGS={}", settings.display())).arg("-p").arg(profile).arg(program);
+    // GUI apps launched from Finder don't get the shell PATH
+    c.env("PATH", format!("/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:{}", std::env::var("PATH").unwrap_or_default()));
+    c
+}
+
+/// latexmk's full cycle. A PDF is kept at `keep` (its SyncTeX file and error list beside it) only
+/// from a clean build, unless `keep_failed`: a past version is shown as it was, errors and all,
+/// the way Overleaf shows a PDF with errors.
+async fn latexmk(project: PathBuf, src: PathBuf, outdir: PathBuf, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
+    tex_run(project, src, outdir, None, flag, keep, keep_failed).await
 }
 
 /// With `single` (an engine name) runs that engine once instead of latexmk's full cycle:
 /// one pass is several times faster, but references, the TOC and the bibliography may lag
 /// one build behind.
-async fn tex_run(src: PathBuf, outdir: PathBuf, single: Option<&'static str>, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
+async fn tex_run(project: PathBuf, src: PathBuf, outdir: PathBuf, single: Option<&'static str>, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
     let stem = src.file_stem().ok_or("no file name")?.to_string_lossy().into_owned();
     let dir = src.parent().unwrap().to_path_buf();
-    let (od, cwd) = (outdir.clone(), dir.clone());
-    let out = tauri::async_runtime::spawn_blocking(move || {
+    // TeX records the main file under this name in the SyncTeX file, wherever the project sits later
+    let file = format!("./{}", src.file_name().unwrap().to_string_lossy());
+    let od = outdir.clone();
+    let (out, killed) = tauri::async_runtime::spawn_blocking(move || {
+        // \include{chap/new} makes TeX write <outdir>/chap/new.aux, and with -file-line-error latexmk doesn't create the folder
+        let mut tex = vec![];
+        walk_tex(&dir, &dir, &mut tex);
+        for f in tex {
+            if let Some(d) = Path::new(&f).parent().filter(|d| !d.as_os_str().is_empty()) {
+                let _ = fs::create_dir_all(od.join(d));
+            }
+        }
         let mut c = match single {
             Some(engine) => {
-                let mut c = cmd(engine);
+                let mut c = tex_cmd(engine, &project, &od);
                 c.arg(format!("-output-directory={}", od.display()));
                 c
             }
             None => {
-                let mut c = cmd("latexmk");
+                let mut c = tex_cmd("latexmk", &project, &od);
                 c.args([flag, "-norc"]).arg(format!("-outdir={}", od.display())); // -norc: never run a latexmkrc from the project
                 c
             }
         };
         c.args(["-interaction=nonstopmode", "-synctex=1", "-file-line-error"])
-            .arg(&src)
-            .current_dir(&cwd)
-            .env("max_print_line", "10000") // stop TeX wrapping log lines mid-path
-            .output()
+            .arg(&file)
+            .current_dir(&dir)
+            .env("max_print_line", "10000"); // stop TeX wrapping log lines mid-path
+        run_limited(c, TEX_LIMIT)
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("cannot run {}: {e}", single.unwrap_or("latexmk")))?;
+    if killed {
+        return Err("TeX ran for more than 10 minutes".into());
+    }
 
     let log = String::from_utf8_lossy(&fs::read(outdir.join(format!("{stem}.log"))).unwrap_or_default()).into_owned(); // pdfLaTeX can cut a letter in two
-    let mut errors = parse_log(&log);
-    for e in &mut errors {
-        // TeX prints the main file by the absolute path it was given; the editor knows relative names
-        if let Ok(rel) = Path::new(&e.file).strip_prefix(&dir) {
-            e.file = rel.to_string_lossy().into_owned();
-        }
-    }
+    let errors = parse_log(&log);
     let pdf = outdir.join(format!("{stem}.pdf"));
     let mut pdf = pdf.exists().then_some(pdf);
     if let (Some(p), Some(k), true) = (&pdf, &keep, out.status.success() || keep_failed) {
         fs::copy(p, k).map_err(|e| e.to_string())?;
         let _ = fs::copy(outdir.join(format!("{stem}.synctex.gz")), synctex_for(k));
+        // names as TeX printed them, from the main file's folder; `cached` puts them under the project root
+        let _ = fs::write(errors_for(k), serde_json::to_string(&errors).unwrap_or_default());
         pdf = Some(k.clone());
     }
     let tail = if out.status.success() || !errors.is_empty() {
@@ -1541,6 +1630,11 @@ fn synctex_for(pdf: &Path) -> PathBuf {
     project.join(".cache/synctex").join(format!("{}.synctex.gz", pdf.file_stem().unwrap_or_default().to_string_lossy()))
 }
 
+/// `.cache/synctex/<pdf stem>.errors.json`: the errors of a kept PDF.
+fn errors_for(pdf: &Path) -> PathBuf {
+    synctex_for(pdf).with_file_name(format!("{}.errors.json", pdf.file_stem().unwrap_or_default().to_string_lossy()))
+}
+
 /// Points `synctex` at `.cache/synctex/` for PDFs kept in `builds/`.
 fn synctex_dir(c: &mut Command, path: &Path, pdf: &Path) {
     if pdf.parent() == Some(path.join("builds").as_path()) {
@@ -1569,9 +1663,11 @@ fn ymd(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn cached(k: &Path) -> Option<Build> {
-    // shortcut: cached builds don't remember their errors; store the log too if that matters
-    k.exists().then(|| Build { pdf: Some(k.to_path_buf()), errors: vec![], cached: true, log: String::new(), quick: false })
+fn cached(k: &Path, main: &str) -> Option<Build> {
+    // a kept PDF of a failed version comes with its errors; one kept before they were stored shows none
+    let mut errors: Vec<TexError> = fs::read_to_string(errors_for(k)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    under_main(&mut errors, main);
+    k.exists().then(|| Build { pdf: Some(k.to_path_buf()), errors, cached: true, log: String::new(), quick: false })
 }
 
 /// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept in `builds/`
@@ -1582,7 +1678,7 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
     let src = inside(&path, &main)?;
     let cache = prepare_cache(&path)?;
     let keep = clean_head(&path).map(|s| commit_pdf(&path, &s, &main, &engine));
-    if let Some(b) = keep.as_deref().and_then(cached) {
+    if let Some(b) = keep.as_deref().and_then(|k| cached(k, &main)) {
         return Ok(b);
     }
     let stem = Path::new(&main).file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -1601,7 +1697,7 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
             return Ok(b);
         }
     }
-    // a quick pass needs an earlier full build's .aux (refs, TOC, \include dirs); LaTeX→DVI has no quick pass
+    // a quick pass needs an earlier full build's .aux (refs, TOC); LaTeX→DVI has no quick pass
     let single = match engine.as_str() {
         "pdflatex" => Some("pdflatex"),
         "xelatex" => Some("xelatex"),
@@ -1612,7 +1708,7 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
     // a quick pass may be incomplete, so it never becomes the cached PDF of a commit
     let keep = if single.is_some() { None } else { keep };
     let kept = keep.clone();
-    let mut b = tex_run(src, cache.join("build"), single, flag, keep, false).await?;
+    let mut b = tex_run(path.clone(), src, cache.join("build"), single, flag, keep, false).await?;
     b.quick = single.is_some();
     under_main(&mut b.errors, &main);
     // typing during the build: the PDF may hold text the commit does not have, so it is not the commit's PDF
@@ -1620,6 +1716,7 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
     if !unchanged {
         if let Some(k) = kept {
             let _ = fs::remove_file(synctex_for(&k));
+            let _ = fs::remove_file(errors_for(&k));
             let _ = fs::remove_file(k);
         }
     }
@@ -1685,7 +1782,7 @@ async fn build_version(path: PathBuf, sha: String, main: String, engine: String)
     inside(&path, &main)?;
     let cache = prepare_cache(&path)?;
     let keep = commit_pdf(&path, &sha, &main, &engine);
-    if let Some(b) = cached(&keep) {
+    if let Some(b) = cached(&keep, &main) {
         return Ok(b);
     }
     let wt = cache.join("wt").join(&sha);
@@ -1712,12 +1809,12 @@ async fn build_version(path: PathBuf, sha: String, main: String, engine: String)
         for ext in ["aux", "bbl", "toc", "out", "lof", "lot"] {
             let _ = fs::copy(cache.join("build").join(format!("{stem}.{ext}")), out.join(format!("{stem}.{ext}")));
         }
-        match latexmk(src.clone(), out.clone(), flag, Some(keep.clone()), false).await {
+        match latexmk(path.clone(), src.clone(), out.clone(), flag, Some(keep.clone()), false).await {
             Ok(b) if b.pdf.as_ref().is_some_and(|p| *p == keep) => Ok(b),
             // errors: first make sure the seed isn't the cause, then keep the version as it was
             _ => {
                 let _ = fs::remove_dir_all(&out);
-                latexmk(src, out, flag, Some(keep), true).await
+                latexmk(path.clone(), src, out, flag, Some(keep), true).await
             }
         }
     } else {
@@ -2265,15 +2362,15 @@ async fn synctex_boxes(path: PathBuf, pdf: PathBuf, file: String, lines: Vec<u32
                     s.spawn(move || {
                         let mut rects = vec![];
                         for &line in part {
-                            // a name as TeX recorded it: absolute when the build ran with an absolute main file (no "./"
-                            // form to match then), relative for a build in .cache/wt/<sha>/
-                            for name in [path.join(file).to_string_lossy().into_owned(), file.clone()] {
+                            // TeX recorded names relative to the main file's folder ("./main.tex"), which synctex matches
+                            // by their tail: the project-relative name first, then shorter tails for a main file in a
+                            // subfolder (shortcut: "a.tex" can then match "b/a.tex"; pass the main file if that bites)
+                            let tails = file.match_indices('/').map(|(i, _)| &file[i + 1..]);
+                            for name in std::iter::once(file.as_str()).chain(tails) {
                                 let mut c = cmd("synctex");
                                 c.arg("view").arg("-i").arg(format!("{line}:0:{name}")).arg("-o").arg(pdf);
                                 synctex_dir(&mut c, path, pdf);
-                                let out = c
-                                    .output()
-                                    .map_err(|_| "cannot run synctex".to_string())?;
+                                let out = c.output().map_err(|_| "cannot run synctex".to_string())?;
                                 let found = parse_synctex(&String::from_utf8_lossy(&out.stdout));
                                 if !found.is_empty() {
                                     rects.extend(found.into_iter().map(|r| Rect { line, ..r }));
@@ -2456,6 +2553,150 @@ mod tests {
         assert_eq!(bad.errors.first().map(|e| e.file.as_str()), Some("bad.tex"));
         assert!(!d.join("ran-rc").exists(), "latexmkrc ran");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A scratch folder that is removed when the test ends, also when an assertion fails.
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new(name: &str) -> Tmp {
+            Tmp(scratch(name))
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn have_latexmk() -> bool {
+        Path::new("/Library/TeX/texbin/latexmk").exists()
+    }
+
+    /// Commits everything in `d` (a repository is made on the first call); returns the commit id.
+    fn commit_all(d: &Path, time: i64) -> String {
+        let repo = git2::Repository::open(d).or_else(|_| git2::Repository::init(d)).unwrap();
+        let mut idx = repo.index().unwrap();
+        idx.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
+        idx.write().unwrap();
+        let tree = repo.find_tree(idx.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::new("Me", "me@x", &git2::Time::new(time, 0)).unwrap();
+        let parents: Vec<_> = repo.head().ok().and_then(|h| h.peel_to_commit().ok()).into_iter().collect();
+        repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &parents.iter().collect::<Vec<_>>()).unwrap().to_string()
+    }
+
+    /// A version built in Compare keeps its SyncTeX link to the main file and its errors, which the
+    /// editor shows again on the clean tree.
+    #[test]
+    fn built_version_keeps_synctex_and_errors() {
+        if !have_latexmk() {
+            return;
+        }
+        let d = Tmp::new("version");
+        let d = &d.0;
+        fs::create_dir_all(d.join("sub")).unwrap();
+        let doc = "\\documentclass{article}\n\\begin{document}\nHello there\n\\undefinedmacro\n\\end{document}\n";
+        fs::write(d.join("main.tex"), doc).unwrap();
+        fs::write(d.join("sub/doc.tex"), doc).unwrap();
+        let sha = commit_all(d, 1_700_000_000);
+        let build = |main: &str| tauri::async_runtime::block_on(build_version(d.clone(), sha.clone(), main.into(), "pdflatex".into())).unwrap();
+        for main in ["main.tex", "sub/doc.tex"] {
+            let b = build(main);
+            assert!(!b.cached);
+            assert_eq!(b.errors.first().map(|e| (e.file.as_str(), e.line)), Some((main, 4)), "{main}");
+            let pdf = b.pdf.expect("a failed version keeps its PDF");
+            let boxes = tauri::async_runtime::block_on(synctex_boxes(d.clone(), pdf, main.into(), vec![3])).unwrap();
+            assert!(!boxes.is_empty(), "no SyncTeX boxes for {main}");
+            let clean = tauri::async_runtime::block_on(compile(d.clone(), main.into(), "pdflatex".into(), false)).unwrap();
+            assert!(clean.cached, "{main}");
+            assert_eq!(clean.errors.first().map(|e| (e.file.as_str(), e.line)), Some((main, 4)), "{main} on the clean tree");
+            assert_eq!(build(main).errors.len(), 1, "{main} built again");
+        }
+    }
+
+    /// `\include{chap/new}` needs `chap/` in the build folder, for latexmk and for the quick pass.
+    #[test]
+    fn include_in_a_folder_builds() {
+        if !have_latexmk() {
+            return;
+        }
+        let d = Tmp::new("include");
+        let d = &d.0;
+        fs::create_dir_all(d.join("chap")).unwrap();
+        fs::write(d.join("chap/new.tex"), "In the chapter.\n").unwrap();
+        let main = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\include{{chap/new}}\n\\end{{document}}\n");
+        fs::write(d.join("main.tex"), main("one")).unwrap();
+        let build = |fast| tauri::async_runtime::block_on(compile(d.clone(), "main.tex".into(), "pdflatex".into(), fast)).unwrap();
+        let full = build(false);
+        assert!(full.errors.is_empty() && full.pdf.is_some_and(|p| p.exists()), "full build: {}", full.log);
+        assert!(d.join(".cache/build/chap/new.aux").exists());
+        fs::remove_dir_all(d.join(".cache/build/chap")).unwrap(); // a build folder without it
+        fs::write(d.join("main.tex"), main("two")).unwrap();
+        let quick = build(true);
+        assert!(quick.quick, "no quick pass ran");
+        assert!(quick.errors.is_empty() && quick.pdf.is_some_and(|p| p.exists()), "quick pass: {}", quick.log);
+    }
+
+    /// A TeX run that never ends is killed with everything it started.
+    #[test]
+    fn endless_run_is_killed_with_its_children() {
+        let mut c = Command::new("sh");
+        c.args(["-c", "sleep 60 & echo $!; wait"]);
+        let t = std::time::Instant::now();
+        let (out, killed) = run_limited(c, std::time::Duration::from_millis(500)).unwrap();
+        assert!(killed && t.elapsed().as_secs() < 20);
+        let child = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert!(!Command::new("kill").args(["-0", &child]).stderr(std::process::Stdio::null()).status().unwrap().success(), "the sleep outlived the run");
+        assert!(!run_limited(Command::new("true"), std::time::Duration::from_secs(30)).unwrap().1);
+    }
+
+    /// TeX runs in a sandbox: no network, writes only in the project (not its .git), reads nothing from
+    /// the app's settings. Shell commands first, then a LuaLaTeX document that tries the same from Lua.
+    #[test]
+    fn tex_cannot_leave_the_project() {
+        if !Path::new("/usr/bin/sandbox-exec").exists() {
+            return;
+        }
+        let d = Tmp::new("sandbox");
+        // not in the temp folder: TeX may write there
+        let outside = Tmp(PathBuf::from(std::env::var_os("HOME").unwrap()).join(format!(".overtree-test-outside-{}", std::process::id())));
+        fs::create_dir_all(&outside.0).unwrap();
+        let (d, outside) = (&d.0, &outside.0);
+        fs::create_dir_all(d.join(".git/hooks")).unwrap();
+        let settings = config_path().unwrap();
+        let ok = |program: &str, args: &[&str]| tex_cmd(program, d, &d.join(".cache/build")).args(args).status().unwrap().success();
+        let sh = |script: &str, arg: &Path| ok("sh", &["-c", script, "sh", &arg.to_string_lossy()]);
+        assert!(sh("touch \"$1\"", &d.join("inside.txt")));
+        assert!(sh("touch \"$1\"", &std::env::temp_dir().join(format!("overtree-sandbox-tmp-{}", std::process::id()))));
+        let _ = fs::remove_file(std::env::temp_dir().join(format!("overtree-sandbox-tmp-{}", std::process::id())));
+        assert!(!sh("touch \"$1\"", &outside.join("x.txt")), "wrote outside the project");
+        assert!(!sh("touch \"$1\"", &d.join(".git/hooks/pre-commit")), "wrote into .git");
+        if settings.exists() {
+            assert!(!sh("cat \"$1\" >/dev/null", &settings), "read the app's settings");
+            assert!(Command::new("cat").arg(&settings).output().unwrap().status.success()); // the check itself works
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        port.set_nonblocking(true).unwrap();
+        let url = format!("http://127.0.0.1:{}/", port.local_addr().unwrap().port());
+        assert!(!ok("curl", &["-s", "-m", "5", &url]), "reached the network");
+        assert!(port.accept().is_err(), "a connection was made");
+
+        if !have_latexmk() || !Path::new("/Library/TeX/texbin/lualatex").exists() {
+            return;
+        }
+        let lua = |p: &Path, mode: &str| format!("io.open('{}','{mode}')", p.display());
+        let doc = format!(
+            "\\documentclass{{article}}\\begin{{document}}\\directlua{{local r={{}} for i,f in ipairs({{ function() return {} end, function() return {} end, function() return {} end, function() return {} end }}) do r[i]=tostring(not not f()) end local o=io.open('{}','w') o:write(table.concat(r,' ')) o:close()}}x\\end{{document}}\n",
+            lua(&d.join("inside.txt"), "w"),
+            lua(&outside.join("x.txt"), "w"),
+            lua(&d.join(".git/hooks/pre-commit"), "w"),
+            lua(&settings, "r"),
+            d.join("result.txt").display()
+        );
+        fs::write(d.join("main.tex"), doc).unwrap();
+        let b = tauri::async_runtime::block_on(compile(d.clone(), "main.tex".into(), "lualatex".into(), false)).unwrap();
+        assert!(b.pdf.is_some(), "the document did not build: {:?} {}", b.errors, b.log);
+        assert_eq!(fs::read_to_string(d.join("result.txt")).unwrap(), "true false false false");
+        assert!(!outside.join("x.txt").exists() && !d.join(".git/hooks/pre-commit").exists());
     }
 
     #[test]
