@@ -26,7 +26,7 @@ Caveats:
 On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` on the PATH (the app uses the PATH it is started with).
 
 - **macOS:** [MacTeX](https://www.tug.org/mactex/), or a TeX Live installed outside your home folder.
-- **Linux:** TeX Live from your distribution, with latexmk, plus `unzip` (for Overleaf history) and webkit2gtk 4.1 (the .deb depends on it; the AppImage carries its own).
+- **Linux:** TeX Live from your distribution, with latexmk, plus `unzip` and `curl` (for Overleaf history and the update check) and webkit2gtk 4.1 (the .deb depends on it; the AppImage carries its own).
   - Debian/Ubuntu: `sudo apt install latexmk texlive-latex-extra texlive-xetex texlive-luatex` (or `texlive-full`); webkit2gtk is `libwebkit2gtk-4.1-0`.
   - Fedora: `sudo dnf install texlive-latexmk texlive-scheme-medium`; webkit2gtk is `webkit2gtk4.1`.
 - **Windows:** [TeX Live](https://tug.org/texlive/windows.html) or [MiKTeX](https://miktex.org/), with latexmk. MiKTeX's latexmk needs Perl, for example [Strawberry Perl](https://strawberryperl.com/). Windows 10 or later (it includes `curl` and `tar`, which the app calls).
@@ -47,7 +47,7 @@ npm run tauri build    # release build
 
 ## Where things are kept
 
-macOS paths; Linux and Windows use the system's own config and cache folders for `dev.overtree.overtree`.
+macOS paths. On Linux the config is in `~/.config/overtree` and the cache in `~/.cache/overtree`; on Windows in `%APPDATA%\overtree\overtree\config` and `%LOCALAPPDATA%\overtree\overtree\cache`.
 
 | What | Where |
 |---|---|

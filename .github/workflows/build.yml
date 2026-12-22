@@ -47,6 +47,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false # the write token is for the release upload only, not left in .git/config
 
       - name: Linux libraries (Tauri)
         if: runner.os == 'Linux'
