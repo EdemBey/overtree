@@ -217,6 +217,50 @@ export function changesOf(files: FileDiff[], outline: Heading[]) {
   return { changes, reflowed };
 }
 
+/** A commit message for `files`, the diff of the last commit against the folder, written without asking
+ * anybody. The subject names the sections that were edited, in reading order (the file where there is no
+ * heading), then the files added, removed and renamed; the body has one line for each file. */
+export function commitMessage(files: FileDiff[], outline: Heading[]): string {
+  const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const { changes } = changesOf(files, outline);
+  const title = (c: Change) => c.section[c.section.length - 1] ?? base(c.newFile ?? c.oldFile ?? "");
+  // the sections first: `changes` come in the order the document is read
+  const edited = new Set(changes.filter((c) => c.oldFile !== null && c.newFile !== null).map(title));
+  const added: string[] = [];
+  const removed: string[] = [];
+  const renamed: string[] = [];
+  const lines: string[] = [];
+  for (const f of files) {
+    const mine = changes.filter((c) => c.oldFile === f.old_path && c.newFile === f.new_path);
+    const words = (of: (c: Change, r: Run) => number) => mine.reduce((n, c) => n + c.runs.reduce((m, r) => m + of(c, r), 0), 0);
+    const [plus, minus] = [words((c, r) => wordsIn(c.b, r.b0, r.b1)), words((c, r) => wordsIn(c.a, r.a0, r.a1))];
+    const count = plus + minus ? ` (+${plus} −${minus} words)` : "";
+    if (f.old_path === null) {
+      added.push(base(f.new_path ?? ""));
+      lines.push(`${f.new_path}: new${count}`);
+    } else if (f.new_path === null) {
+      removed.push(base(f.old_path));
+      lines.push(`${f.old_path}: removed`);
+    } else {
+      const moved = f.old_path !== f.new_path;
+      // a file moved to another folder keeps its name: only the folders tell the two apart
+      if (moved) renamed.push(base(f.old_path) === base(f.new_path) ? `${f.old_path} → ${f.new_path}` : `${base(f.old_path)} → ${base(f.new_path)}`);
+      else if (!mine.length) edited.add(base(f.new_path)); // a picture, or text whose spacing alone changed
+      const what = mine.length ? [...new Set(mine.map(title))].join(", ") + count : moved ? "renamed" : f.lines.length ? "spacing only" : "changed";
+      lines.push(`${moved ? `${f.old_path} → ` : ""}${f.new_path}: ${what}`);
+    }
+  }
+  const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+  const list = (names: string[]) => names.slice(0, 3).map((n) => clip(n, 32)).join(", ") + (names.length > 3 ? ` +${names.length - 3} more` : "");
+  const group = (verb: string, names: string[]) => (names.length ? `${verb} ${list(names)}` : "");
+  const parts = [list([...edited]), group("add", added), group("remove", removed), group("rename", renamed)].filter(Boolean);
+  if (!parts.length) return "Update";
+  const subject = parts.join("; ");
+  // "add", "remove" and "rename" start a sentence; a heading or a file name keeps its own case
+  const first = edited.size ? subject : subject[0].toUpperCase() + subject.slice(1);
+  return [clip(first, 72), "", ...lines.slice(0, 30), ...(lines.length > 30 ? [`… and ${lines.length - 30} more files`] : [])].join("\n");
+}
+
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** Commands whose {argument} names something instead of printing it. */
 const NAMES = /^\\(?:ref|eqref|autoref|[cC]ref|pageref|nameref|label|[a-zA-Z]*cite[a-zA-Z]*|includegraphics|input|include|begin|end|bibliography|bibliographystyle|usepackage|documentclass|vspace|hspace|color|textcolor)\*?$/;

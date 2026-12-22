@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { barsOf, changesOf, diffWords, pageWords, sourceWords, textOf, wordMarks, wordsIn, type FileDiff, type Span, type Tok } from "./compare.ts";
+import { barsOf, changesOf, commitMessage, diffWords, pageWords, sourceWords, textOf, wordMarks, wordsIn, type FileDiff, type Span, type Tok } from "./compare.ts";
 
 /** Tokens of a line of source, split on blanks (enough for plain words). */
 const toks = (text: string, line = 1): Tok[] => text.split(" ").map((t, i) => ({ t, sp: i > 0, line }));
@@ -58,6 +58,52 @@ test("changesOf: changes come in reading order of the outline, not of the files"
   ];
   const outline = [{ file: "b.tex", line: 1, path: ["B"] }, { file: "a.tex", line: 1, path: ["A"] }];
   assert.deepEqual(changesOf(files, outline).changes.map((c) => c.newFile), ["b.tex", "a.tex"]);
+});
+
+const edit = (path: string, line: number, was: string, now: string): FileDiff => ({ old_path: path, new_path: path, lines: [["-", line, null, was], ["+", null, line, now]] });
+
+test("commitMessage: the sections edited, in reading order, then the files added; a line per file", () => {
+  const files: FileDiff[] = [
+    edit("sections/limits.tex", 3, "It fails in fog.", "It fails in dense fog and in rain."),
+    edit("sections/range.tex", 8, "At 40 m an adult spans 27 pixels.", "At 40 m an adult spans about 27 pixels."),
+    { old_path: null, new_path: "img/range_sketch.pdf", lines: [] },
+  ];
+  const outline = [
+    { file: "sections/range.tex", line: 1, path: ["Results", "Detection range"] },
+    { file: "sections/limits.tex", line: 1, path: ["Limits"] },
+  ];
+  assert.equal(
+    commitMessage(files, outline),
+    ["Detection range, Limits; add range_sketch.pdf", "", "sections/limits.tex: Limits (+4 −0 words)", "sections/range.tex: Detection range (+1 −0 words)", "img/range_sketch.pdf: new"].join("\n"),
+  );
+});
+
+test("commitMessage: whole files are added, removed and renamed; text above the first heading goes by its file", () => {
+  const files: FileDiff[] = [
+    { old_path: null, new_path: "sections/method.tex", lines: [["+", null, 1, "We count pixels."]] },
+    { old_path: "old.tex", new_path: null, lines: [["-", 1, null, "Gone."]] },
+    { old_path: "a.tex", new_path: "b.tex", lines: [] },
+  ];
+  const [subject, , ...body] = commitMessage(files, []).split("\n");
+  assert.equal(subject, "Add method.tex; remove old.tex; rename a.tex → b.tex");
+  assert.deepEqual(body, ["sections/method.tex: new (+3 −0 words)", "old.tex: removed", "a.tex → b.tex: renamed"]);
+  // moved to another folder under the same name: only the folders tell the two apart
+  assert.equal(commitMessage([{ old_path: "fig/plot.pdf", new_path: "img/plot.pdf", lines: [] }], []).split("\n")[0], "Rename fig/plot.pdf → img/plot.pdf");
+  assert.equal(commitMessage([edit("main.tex", 2, "A title", "A better title")], [{ file: "main.tex", line: 9, path: ["Intro"] }]).split("\n")[0], "main.tex");
+});
+
+test("commitMessage: spacing alone and pictures go by file name; long lists are cut; nothing changed is Update", () => {
+  const rewrapped: FileDiff = { old_path: "intro.tex", new_path: "intro.tex", lines: [["-", 1, null, "one two"], ["-", 2, null, "three"], ["+", null, 1, "one"], ["+", null, 2, "two three"]] };
+  assert.equal(commitMessage([rewrapped, { old_path: "fig.png", new_path: "fig.png", lines: [] }], []), "intro.tex, fig.png\n\nintro.tex: spacing only\nfig.png: changed");
+  const many = [1, 2, 3, 4, 5].map((n) => edit(`s${n}.tex`, 1, "old words", "new words"));
+  const outline = many.map((f, i) => ({ file: f.new_path!, line: 1, path: [i ? `Section ${i}` : "A heading that goes on for far longer than a subject line has room for"] }));
+  const subject = commitMessage(many, outline).split("\n")[0];
+  assert.equal(subject, "A heading that goes on for far…, Section 1, Section 2 +2 more");
+  const pictures = Array.from({ length: 40 }, (_, i): FileDiff => ({ old_path: null, new_path: `img/a-rather-long-picture-name-${i}.png`, lines: [] }));
+  const message = commitMessage(pictures, []).split("\n");
+  assert.ok(message[0].length <= 72 && message[0].startsWith("Add a-rather-long-picture-name-0.png, ") && message[0].endsWith("…"), message[0]);
+  assert.deepEqual([message.length, message[32]], [33, "… and 10 more files"]);
+  assert.equal(commitMessage([], []), "Update");
 });
 
 test("sourceWords: names, comments and commands are not printed; a footnote comes after its paragraph", () => {
