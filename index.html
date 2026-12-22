@@ -53,6 +53,7 @@
         <div class="group edit-only" id="gitgroup">
           <button id="gitstate" class="quiet gitstate"></button>
           <button id="gsync" class="spin" title="Commit what changed, merge your co-authors' commits from the server, then push: one step. A conflict stops it before anything is pushed.">Sync</button>
+          <span id="autobadge" class="autobadge" hidden></span>
         </div>
         <form id="gtokform" class="group fill edit-only" hidden>
           <input id="gtok" type="password" required />
@@ -152,6 +153,7 @@
 
       <div class="statusbar">
         <span id="status" role="status"></span>
+        <label class="edit-only" title="Syncs with Overleaf by itself when you pause typing and when co-authors push. Your unfinished text is published too, as on Overleaf."><input type="checkbox" id="autosync" /> Auto-sync</label>
         <label title="The root document that Compile and Compare build">Main file <select id="mainsel"></select></label>
         <select id="engine" aria-label="TeX engine" title="The TeX engine that Compile and Compare build with">
           <option value="pdflatex">pdfLaTeX</option><option value="latex">LaTeX</option><option value="xelatex">XeLaTeX</option><option value="lualatex">LuaLaTeX</option>

@@ -16,6 +16,7 @@ import { foldQuery, indexPage, lines, locate, safeColor, search, words, type Hit
 import { bareWord, chooseSource, dropNotes, pickInLine, printedParts, rankSources, sourceText } from "./source";
 import { conflictCount, conflictField } from "./conflictView";
 import { autoResolve, findConflicts } from "./conflicts";
+import { autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
 import { barsOf, changesOf, commitMessage, pageWords, textOf, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 
 type Project = { name: string; url: string; path: string; tags: string[]; seen?: string };
@@ -702,7 +703,9 @@ const engineKey = () => `engine:${project!.path}`;
 const plural = (n: number) => `${n} error${n === 1 ? "" : "s"}`;
 const NO_PDF = $("pdf").dataset.empty!; // what the empty PDF pane says before the first build
 
+let errorSeen = ""; // the last error shown, so that Auto-sync can tell a failed sync from a good one
 function status(text: string, error = false) {
+  if (error) errorSeen = text;
   const el = $("status");
   el.textContent = el.title = text; // the title shows a message too long for the bar
   el.className = error ? "error" : "";
@@ -779,6 +782,8 @@ function inTurn<T>(job: () => Promise<T>) {
 // shortcut: quitting the app within that second loses it; save from the window's close request if that ever bites
 function typed() {
   dirty = true;
+  typedAt = Date.now();
+  touched = true;
   $("tree").classList.add("dirty");
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => save().catch(fail), 1000);
@@ -1040,6 +1045,9 @@ async function openProject(p: Project) {
   $("gitgroup").hidden = false;
   git = null;
   refreshGit(true);
+  autoBox.checked = localStorage.getItem(autoKey()) === "1";
+  [typedAt, touched, syncFails, retryAt] = [0, false, 0, 0];
+  armAuto();
   texFiles = files;
   index = null;
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
@@ -1132,6 +1140,7 @@ $("back").onclick = async () => {
   $("work").hidden = true;
   $("app").hidden = false;
   project = null;
+  armAuto(); // no project: no timer
   home().catch(oops);
 };
 // ⌘↵ runs the screen's main action and ⌘S saves, wherever the focus is. Capturing keeps the key
@@ -2499,6 +2508,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
     if ("e" in merged) throw merged.e;
     done = merged.d;
     said = await step("sync-push", done);
+    [syncFails, retryAt] = [0, 0]; // a sync that went through, by hand too, ends auto-sync's waiting after a failure
     if (note) said += `. ${note}`;
     if (settled) said = `${settled}. ${said}`;
     status(said, !!note);
@@ -2658,6 +2668,86 @@ $("commitform").onsubmit = async (e) => {
 // server again if the last time is a while ago; the list is checked again if its last round is old
 window.addEventListener("focus", () => (project ? (refreshGit(Date.now() - fetchedAt > FETCH_EVERY), fromDisk()) : checkedAt && Date.now() - checkedAt > HALF_HOUR && checkAll()));
 window.addEventListener("blur", () => save().catch(fail)); // leaving the window saves at once
+
+// ---- Auto-sync: a sync by itself when typing pauses and when co-authors push (off until switched on, per project) ----
+// One timer looks every 10 s (autoSyncDue says whether now is the time); it also asks the server every POLL_MS.
+// The sync is the manual one, as it is: its failures show in the status line, never in a dialog.
+const autoBox = $<HTMLInputElement>("autosync");
+const autoBadge = $("autobadge");
+const autoKey = () => `autosync:${project!.path}`;
+let typedAt = 0; // the last keystroke
+let touched = false; // typed since git was last read: what git says about the changes is stale
+let syncFails = 0; // auto-syncs that failed in a row
+let retryAt = 0;
+let autoTimer = 0;
+let autoRunning = false;
+
+const autoState = (): AutoState => ({
+  on: autoBox.checked,
+  now: Date.now(),
+  typedAt,
+  unsynced: !!git && (git.changed > 0 || git.ahead > 0),
+  behind: git?.behind ?? 0,
+  upstream: !!git?.upstream,
+  busy: syncing || $<HTMLButtonElement>("compile").disabled || $<HTMLButtonElement>("runcmp").disabled,
+  merging: !!git?.merging || conflictFiles.size > 0,
+  hidden: document.hidden,
+  offline: !navigator.onLine,
+  prompt: !$("gtokform").hidden || !$("commitform").hidden,
+  failures: syncFails,
+  retryAt,
+});
+
+function paintAuto() {
+  const on = autoBox.checked && !!project;
+  const why = on ? pausedReason(autoState()) : "";
+  autoBadge.hidden = !on;
+  autoBadge.textContent = why ? "auto · paused" : "auto";
+  autoBadge.classList.toggle("paused", !!why);
+  autoBadge.title = why ? `Auto-sync paused: ${why}` : "Auto-sync is on: Sync runs by itself when you pause typing and when co-authors push";
+}
+
+function armAuto() {
+  clearInterval(autoTimer);
+  autoTimer = project && autoBox.checked ? window.setInterval(() => autoTick().catch(() => {}), 10_000) : 0;
+  paintAuto();
+}
+
+async function autoTick() {
+  const p = project;
+  if (!p || autoRunning || !autoBox.checked) return;
+  autoRunning = true;
+  try {
+    if (autoState().busy) return;
+    if (touched && Date.now() - typedAt >= 60_000) {
+      touched = false; // git is read again once, after the pause: it knows what was typed and saved by now
+      await save();
+      await refreshGit();
+    }
+    if (pollDue(autoState(), fetchedAt)) await refreshGit(true); // a fetch that finds nothing new changes nothing
+    if (!isOpen(p) || !autoSyncDue(autoState())) return;
+    errorSeen = "";
+    await sync();
+    if (!isOpen(p)) return;
+    // a conflict or a token prompt has its own place on screen, and stops Auto-sync by itself; any other error is a failure to retry later
+    if (errorSeen && !conflictFiles.size && $("gtokform").hidden) retryAt = Date.now() + backoff(++syncFails);
+    else [syncFails, retryAt] = [0, 0];
+  } finally {
+    autoRunning = false;
+    paintAuto();
+  }
+}
+
+autoBox.onchange = () => {
+  if (!project) return;
+  localStorage.setItem(autoKey(), autoBox.checked ? "1" : "0");
+  [syncFails, retryAt] = [0, 0];
+  armAuto();
+  status(autoBox.checked ? "Auto-sync is on" : "Auto-sync is off");
+};
+// back in view or online again: catch up without waiting for the next look
+document.addEventListener("visibilitychange", () => !document.hidden && autoTick().catch(() => {}));
+window.addEventListener("online", () => autoTick().catch(() => {}));
 
 // ---- zoom any PDF column with ⌘/Ctrl + wheel or a trackpad pinch (WebKit sends pinch as ctrl+wheel) ----
 /** Where the cursor was when a zoom gesture began: page index, fraction inside that page, and the
