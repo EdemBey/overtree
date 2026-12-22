@@ -108,7 +108,7 @@ type Lines = [number, string][];
 type Stretch = { del: Lines; add: Lines; at: [number, number] };
 
 // commands, words ("neural-network", "3.5", "don't") and every other character on its own
-const PIECE = /\\[a-zA-Z@]+\*?|\\[^a-zA-Z@]|[\p{L}\p{N}]+(?:[-.,'’][\p{L}\p{N}]+)*|\S/gu;
+export const PIECE = /\\[a-zA-Z@]+\*?|\\[^a-zA-Z@]|[\p{L}\p{N}]+(?:[-.,'’][\p{L}\p{N}]+)*|\S/gu;
 const tokens = (lines: Lines) => lines.flatMap(([line, text]) => [...text.matchAll(PIECE)].map((m): Tok => ({ t: m[0], sp: m.index === 0 || /\s/.test(text[m.index - 1]), line })));
 
 /** A line diff pairs paragraphs by position, so where one was added or dropped, or blank lines

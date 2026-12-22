@@ -1261,6 +1261,8 @@ fn prepare_cache(path: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
     git_exclude(path, "/.cache/");
     git_exclude(path, "/builds/");
+    git_exclude(path, "/.overtree/"); // the notes: `save_notes` hides them as well, but a sync may come before the first note
+    git_exclude(path, "*-eps-converted-to.pdf"); // what pdfLaTeX makes of an .eps picture, beside the picture
     git_exclude(path, &format!("*{TMP_SUFFIX}"));
     git_exclude(path, ".DS_Store"); // Finder's litter would otherwise be committed and make every tree look changed
     Ok(cache)
@@ -1417,8 +1419,14 @@ fn git_remote(path: &Path, args: &[&str]) -> Result<String, String> {
     run_git(c.args(args)).map_err(|e| {
         // the UI asks for a new token on this prefix (same as a failed clone)
         let auth = ["Authentication failed", "could not read Username", "returned error: 403", "returned error: 401"].iter().any(|m| e.contains(m));
+        // a 403 with a token saved is not "rejected": the server knows the token and says no, as it does to read-only access
+        let why = |h: &str| match (token_for(h).is_some(), e.contains("returned error: 403")) {
+            (false, _) => "missing",
+            (true, true) => "forbidden",
+            (true, false) => "rejected",
+        };
         match (&host, auth) {
-            (Some(h), true) => format!("AUTH_REQUIRED:{h}:{}", if token_for(h).is_some() { "rejected" } else { "missing" }),
+            (Some(h), true) => format!("AUTH_REQUIRED:{h}:{}", why(h)),
             _ => e,
         }
     })
@@ -1459,9 +1467,12 @@ fn unmerged(path: &Path) -> Result<Vec<String>, String> {
     Ok(out.split('\0').filter(|f| !f.is_empty()).map(String::from).collect())
 }
 
-/// Whether `rel` still holds the marks git writes around the two versions of a conflict.
+/// Whether `rel` still holds one of the three lines git writes around the two versions of a conflict (a bare
+/// `=======` too: whoever deleted the other two lines has both versions in the file still).
+// shortcut: a file that really holds a line of exactly seven `=` (a Markdown heading) stays refused until that line gets one more
 fn has_marks(path: &Path, rel: &str) -> bool {
-    fs::read(path.join(rel)).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")))
+    let mark = |l: &str| l == "=======" || ["<<<<<<<", ">>>>>>>"].iter().any(|m| l == *m || l.strip_prefix(m).is_some_and(|r| r.starts_with(' ')));
+    fs::read(path.join(rel)).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(mark))
 }
 
 /// The error of a merge that stopped: `CONFLICT:`, then the files that hold git's marks, one per line (the user
@@ -1484,15 +1495,35 @@ fn sentence(done: &[String]) -> String {
 /// The commit comes first, so the merge is between two commits and cannot lose typed text. The merge comes
 /// before the push, because the server (Overleaf's bridge above all) refuses a push while it has commits
 /// this copy lacks.
-/// Ok says what was done. Of the errors, the UI acts on two by their prefix: `AUTH_REQUIRED:` (ask for a
-/// token, sync again) and `CONFLICT:` with the files in conflict, see `conflict` (the merge stays open, and
-/// nothing is pushed until their marks are gone and Sync runs again). Any other is a sentence for the
-/// status line: what was done, then why the rest was not.
+/// The app runs the three steps one by one (`sync_step`), so that the editor is locked for the merge alone and
+/// not while it waits for the server; this runs them in a row. Ok says what was done. Of the errors, the UI acts
+/// on two by their prefix: `AUTH_REQUIRED:` (ask for a token, sync again) and `CONFLICT:` with the files in
+/// conflict, see `conflict` (the merge stays open, and nothing is pushed until their marks are gone and Sync
+/// runs again). Any other is a sentence for the status line: what was done, then why the rest was not.
+#[cfg(test)]
 fn sync(path: &Path, message: &str) -> Result<String, String> {
-    let mut done: Vec<String> = Vec::new();
-    match sync_steps(path, message, &mut done) {
-        Ok(()) if done.is_empty() => Ok("Up to date with the server".into()),
-        Ok(()) => Ok(sentence(&done)),
+    let mut done = Vec::new();
+    for step in ["fetch", "merge", "push"] {
+        done = sync_step(path, message, step, done)?;
+    }
+    Ok(finished(&done))
+}
+
+fn finished(done: &[String]) -> String {
+    if done.is_empty() { "Up to date with the server".into() } else { sentence(done) }
+}
+
+/// One step of a sync, after the ones that came before it (`done`, what they did): `fetch` commits and asks the
+/// server, `merge` commits what was typed meanwhile and merges, `push` pushes. Gives what has been done so far.
+fn sync_step(path: &Path, message: &str, step: &str, mut done: Vec<String>) -> Result<Vec<String>, String> {
+    let ran = match step {
+        "fetch" => commit(path, message, &mut done).and_then(|_| git_remote(path, &["fetch", "--prune"]).map(drop)),
+        "merge" => commit(path, message, &mut done).and_then(|_| merge(path, &mut done)),
+        "push" => push(path, &mut done),
+        _ => Err(format!("unknown sync step {step}")),
+    };
+    match ran {
+        Ok(()) => Ok(done),
         Err(e) if e.starts_with("AUTH_REQUIRED:") || e.starts_with("CONFLICT:") => Err(e),
         Err(e) if done.is_empty() => Err(format!("Not synced: {}", brief(&e))),
         Err(e) => Err(format!("{}. Not synced: {}", sentence(&done), brief(&e))),
@@ -1500,7 +1531,8 @@ fn sync(path: &Path, message: &str) -> Result<String, String> {
 }
 
 /// A new file Sync refuses to publish: keys and secrets, and what a TeX run in a terminal leaves beside the source.
-fn not_to_publish(file: &str) -> bool {
+/// `file` is relative to the project `path`: a PDF is TeX's own when a main file of the same name stands beside it.
+fn not_to_publish(path: &Path, file: &str) -> bool {
     let name = Path::new(file).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     name.starts_with(".env")
@@ -1510,15 +1542,24 @@ fn not_to_publish(file: &str) -> bool {
         || name == ".netrc"
         || name == "tokens.toml"
         || name.ends_with(".synctex.gz")
-        || ["pem", "key", "p12", "aux", "log", "fls", "fdb_latexmk", "blg", "out", "toc", "lof", "lot", "xdv"].contains(&ext)
+        || name.ends_with(".run.xml")
+        || ["pem", "key", "p12", "aux", "log", "fls", "fdb_latexmk", "blg", "out", "toc", "lof", "lot", "xdv", "bcf", "nav", "snm", "idx"].contains(&ext)
+        || (ext == "pdf" && fs::read_to_string(path.join(file).with_extension("tex")).is_ok_and(|t| t.contains("\\documentclass")))
 }
 
-/// The steps of `sync`, each noted in `done` as it succeeds. An Err is git's own complaint or one line of ours.
-fn sync_steps(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), String> {
+/// The first step of a sync, and again at the start of the next: finishes a merge whose marks are gone, or commits
+/// what changed. Never a key, a password file or TeX's own output from a terminal build.
+fn commit(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), String> {
     run_git(git(path).args(["symbolic-ref", "-q", "HEAD"])).map_err(|_| "no branch is checked out (check one out in a terminal first)")?;
-    // one click publishes the whole folder: never a key, a password file or TeX's own output from a terminal build
-    let new = run_git(git(path).args(["ls-files", "--others", "--exclude-standard"]))?;
-    let risky: Vec<&str> = new.lines().filter(|f| not_to_publish(f)).collect();
+    // -z: git prints a name with a non-ASCII letter or a quote inside quotes and escapes, which no ending would match
+    let new = run_git(git(path).args(["ls-files", "--others", "--exclude-standard", "-z"]))?;
+    // a folder with a .git of its own is listed as "folder/": `add -A` would commit it as a pointer to that repository
+    // (one line, its files left out), and its settings could name a program for git to run
+    let nested: Vec<&str> = new.split('\0').filter(|f| f.ends_with('/')).collect();
+    if !nested.is_empty() {
+        return Err(format!("these folders hold a git repository of their own, which a sync would publish as an empty pointer: {} (move them out of the project, or list them in .gitignore)", nested.join(", ")));
+    }
+    let risky: Vec<&str> = new.split('\0').filter(|f| !f.is_empty() && not_to_publish(path, f)).collect();
     if !risky.is_empty() {
         return Err(format!("these new files look private or built, so nothing was published: {} (delete them, or list them in .gitignore)", risky.join(", ")));
     }
@@ -1538,12 +1579,22 @@ fn sync_steps(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), 
         if run_git(git(path).args(["diff", "--cached", "--quiet"])).is_err() {
             let message = if message.trim().is_empty() { "Update" } else { message.trim() };
             run_git(git(path).args(["commit", "-m", message]))?;
-            done.push(format!("committed “{}”", message.lines().next().unwrap_or_default()));
+            if !done.iter().any(|d| d.starts_with("committed")) {
+                done.push(format!("committed “{}”", message.lines().next().unwrap_or_default()));
+            }
         }
     }
-    // by name ("origin/main"), so that the marks of a conflict name the server's side readably
-    let theirs = run_git(git(path).args(["rev-parse", "--abbrev-ref", "@{u}"])).map_err(|_| "this branch has no branch on the server")?;
-    git_remote(path, &["fetch", "--prune"])?;
+    Ok(())
+}
+
+/// The server's branch for this one, by name ("origin/main"), so that the marks of a conflict name it readably.
+fn upstream_name(path: &Path) -> Result<String, String> {
+    run_git(git(path).args(["rev-parse", "--abbrev-ref", "@{u}"])).map_err(|_| "this branch has no branch on the server".to_string())
+}
+
+/// The merge step: brings in the commits the fetch found.
+fn merge(path: &Path, done: &mut Vec<String>) -> Result<(), String> {
+    let theirs = upstream_name(path)?;
     let behind = count(path, &format!("HEAD..{theirs}"))?;
     if behind > 0 {
         // --ff also where the user's git is set to refuse fast-forwards or to allow nothing else
@@ -1552,12 +1603,17 @@ fn sync_steps(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), 
             if !files.is_empty() {
                 return Err(conflict(path, &files));
             }
-            // the editor's autosave wrote a file between the commit and the merge, and the merge needs that
-            // file: git leaves everything as it was, and the next Sync commits what was typed first
+            // a file was written between the commit and the merge, and the merge needs that file: git leaves
+            // everything as it was, and the next Sync commits what was typed first
             return Err(if e.contains("would be overwritten by merge") { "a file was saved while syncing: Sync again".into() } else { e });
         }
         done.push(format!("got {behind} commit{} from the server", if behind == 1 { "" } else { "s" }));
     }
+    Ok(())
+}
+
+fn push(path: &Path, done: &mut Vec<String>) -> Result<(), String> {
+    let theirs = upstream_name(path)?;
     if count(path, &format!("{theirs}..HEAD"))? > 0 {
         // shortcut: a push that loses a race is reported, not retried; loop fetch-merge-push if co-authors
         // push so often that "Sync again" becomes a habit
@@ -1567,17 +1623,34 @@ fn sync_steps(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), 
     Ok(())
 }
 
-/// Runs a fetch (with the saved token for origin's host), or the whole `sync` with `message` for its commit.
+/// Runs a fetch (with the saved token for origin's host), or one step of a sync (`sync_step`) with `message` for
+/// its commit and `done` for what the steps before it did. A step answers with what has been done so far, one
+/// thing a line; the last one with the sentence that says it.
 #[tauri::command]
-async fn git_run(path: PathBuf, action: String, message: Option<String>) -> Result<String, String> {
+async fn git_run(path: PathBuf, action: String, message: Option<String>, done: Option<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || match action.as_str() {
         "fetch" => git_remote(&path, &["fetch", "--prune"]),
-        "sync" => sync(&path, message.as_deref().unwrap_or_default()),
-        "abort" => run_git(git(&path).args(["merge", "--abort"])).map(|_| "Merge undone: your files are as they were before the sync".into()),
+        "sync-fetch" | "sync-merge" | "sync-push" => {
+            let before = done.unwrap_or_default().lines().map(String::from).collect();
+            let after = sync_step(&path, message.as_deref().unwrap_or_default(), &action[5..], before)?;
+            Ok(if action == "sync-push" { finished(&after) } else { after.join("\n") })
+        }
+        "abort" => run_git(git(&path).args(["merge", "--abort"]))
+            .map(|_| "Merge undone: your files are as they were before the sync".into())
+            .map_err(|e| undo_refused(&e)),
         _ => Err(format!("unknown git action {action}")),
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Why `git merge --abort` could not go back. A file the merge had settled, which the user then typed in, stops it
+/// with "error: Entry 'other.tex' not uptodate. Cannot merge."
+fn undo_refused(e: &str) -> String {
+    match e.split_once("Entry '").and_then(|(_, r)| r.split_once("' not uptodate")) {
+        Some((file, _)) => format!("Cannot undo the merge: {file} has changes since it. Finish the merge and Sync, or take your changes in {file} back first"),
+        None => brief(e),
+    }
 }
 
 fn cmd(program: &str) -> Command {
@@ -2979,11 +3052,17 @@ mod tests {
 
     #[test]
     fn keeps_private_and_built_files_unpublished() {
-        for f in [".env", ".env.local", "id_rsa", "keys/id_ed25519.pub", "server.pem", "a.key", "main.aux", "sub/main.log", "main.synctex.gz", ".netrc"] {
-            assert!(not_to_publish(f), "{f}");
+        let d = Tmp::new("private");
+        fs::write(d.0.join("main.tex"), "\\documentclass{article}\n").unwrap();
+        fs::write(d.0.join("intro.tex"), "Intro\n").unwrap();
+        for f in [
+            ".env", ".env.local", "id_rsa", "keys/id_ed25519.pub", "server.pem", "a.key", "main.aux", "sub/main.log", "main.synctex.gz", ".netrc",
+            "café.aux", "Глава.log", "my \"notes\".key", "main.bcf", "main.run.xml", "slides.nav", "slides.snm", "main.idx", "main.pdf",
+        ] {
+            assert!(not_to_publish(&d.0, f), "{f}");
         }
-        for f in ["main.tex", "refs.bib", "img/fig.pdf", "keyboard.tex", "environment.tex", "log.png", "chapters/out.tex"] {
-            assert!(!not_to_publish(f), "{f}");
+        for f in ["main.tex", "refs.bib", "img/fig.pdf", "keyboard.tex", "environment.tex", "log.png", "chapters/out.tex", "intro.pdf", "other.pdf"] {
+            assert!(!not_to_publish(&d.0, f), "{f}");
         }
     }
 
@@ -3151,6 +3230,10 @@ mod tests {
         assert!(git_state(me.clone()).unwrap().merging);
         let text = fs::read_to_string(me.join("main.tex")).unwrap();
         assert!(text.contains("<<<<<<< HEAD\ntwo, mine\n") && text.contains("two, theirs\n>>>>>>> origin/main\n"), "{text}");
+        // deleting the first and the last line of the conflict, as the status line says, leaves the `=======` line
+        fs::write(me.join("main.tex"), "one\ntwo, mine\n=======\ntwo, theirs\nthree\n").unwrap();
+        assert_eq!(sync(&me, "").unwrap_err(), "CONFLICT:main.tex");
+        fs::write(me.join("main.tex"), text).unwrap();
         // typing on, and syncing again, publishes nothing while the marks are there
         assert_eq!(sync(&me, "").unwrap_err(), "CONFLICT:main.tex");
         assert_eq!(server(), theirs);
@@ -3160,6 +3243,26 @@ mod tests {
         assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
         assert_eq!(g(&me, &["log", "-1", "--format=%B"]), "Merge remote-tracking branch 'origin/main'");
         assert_eq!(g(&me, &["log", "-1", "--format=%s", "HEAD^1"]), "mine");
+    }
+
+    /// A folder with a `.git` of its own (a template cloned into the project, or one a TeX run made) would be committed
+    /// as a pointer and its files skipped, and git would run what its settings name: nothing is added, the folder is named.
+    #[test]
+    fn sync_refuses_a_folder_that_is_a_repository_of_its_own() {
+        let (d, me, _them) = server_and_clones("nested");
+        let server = || g(&d.0.join("server"), &["rev-parse", "main"]);
+        let before = server();
+        fs::create_dir_all(me.join("figs")).unwrap();
+        g(&me.join("figs"), &["init", "-q"]);
+        fs::write(me.join("figs/a.tex"), "x\n").unwrap();
+        fs::write(me.join("main.tex"), "typed\n").unwrap();
+        let e = sync(&me, "x").unwrap_err();
+        assert!(e.starts_with("Not synced: these folders hold a git repository of their own") && e.contains(": figs/ ("), "{e}");
+        assert_eq!(server(), before);
+        assert_eq!(g(&me, &["ls-files", "--stage", "figs"]), ""); // nothing was added, not even as a pointer
+        fs::remove_dir_all(me.join("figs/.git")).unwrap(); // once it is a plain folder, its files go with the next Sync
+        assert_eq!(sync(&me, "x").unwrap(), "Committed “x” · pushed");
+        assert_eq!(g(&me, &["ls-files", "figs"]), "figs/a.tex");
     }
 
     /// Conflicts with nothing to edit: a file I deleted and they changed, a picture both of us replaced. The stop
@@ -3201,25 +3304,50 @@ mod tests {
         assert_eq!(sync(&me, "").unwrap_err(), "Not synced: no branch is checked out (check one out in a terminal first)");
     }
 
-    /// The editor's autosave can write between the sync's commit and its merge (the fetch takes a second or two).
-    /// A hook that runs right after the commit plays the autosave here.
+    /// The sync runs in three steps, and the editor is free while the first and the last wait for the server: what
+    /// is typed in the fetch is committed by the merge step before it merges. A file written after even that
+    /// commit (the editor's autosave, say) is never merged over; a hook that runs right after the commit plays it.
     #[test]
     fn sync_merges_nothing_over_a_file_saved_meanwhile() {
         let (d, me, them) = server_and_clones("autosave");
+        let server = || g(&d.0.join("server"), &["rev-parse", "main"]);
         fs::write(them.join("main.tex"), "ONE\ntwo\nthree\n").unwrap();
         sync(&them, "theirs").unwrap();
+        fs::write(me.join("main.tex"), "one\ntwo\nthree, by me\n").unwrap();
+        let done = sync_step(&me, "mine", "fetch", vec![]).unwrap();
+        assert_eq!(done, ["committed “mine”"]);
+        fs::write(me.join("main.tex"), "one\ntwo\nthree, by me\ntyped in the fetch\n").unwrap();
+        let done = sync_step(&me, "mine", "merge", done).unwrap();
+        assert_eq!(done, ["committed “mine”", "got 1 commit from the server"]);
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "ONE\ntwo\nthree, by me\ntyped in the fetch\n");
+        assert_eq!(git_state(me.clone()).unwrap().changed, 0); // the typed line is in a commit
+        assert_eq!(finished(&sync_step(&me, "mine", "push", done).unwrap()), "Committed “mine” · got 1 commit from the server · pushed");
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
+
+        fs::write(them.join("main.tex"), "ONE!\ntwo\nthree, by me\ntyped in the fetch\n").unwrap();
+        sync(&them, "again").unwrap();
+        fs::write(me.join("main.tex"), "ONE\ntwo\nthree, by me\ntyped in the fetch\nmore\n").unwrap();
+        let done = sync_step(&me, "more", "fetch", vec![]).unwrap();
+        fs::write(me.join("main.tex"), "ONE\ntwo\nthree, by me\ntyped in the fetch\nmore\nand more\n").unwrap();
         let hook = me.join(".git/hooks/post-commit");
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        fs::write(&hook, "#!/bin/sh\nprintf 'typed during the sync\\n' >> main.tex\nrm -- \"$0\"\n").unwrap();
+        fs::write(&hook, "#!/bin/sh\nprintf 'typed during the merge\\n' >> main.tex\nrm -- \"$0\"\n").unwrap();
         fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        fs::write(me.join("main.tex"), "one\ntwo\nthree, by me\n").unwrap();
-        assert_eq!(sync(&me, "mine").unwrap_err(), "Committed “mine”. Not synced: a file was saved while syncing: Sync again");
+        let e = sync_step(&me, "more", "merge", done).unwrap_err();
+        assert_eq!(e, "Committed “more”. Not synced: a file was saved while syncing: Sync again");
         let st = git_state(me.clone()).unwrap();
-        assert_eq!((st.merging, st.changed, st.ahead, st.behind), (false, 1, 1, 1)); // nothing merged, nothing lost
-        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one\ntwo\nthree, by me\ntyped during the sync\n");
-        assert_eq!(sync(&me, "").unwrap(), "Committed “Update” · got 1 commit from the server · pushed");
-        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "ONE\ntwo\nthree, by me\ntyped during the sync\n");
-        assert_eq!(g(&me, &["rev-parse", "HEAD"]), g(&d.0.join("server"), &["rev-parse", "main"]));
+        assert_eq!((st.merging, st.changed, st.ahead, st.behind), (false, 1, 2, 2)); // nothing merged, nothing lost: two commits of mine, theirs and my first merge as they pushed it
+        assert!(fs::read_to_string(me.join("main.tex")).unwrap().ends_with("and more\ntyped during the merge\n"));
+        assert_eq!(sync(&me, "").unwrap(), "Committed “Update” · got 2 commits from the server · pushed");
+        assert!(fs::read_to_string(me.join("main.tex")).unwrap().starts_with("ONE!\n"));
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
+    }
+
+    #[test]
+    fn says_why_the_merge_cannot_be_undone() {
+        let e = "error: Entry 'other.tex' not uptodate. Cannot merge.\nfatal: Could not reset index file to revision 'HEAD'.";
+        assert_eq!(undo_refused(e), "Cannot undo the merge: other.tex has changes since it. Finish the merge and Sync, or take your changes in other.tex back first");
+        assert_eq!(undo_refused("fatal: There is no merge to abort (MERGE_HEAD missing)."), "There is no merge to abort (MERGE_HEAD missing).");
     }
 
     /// The texts are git 2.54's own, taken from a push that lost a race, a server hook that said no, and a dead address.
