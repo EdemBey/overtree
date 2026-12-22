@@ -28,7 +28,7 @@ jobs:
       matrix:
         include:
           - name: macos-arm64
-            os: macos-latest
+            os: macos-15 # an explicit label: macos-latest jobs kept waiting for a runner until cancelled
             args: --target aarch64-apple-darwin
             rust-target: aarch64-apple-darwin
           - name: macos-x64
