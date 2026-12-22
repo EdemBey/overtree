@@ -39,7 +39,9 @@
         <button id="newgroup" title="Make a group to sort projects into. Drag a card onto a group's header, or use a card's Group menu.">New group</button>
         <button id="greset" hidden title="Forget where the graph's nodes stand and lay it all out again">Reset layout</button>
         <button id="graphbtn" aria-pressed="false" title="Show how projects are linked by their authors">Graph</button>
+        <button id="acctbtn" class="quiet" aria-haspopup="menu" aria-label="Updates and sign-out" title="Check for updates, sign out of Overleaf, forget saved git tokens">⋯</button>
       </div>
+      <p id="upd" role="status" hidden><span id="updtext"></span> <button id="updopen" class="primary">View release</button> <button id="updx" class="x" aria-label="Dismiss">×</button></p>
       <p id="news" role="status"></p>
       <div id="graph" role="img" aria-label="Projects and the people they were written with" hidden></div>
       <p id="ghint" class="hint muted"></p>

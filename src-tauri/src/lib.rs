@@ -319,22 +319,60 @@ fn clean_tex(s: &str) -> String {
     out.replace("---", "—").replace("--", "–").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Writes tokens.toml through a temp file that is 0600 from its first byte (unix), then renames it over the old one.
+fn write_tokens(path: &Path, tokens: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("toml.tmp");
+    let _ = fs::remove_file(&tmp); // mode applies only on create
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut f, toml::to_string(tokens).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
+    fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn set_token(host: String, token: String) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
     let _lock = config_lock(); // read-modify-write of tokens.toml: two saves must not lose one
     if let Ok(s) = fs::read_to_string(tokens_path()?) {
         toml::from_str::<std::collections::BTreeMap<String, String>>(&s).map_err(|e| format!("tokens.toml is broken, fix or delete it: {e}"))?;
     }
     let mut tokens = load_tokens();
     tokens.insert(host, token.trim().to_string());
-    let path = tokens_path()?;
-    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("toml.tmp");
-    let _ = fs::remove_file(&tmp); // mode applies only on create
-    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut f, toml::to_string(&tokens).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())
+    write_tokens(&tokens_path()?, &tokens)
+}
+
+/// Removes every entry of the tokens file at `path` that `pick` selects; returns how many went. Same lock and
+/// same refusal to touch a broken file as `set_token`.
+fn drop_tokens(path: &Path, pick: impl Fn(&str) -> bool) -> Result<usize, String> {
+    let _lock = config_lock();
+    let s = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut tokens: std::collections::BTreeMap<String, String> = toml::from_str(&s).map_err(|e| format!("tokens.toml is broken, fix or delete it: {e}"))?;
+    let before = tokens.len();
+    tokens.retain(|k, _| !pick(k));
+    let gone = before - tokens.len();
+    if gone > 0 {
+        write_tokens(path, &tokens)?;
+    }
+    Ok(gone)
+}
+
+/// The hosts that have a saved git token (names only, never a value). The Overleaf web session is not one.
+#[tauri::command]
+fn git_token_hosts() -> Vec<String> {
+    load_tokens().into_keys().filter(|k| k != OVERLEAF_SESSION).collect()
+}
+
+/// Forgets the git token of `host`, or of every host when it is None; the next Sync or Fetch asks again.
+#[tauri::command]
+fn forget_git_tokens(host: Option<String>) -> Result<usize, String> {
+    drop_tokens(&tokens_path()?, |k| k != OVERLEAF_SESSION && host.as_deref().is_none_or(|h| h == k))
 }
 
 /// Clones `url` into `parent/<repo name>`. Errors with `AUTH_REQUIRED:<host>` when the
@@ -670,6 +708,22 @@ async fn overleaf_connect(app: tauri::AppHandle) -> Result<(), String> {
         let _ = w.close(); // else the window stays open and listens to nobody
     });
     Ok(())
+}
+
+/// Signs out of Overleaf: forgets the saved session and deletes overleaf.com's cookies from the webview store the
+/// sign-in window used (the store is shared by the app's windows, so any live window reaches it; its other site data,
+/// like the app's own settings, stays). Returns a warning when the cookies could not be cleared, "" otherwise.
+#[tauri::command]
+async fn overleaf_signout(app: tauri::AppHandle) -> Result<String, String> {
+    use tauri::Manager;
+    drop_tokens(&tokens_path()?, |k| k == OVERLEAF_SESSION)?;
+    let w = app.get_webview_window("overleaf");
+    let _ = w.as_ref().map(|w| w.close()); // a sign-in still open would save the session again
+    let Some(w) = w.or_else(|| app.get_webview_window("main")) else { return Ok(String::new()) };
+    let cookies = w.cookies().map_err(|e| format!("Signed out, but the sign-in window's cookies could not be read: {e}"))?;
+    let overleaf = |c: &tauri::webview::Cookie| c.domain().is_some_and(|d| matches!(d.trim_start_matches('.'), "overleaf.com" | "www.overleaf.com"));
+    let failed = cookies.into_iter().filter(overleaf).filter(|c| w.delete_cookie(c.clone()).is_err()).count();
+    Ok(if failed > 0 { format!("Signed out, but {failed} cookies of the sign-in window stayed") } else { String::new() })
 }
 
 /// Everyone who edited the Overleaf project behind `url`, as (name, email), read from the history
@@ -1819,6 +1873,89 @@ fn undo_refused(e: &str) -> String {
     }
 }
 
+const RELEASES_API: &str = "https://api.github.com/repos/EdemBey/overtree/releases/latest";
+
+/// The numbers of "v1.2.3" or "1.2.3-rc.1" and whether it is a pre-release (which ranks below its release).
+fn parse_version(v: &str) -> Option<([u64; 3], bool)> {
+    let v = v.trim().trim_start_matches('v').split('+').next()?;
+    let (core, pre) = v.split_once('-').map_or((v, false), |(c, _)| (c, true));
+    let mut n = core.split('.').map(|p| p.parse::<u64>().ok());
+    let out = [n.next()??, n.next()??, n.next()??];
+    n.next().is_none().then_some((out, pre))
+}
+
+/// Whether release tag `latest` is a newer version than `current` (both "1.2.3", a "v" in front allowed).
+/// shortcut: pre-release tags are compared only as lower than their release, not against each other; a tag that is
+/// no version at all counts as not newer. Upgrade when releases carry pre-release series that must be ordered.
+fn is_newer(latest: &str, current: &str) -> bool {
+    match (parse_version(latest), parse_version(current)) {
+        (Some((l, lpre)), Some((c, cpre))) => (l, !lpre) > (c, !cpre),
+        _ => false,
+    }
+}
+
+/// Only pages of this project's releases are ever opened in the browser, whatever the server or the page asks for.
+fn release_url_ok(raw: &str) -> bool {
+    let Ok(u) = url::Url::parse(raw) else { return false };
+    u.scheme() == "https"
+        && u.host_str() == Some("github.com")
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.query().is_none()
+        && u.fragment().is_none()
+        && u.path().strip_prefix("/EdemBey/overtree/releases").is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    current: String,
+    latest: String,
+    newer: bool,
+    url: String,
+}
+
+/// Asks GitHub for the newest release and compares it with this app's version. No cookies, no account, a generic
+/// User-Agent. An error (offline, rate limit) is only a message; a project without releases is "up to date".
+/// shortcut: it only tells, it never installs. Tauri's updater needs a signing key pair and a hosted update manifest
+/// that overtree does not have; set that up before adding auto-install.
+#[tauri::command]
+async fn check_update() -> Result<UpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let out = cmd("curl")
+        .args(["-sS", "--fail", "--max-time", "15", "-H", "User-Agent: overtree", "-H", "Accept: application/vnd.github+json", RELEASES_API])
+        .output()
+        .map_err(|e| format!("cannot run curl: {e}"))?;
+    let none = || UpdateInfo { latest: current.clone(), current: current.clone(), newer: false, url: String::new() };
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return if err.contains("error: 404") { Ok(none()) } else { Err(err.trim().to_string()) };
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("GitHub's answer was not understood: {e}"))?;
+    let tag = v["tag_name"].as_str().ok_or("GitHub's answer has no release tag")?;
+    let url = v["html_url"].as_str().filter(|u| release_url_ok(u)).unwrap_or("https://github.com/EdemBey/overtree/releases");
+    Ok(UpdateInfo { newer: is_newer(tag, &current), latest: tag.trim_start_matches('v').to_string(), current, url: url.to_string() })
+}
+
+/// Opens a page of the project's releases in the default browser; anything else is refused.
+#[tauri::command]
+fn open_release(url: String) -> Result<(), String> {
+    if !release_url_ok(&url) {
+        return Err("only overtree's release pages can be opened from here".into());
+    }
+    #[cfg(target_os = "macos")]
+    let mut c = Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut c = Command::new("xdg-open");
+    #[cfg(windows)]
+    let mut c = {
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    c.arg(&url).spawn().map(drop).map_err(|e| format!("cannot open the browser: {e}"))
+}
+
 fn cmd(program: &str) -> Command {
     let mut c = Command::new(program);
     // GUI apps launched from Finder don't get the shell PATH
@@ -2890,6 +3027,11 @@ pub fn run() {
             reorder_projects,
             overleaf_people,
             overleaf_connect,
+            overleaf_signout,
+            git_token_hosts,
+            forget_git_tokens,
+            check_update,
+            open_release,
             overleaf_versions,
             overleaf_version_commit
         ])
@@ -2924,6 +3066,79 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn newer_release_by_semver() {
+        assert!(is_newer("v0.2.0", "0.1.0"));
+        assert!(is_newer("0.1.1", "0.1.0"));
+        assert!(is_newer("v1.0.0", "0.9.9"));
+        assert!(is_newer("v0.10.0", "0.9.0")); // numbers, not text
+        assert!(!is_newer("v0.1.0", "0.1.0"));
+        assert!(!is_newer("v0.1.0", "0.2.0"));
+        assert!(is_newer("v0.2.0", "0.2.0-rc.1")); // the release after its candidate
+        assert!(!is_newer("v0.2.0-rc.1", "0.2.0"));
+        assert!(!is_newer("nightly", "0.1.0")); // no version: no nag
+        assert!(!is_newer("v1.2", "0.1.0"));
+        assert!(!is_newer("v1.2.3.4", "0.1.0"));
+    }
+
+    #[test]
+    fn opens_only_release_pages_of_this_project() {
+        for ok in ["https://github.com/EdemBey/overtree/releases", "https://github.com/EdemBey/overtree/releases/tag/v0.2.0", "https://github.com/EdemBey/overtree/releases/"] {
+            assert!(release_url_ok(ok), "{ok}");
+        }
+        for bad in [
+            "http://github.com/EdemBey/overtree/releases",
+            "https://github.com/EdemBey/overtree",
+            "https://github.com/EdemBey/overtree/releases-evil",
+            "https://github.com/EdemBey/overtree-fork/releases",
+            "https://github.com/Other/overtree/releases",
+            "https://evil.com/EdemBey/overtree/releases",
+            "https://github.com.evil.com/EdemBey/overtree/releases",
+            "https://github.com@evil.com/EdemBey/overtree/releases",
+            "https://user@github.com/EdemBey/overtree/releases",
+            "https://github.com:8443/EdemBey/overtree/releases",
+            "https://github.com/EdemBey/overtree/releases?x=1",
+            "https://github.com/EdemBey/overtree/releases#x",
+            "https://github.com/EdemBey/overtree/releases/../../../etc",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "not a url",
+            "",
+        ] {
+            assert!(!release_url_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn forgets_tokens_one_host_or_all_and_the_file_still_parses() {
+        let d = scratch("tokens");
+        let f = d.join("tokens.toml");
+        let read = || toml::from_str::<std::collections::BTreeMap<String, String>>(&fs::read_to_string(&f).unwrap()).unwrap();
+        let git = |k: &str| k != OVERLEAF_SESSION;
+        write_tokens(&f, &[("github.com", "a"), ("git.overleaf.com", "b"), (OVERLEAF_SESSION, "c=d; e=f")].map(|(k, v)| (k.to_string(), v.to_string())).into()).unwrap();
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&f).unwrap().permissions()) & 0o777, 0o600);
+        // one host
+        assert_eq!(drop_tokens(&f, |k| git(k) && k == "github.com").unwrap(), 1);
+        assert_eq!(read().keys().collect::<Vec<_>>(), ["git.overleaf.com", OVERLEAF_SESSION]);
+        // a host that is not there: nothing changes
+        assert_eq!(drop_tokens(&f, |k| git(k) && k == "gitlab.com").unwrap(), 0);
+        // all git hosts keep the Overleaf session
+        assert_eq!(drop_tokens(&f, git).unwrap(), 1);
+        assert_eq!(read().keys().collect::<Vec<_>>(), [OVERLEAF_SESSION]);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&f).unwrap().permissions()) & 0o777, 0o600);
+        // the session alone, then an empty file that still parses
+        assert_eq!(drop_tokens(&f, |k| k == OVERLEAF_SESSION).unwrap(), 1);
+        assert!(read().is_empty());
+        // no file is fine; a broken one is left alone
+        assert_eq!(drop_tokens(&d.join("none.toml"), |_| true).unwrap(), 0);
+        fs::write(&f, "this = is = not toml").unwrap();
+        assert!(drop_tokens(&f, |_| true).is_err());
+        assert_eq!(fs::read_to_string(&f).unwrap(), "this = is = not toml");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
