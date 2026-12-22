@@ -6,32 +6,20 @@ Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`)
 
 ![overtree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note](docs/screenshots/editor.png)
 
+## What it does
+
+- **Keeps all your LaTeX projects in one list:** Overleaf projects and any git-hosted ones, with who changed what since you last looked, your own groups, and a graph of co-authors.
+- **Edits and builds them locally,** with the PDF beside the source; each one points to the other.
+- **Compares any two versions** word by word, and restores a whole version or a single file.
+- **Syncs with co-authors in one button.** Edits to different words of one paragraph merge by themselves.
+- **Highlights and notes on the PDF,** and search across the project and in the PDF.
+- **Runs TeX in a sandbox** on macOS.
+
 ## Features
 
-- **Projects.** Clone from an Overleaf link (`overleaf.com/project/<id>`) or any git URL. Projects are listed with their authors (from git and Overleaf's history), tags, your own groups, and what changed since you last looked. Every project is fetched in the background at start-up.
-- **Editor and PDF.** Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵; a full build the first time, and always for LaTeX) or a full latexmk build (⇧⌘↵). Nothing is rebuilt when no input changed. Double-click a word in the PDF to jump to its source; selecting source text marks it in the PDF. Notes and highlights on the PDF, search across the project (⇧⌘F) and in the PDF (⌘F), spell check, autosave.
-- **Compare.** Any two versions — git commits, Overleaf history versions, or your uncommitted working tree — as a word-level list of changes with the new PDF marked. Restore a whole version or a single file from there.
-- **Sync.** One button: commit (with a generated message), fetch, merge, push. Edits to different words of the same paragraph are merged automatically; real conflicts get *Keep mine / Keep theirs / Keep both* in the editor. Optional auto-sync when you pause typing. Sync refuses to publish new files that look like keys, secrets or TeX build output.
-- **Sandboxed TeX (macOS).** latexmk and the engines run under `sandbox-exec`: no network, no writes outside the project and the app's TeX cache, no reads elsewhere in your home folder (only your TeX and font folders), so no tokens or browser cookies, and a 10-minute limit. Linux and Windows have the limit but no sandbox.
+### Projects
 
-## Download / Build
-
-Installers (.dmg, .deb, .AppImage, .msi, .exe) are built by GitHub Actions (`.github/workflows/build.yml`) for macOS (Apple silicon and Intel), Linux (x86-64) and Windows (x86-64). A run of that workflow, or a pull request, attaches them as artifacts; a pushed `v*` tag adds them to a draft release.
-
-Caveats:
-
-- **The builds are unsigned.** On macOS, Gatekeeper refuses the app on a double click: right-click it, choose Open, and confirm once (or `xattr -dr com.apple.quarantine /Applications/overtree.app`). On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
-- **The TeX sandbox is macOS-only.** It is built on `sandbox-exec`. On Linux and Windows, TeX runs with your user's rights (the 10-minute limit still applies), so only build projects you trust there. The Linux and Windows builds are new: they build in CI, but have not been used much yet.
-
-## Screenshots
-
-**What a fetch brought.** Compare lists a co-author's changes word by word, each under its section, and marks them in the new PDF.
-
-![Compare: what two co-authors changed since the last look, listed as words added and removed, and marked in the new PDF](docs/screenshots/compare-fetch.png)
-
-**Your own edits against the last commit,** with the old PDF beside the new one (light theme).
-
-![Compare with the old and the new PDF side by side: removed words in red, added words in green](docs/screenshots/compare.png)
+Clone from an Overleaf link (`overleaf.com/project/<id>`) or any git URL. Projects are listed with their authors (from git and Overleaf's history), tags, your own groups, and what changed since you last looked. Every project is fetched in the background at start-up.
 
 **What is new, and from whom.** The line over the list and the chip on a card name the co-authors whose commits you haven't seen.
 
@@ -47,21 +35,13 @@ Caveats:
 
 ![The co-author graph](docs/screenshots/graph.png)
 
-**Highlights and notes** on the PDF, listed in the Highlights menu.
+### Editor and PDF
 
-![The Highlights menu open over the PDF, listing highlights with their notes, and a note of its own](docs/screenshots/highlights.png)
+Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵; a full build the first time, and always for LaTeX) or a full latexmk build (⇧⌘↵). Nothing is rebuilt when no input changed. Spell check and autosave.
 
 **Source and PDF follow each other.** Text selected in the source is marked in the PDF; double-click a word in the PDF to land on it in the source.
 
 ![A sentence selected in the source and marked in the PDF](docs/screenshots/selection.png)
-
-**Sync** commits (with a message written from the changes), fetches, merges and pushes. With Auto-sync on, a badge sits beside the button.
-
-![The status line after a Sync: committed, got 2 commits from the server, pushed; the PDF already shows the co-authors' changes](docs/screenshots/sync.png)
-
-**Conflicts** are settled in the editor: *Keep mine*, *Keep theirs* or *Keep both*, with only the words that differ lit. Edits to different words of one paragraph never get this far.
-
-![A conflict block in the editor with Keep mine, Keep theirs and Keep both above it](docs/screenshots/conflict.png)
 
 **Search** all files with ⇧⌘F, and the PDF with ⌘F.
 
@@ -69,11 +49,54 @@ Caveats:
 
 ![Find in the PDF: every match marked, the current one in orange](docs/screenshots/find-pdf.png)
 
-**Light theme,** with the Files pane folded away.
+**Light theme,** with the Files pane folded away. Each pane folds.
 
 ![The editor and PDF in the light theme, the Files pane folded](docs/screenshots/light.png)
 
-These are made by `node docs/screenshots/make/shots.mjs`: the real front end in headless Chromium on a stand-in backend with real git and TeX, working on a made-up demo paper (`docs/screenshots/make/demo/`). Everything in them is fictional. The top of that script says what it needs.
+### Highlights and notes
+
+Select text in the PDF to highlight it or leave a note; the Highlights menu lists them all.
+
+![The Highlights menu open over the PDF, listing highlights with their notes, and a note of its own](docs/screenshots/highlights.png)
+
+### Compare
+
+Any two versions — git commits, Overleaf history versions, or your uncommitted working tree — as a word-level list of changes with the new PDF marked. Restore a whole version or a single file from there.
+
+**What a fetch brought.** A co-author's changes, word by word, each under its section, and marked in the new PDF.
+
+![Compare: what two co-authors changed since the last look, listed as words added and removed, and marked in the new PDF](docs/screenshots/compare-fetch.png)
+
+**Your own edits against the last commit,** with the old PDF beside the new one.
+
+![Compare with the old and the new PDF side by side: removed words in red, added words in green](docs/screenshots/compare.png)
+
+### Sync
+
+One button: commit (with a message written from the changes), fetch, merge, push. Optional auto-sync when you pause typing; a badge beside the button shows it is on. Sync refuses to publish new files that look like keys, secrets or TeX build output.
+
+![The status line after a Sync: committed, got 2 commits from the server, pushed; the PDF already shows the co-authors' changes](docs/screenshots/sync.png)
+
+**Conflicts** are settled in the editor: *Keep mine*, *Keep theirs* or *Keep both*, with only the words that differ lit. Edits to different words of one paragraph never get this far.
+
+![A conflict block in the editor with Keep mine, Keep theirs and Keep both above it](docs/screenshots/conflict.png)
+
+### Sandboxed TeX (macOS)
+
+latexmk and the engines run under `sandbox-exec`: no network, no writes outside the project and the app's TeX cache, no reads elsewhere in your home folder (only your TeX and font folders), so no tokens or browser cookies, and a 10-minute limit. Linux and Windows have the limit but no sandbox.
+
+### About the screenshots
+
+They are made by `node docs/screenshots/make/shots.mjs`: the real front end in headless Chromium on a stand-in backend with real git and TeX, working on a made-up demo paper (`docs/screenshots/make/demo/`). Everything in them is fictional. The top of that script says what it needs.
+
+## Download / Build
+
+Installers (.dmg, .deb, .AppImage, .msi, .exe) are built by GitHub Actions (`.github/workflows/build.yml`) for macOS (Apple silicon and Intel), Linux (x86-64) and Windows (x86-64). A run of that workflow, or a pull request, attaches them as artifacts; a pushed `v*` tag adds them to a draft release.
+
+Caveats:
+
+- **The builds are unsigned.** On macOS, Gatekeeper refuses the app on a double click: right-click it, choose Open, and confirm once (or `xattr -dr com.apple.quarantine /Applications/overtree.app`). On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
+- **The TeX sandbox is macOS-only.** It is built on `sandbox-exec`. On Linux and Windows, TeX runs with your user's rights (the 10-minute limit still applies), so only build projects you trust there. The Linux and Windows builds are new: they build in CI, but have not been used much yet.
 
 ## Requirements
 
