@@ -121,10 +121,10 @@
         <div class="pane" id="pdfpane">
           <h3 class="panehead">
             <span class="ptitle">PDF</span><i class="sp"></i>
-            <button id="hlmenu" class="quiet" aria-pressed="false" title="Your highlights and notes in this project">Highlights <b id="hlcount">0</b></button>
+            <button id="hlmenu" class="quiet" aria-pressed="false" title="Your highlights and notes in this project">Highlights <b id="hlcount" hidden></b></button>
           </h3>
           <div id="hlpanel" hidden>
-            <div class="row">
+            <div class="row" id="hltools">
               <select id="hlshow" aria-label="Show"><option value="all">Highlights and notes</option><option value="hl">Highlights only</option><option value="note">Notes only</option></select>
               <span class="sp"></span>
               <button id="hlcopy" class="quiet" title="Copy every highlight and note as text, to paste elsewhere">Copy all</button>

@@ -397,6 +397,7 @@ input.addtag:focus { width: 11em; border-style: solid; }
 #hlpanel { flex: none; display: flex; flex-direction: column; max-height: 45%; border-bottom: 1px solid var(--border); background: var(--surface); }
 #hlpanel .row { display: flex; flex: none; gap: var(--s2); align-items: center; padding: var(--s2) var(--s3); }
 #hllist { min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
+#hltools[hidden] + #hllist { border-top: 0; }
 #hllist .none { padding: var(--s3); color: var(--muted); }
 .hli { display: grid; grid-template-columns: 10px 1fr auto; gap: 2px var(--s2); align-items: start; padding: 6px var(--s3); border-bottom: 1px solid var(--border); cursor: pointer; }
 .hli:hover { background: var(--tint); }

@@ -681,6 +681,7 @@ const mainSel = $<HTMLSelectElement>("mainsel");
 const mainKey = () => `main:${project!.path}`;
 const engineKey = () => `engine:${project!.path}`;
 const plural = (n: number) => `${n} error${n === 1 ? "" : "s"}`;
+const NO_PDF = $("pdf").dataset.empty!; // what the empty PDF pane says before the first build
 
 function status(text: string, error = false) {
   const el = $("status");
@@ -995,6 +996,7 @@ async function openProject(p: Project) {
   $("pname").textContent = p.name;
   pdfRun++;
   $("pdf").replaceChildren();
+  $("pdf").dataset.empty = NO_PDF;
   previewPdf = previewMain = null;
   notesBroken = false;
   const saved = await invoke<(Note | Highlight)[]>("load_notes", { path: p.path }).catch((e) => {
@@ -1055,6 +1057,8 @@ async function compile(full = false) {
     errors = b.errors;
     showErrors(b.log);
     showDiagnostics();
+    // an empty pane that still said "press Compile" after a build would send the user in a circle
+    $("pdf").dataset.empty = b.pdf ? NO_PDF : "The build failed before it made a PDF. The errors are listed under the editor: fix the first one, then compile again.";
     // WebKit won't draw a PDF inside a frame, so the preview uses pdf.js like Compare
     const r = ++pdfRun;
     if (b.pdf) {
@@ -2099,7 +2103,9 @@ const day = (t: number) => new Date(t).toLocaleDateString("sv"); // 2026-12-21
 function renderMenu() {
   const all = entries();
   $("hlcount").textContent = String(all.length);
+  $("hlcount").hidden = !all.length; // a badge that says 0 is only noise
   if (hlpanel.hidden) return;
+  $("hltools").hidden = !all.length; // nothing to filter or to copy yet
   const show = $<HTMLSelectElement>("hlshow").value;
   const rows = all.filter((x) => (show === "hl" ? x.hl : show === "note" ? x.n : true));
   const act = (label: string, title: string, on: () => void) => Object.assign(el("button", "quiet", label), { title, onclick: (e: Event) => (e.stopPropagation(), on()) });
@@ -2120,7 +2126,7 @@ function renderMenu() {
           li.onclick = () => goTo(x);
           return li;
         })
-      : [el("li", "none", all.length ? "Nothing of this kind." : "Nothing yet. Select text in the PDF to highlight it or add a note.")]),
+      : [el("li", "none", all.length ? "Nothing of this kind." : "Nothing yet. Select text in the PDF, then choose Highlight (⇧⌘H) or Note.")]),
   );
 }
 
