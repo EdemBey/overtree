@@ -83,8 +83,8 @@ export function search(pages: PageText[], query: string, cap: number, glyph: (fa
   const want = foldQuery(query);
   const hits: Hit[] = [];
   if (!want) return { hits, capped: false };
-  // as in `locate`: inside a word a stray space or the hyphen of a line break ("detec- tor" is "detector")
-  const re = new RegExp(want.split(" ").map((w) => [...w].map((c) => c.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("-? ?")).join(" "), "gu");
+  // inside a word, the hyphen of a line break ("detec- tor" is "detector"); not a bare space, or "into" would count "in to"
+  const re = new RegExp(want.split(" ").map((w) => [...w].map((c) => c.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("(?:- ?)?")).join(" "), "gu");
   for (let n = 0; n < pages.length; n++) {
     const p = pages[n];
     for (const m of p.s.matchAll(re)) {

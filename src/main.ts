@@ -753,12 +753,13 @@ function typed() {
 
 /** Writes the open file if something typed is waiting. A file that another program changed meanwhile (a pull in
  * the terminal, another editor, a script) is not written over without asking. */
+let crlf = false; // the open file's line ends, kept on save
 const save = () =>
   inTurn(async () => {
     clearTimeout(saveTimer);
     if (!project || !file || !dirty) return;
     dirty = false; // cleared first: typing during the write sets it again
-    const [path, rel, content] = [project.path, file, view.state.sliceDoc()];
+    const [path, rel, content] = [project.path, file, crlf ? view.state.doc.toString().replace(/\n/g, "\r\n") : view.state.doc.toString()];
     try {
       const mine = await invoke("write_file", { path, rel, content, base }).then(
         () => true,
@@ -872,7 +873,7 @@ let index: Promise<{ labels: Completion[]; cites: Completion[] }> | null = null;
 // shortcut: every .tex and .bib file is read again after each save; keep an index per file once a project has hundreds
 async function readIndex() {
   const path = project!.path;
-  const read = async (f: string) => (f === file ? view.state.sliceDoc() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
+  const read = async (f: string) => (f === file ? view.state.doc.toString() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
   const texts = await Promise.all(texFiles.filter((f) => /\.(tex|bib)$/.test(f)).map(async (f) => [f, await read(f)] as const));
   const labels: Completion[] = [];
   const cites: Completion[] = [];
@@ -920,12 +921,13 @@ function show(rel: string, text: string) {
   dirty = false;
   $("tree").classList.remove("dirty");
   markActive();
+  // a file with Windows line ends keeps them: the editor works in \n (so pasted text and line numbers stay right)
+  // and the save puts \r\n back, instead of rewriting every line of the file
+  crlf = text.includes("\r\n") && !/(^|[^\r])\n/.test(text);
   view.setState(
     EditorState.create({
       doc: text,
       extensions: [
-        // a file with Windows line ends keeps them: the editor would otherwise turn them into \n and the save would rewrite every line
-        ...(text.includes("\r\n") && !/(^|[^\r])\n/.test(text) ? [EditorState.lineSeparator.of("\r\n")] : []),
         keys,
         flashField,
         basicSetup,
@@ -1879,7 +1881,7 @@ async function sourceAt(page: number, x: number, y: number, word = ""): Promise<
   if (word && ranked.length > 1) {
     const re = new RegExp(`(^|[^\\p{L}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu");
     for (const c of ranked) {
-      const text = c.hit[0] === file ? view.state.sliceDoc() : await invoke<string>("read_file", { path: project!.path, rel: c.hit[0] }).catch(() => "");
+      const text = c.hit[0] === file ? view.state.doc.toString() : await invoke<string>("read_file", { path: project!.path, rel: c.hit[0] }).catch(() => "");
       if (re.test(text.split("\n")[c.hit[1] - 1] ?? "")) return c.hit;
     }
   }

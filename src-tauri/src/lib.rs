@@ -873,6 +873,10 @@ async fn overleaf_people(force: bool) -> Result<usize, String> {
         if let Some(Err(e)) = results.iter().find(|r| r.as_ref().is_err_and(|e| e.starts_with("OVERLEAF_LOGIN"))) {
             return Err(e.clone());
         }
+        // every project failed (offline, say): say why, rather than "0 people" as if all went well
+        if let (false, Some(Err(e))) = (results.iter().any(Result::is_ok), results.first()) {
+            return Err(e.clone());
+        }
         Ok(results.into_iter().flatten().sum())
     })
     .await
