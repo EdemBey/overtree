@@ -95,7 +95,7 @@ Installers (.dmg, .deb, .AppImage, .msi, .exe) are built by GitHub Actions (`.gi
 
 Caveats:
 
-- **The builds are unsigned.** On macOS, Gatekeeper refuses the app on a double click: right-click it, choose Open, and confirm once (or `xattr -dr com.apple.quarantine /Applications/overtree.app`). On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
+- **The builds are unsigned.** On macOS, Gatekeeper refuses the app the first time: open it once, then System Settings → Privacy & Security → Open Anyway. Or run `xattr -dr com.apple.quarantine /Applications/overtree.app` after copying it to Applications. If macOS says the app "is damaged" (v0.1.0 on Apple silicon), the `xattr` command fixes that too. On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
 - **The TeX sandbox is macOS-only.** It is built on `sandbox-exec`. On Linux and Windows, TeX runs with your user's rights (the 10-minute limit still applies), so only build projects you trust there. The Linux and Windows builds are new: they build in CI, but have not been used much yet.
 
 ## Requirements

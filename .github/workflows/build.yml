@@ -3,8 +3,9 @@
 # Pushing a tag `v*` also creates a DRAFT GitHub Release holding them; nothing is published until you do it.
 #
 # No code signing, on purpose:
-#  - macOS: the app is unsigned and not notarized, so Gatekeeper refuses a double click.
-#    Right-click the app -> Open (once), or run `xattr -dr com.apple.quarantine /Applications/overtree.app`.
+#  - macOS: the app is only ad-hoc signed (signingIdentity "-") and not notarized; without even that,
+#    Apple silicon calls a downloaded app "damaged". Gatekeeper still refuses the first open:
+#    System Settings -> Privacy & Security -> Open Anyway, or `xattr -dr com.apple.quarantine /Applications/overtree.app`.
 #  - Windows: SmartScreen warns about an unknown publisher ("More info" -> "Run anyway").
 name: build
 
@@ -80,7 +81,7 @@ jobs:
           # an empty tagName means: build only, no release
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: overtree ${{ github.ref_name }}
-          releaseBody: Unsigned builds. macOS - right-click the app, Open. Windows - More info, Run anyway.
+          releaseBody: Not notarized or signed with a paid certificate. macOS - open the app once, then System Settings, Privacy & Security, Open Anyway (or run xattr -dr com.apple.quarantine /Applications/overtree.app). Windows - More info, Run anyway.
           releaseDraft: true
           args: ${{ matrix.args }}
 
