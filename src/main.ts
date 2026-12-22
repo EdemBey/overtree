@@ -32,11 +32,13 @@ type Note = {
   /** which of the source line's boxes the note sat on, and how far below that box's top */
   k?: number;
   dy?: number;
+  /** the main file of the document it was made on; an older note has none and belongs to whichever is shown */
+  main?: string;
   created: number;
 };
 /** Text kept marked in the PDF: where (points from the page's top-left), what it says, an optional note of the reader's.
  * Stored beside the notes in notes.json, told apart by `kind`. */
-type Highlight = { kind: "highlight"; id: string; page: number; rects: Box[]; text: string; color: string; note?: string; created: number };
+type Highlight = { kind: "highlight"; id: string; page: number; rects: Box[]; text: string; color: string; note?: string; created: number; main?: string };
 type GitState = { branch: string; head: string; upstream: boolean; ahead: number; behind: number; changed: number };
 type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: string; quick: boolean };
 
@@ -965,6 +967,8 @@ async function openFile(rel: string, line?: number, col?: number, len?: number, 
 }
 
 async function openProject(p: Project) {
+  const { files, main } = await invoke<{ files: string[]; main: string | null }>("list_tex", { path: p.path });
+  if (!files.length) return say("No .tex files in this project", true);
   project = p;
   file = "";
   cmpRun++;
@@ -975,7 +979,7 @@ async function openProject(p: Project) {
   $("pname").textContent = p.name;
   pdfRun++;
   $("pdf").replaceChildren();
-  previewPdf = null;
+  previewPdf = previewMain = null;
   notesBroken = false;
   const saved = await invoke<(Note | Highlight)[]>("load_notes", { path: p.path }).catch((e) => {
     notesBroken = true; // never save over a file we couldn't read
@@ -993,8 +997,6 @@ async function openProject(p: Project) {
   $("commitform").hidden = true;
   $("gitgroup").hidden = false;
   refreshGit(true);
-  const { files, main } = await invoke<{ files: string[]; main: string | null }>("list_tex", { path: p.path });
-  if (!files.length) return say("No .tex files in this project", true);
   texFiles = files;
   index = null;
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
@@ -1041,10 +1043,9 @@ async function compile(full = false) {
     if (b.pdf) {
       await renderPdf(() => r === pdfRun, $("pdf"), b.pdf);
       if (r === pdfRun) {
-        previewPdf = b.pdf;
-        await reanchorNotes(b.pdf).catch(() => {}); // keep notes where they were if SyncTeX fails
-        await reanchorHighlights().catch(() => {});
+        [previewPdf, previewMain] = [b.pdf, main];
         drawNotes();
+        reanchor(p, r, b.pdf); // in the background: it reads the whole PDF, and the build is already done
       }
     }
     const shown = ((performance.now() - t) / 1000 - Number(texSecs)).toFixed(1);
@@ -1130,21 +1131,23 @@ function showCompare(on: boolean) {
 
 $("cmpbtn").onclick = () => ($("cmp").hidden ? enterCompare() : showCompare(false));
 
+let enterRun = 0; // the latest enterCompare: an older one's Overleaf list is dropped
 async function enterCompare(a?: string, b?: string) {
   try {
     await save();
     const p = project!;
+    const entry = ++enterRun;
     // Overleaf's own history: the git bridge exports a project's past as one commit, so for most
-    // Overleaf projects these versions are the only history there is
-    const [commits, versions, git] = await Promise.all([
-      invoke<Commit[]>("list_commits", { path: p.path }),
-      invoke<OlVersion[]>("overleaf_versions", { url: p.url }).catch(() => [] as OlVersion[]),
-      invoke<GitState>("git_state", { path: p.path }),
-    ]);
-    olVersions = new Map(versions.map((v) => [`ol:${v.v}`, v]));
+    // Overleaf projects these versions are the only history there is. Up to 5 slow requests: not waited for
+    // when git alone has two versions; they join the menus when they arrive
+    const fetching = invoke<OlVersion[]>("overleaf_versions", { url: p.url }).catch(() => [] as OlVersion[]);
+    const [commits, git] = await Promise.all([invoke<Commit[]>("list_commits", { path: p.path }), invoke<GitState>("git_state", { path: p.path })]);
     headSha = git.head;
     // what is not committed yet is a version too, the newest one
     const dirty = git.changed > 0 && /^[0-9a-f]{40}$/.test(git.head);
+    const late = commits.length + Number(dirty) >= 2;
+    const versions = late ? [] : await fetching;
+    olVersions = new Map(versions.map((v) => [`ol:${v.v}`, v]));
     if (commits.length + versions.length + Number(dirty) < 2) return (status("Need at least two versions to compare", true), false);
     const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     // one timeline: git commits and Overleaf versions interleaved, newest first, so days that
@@ -1156,22 +1159,37 @@ async function enterCompare(a?: string, b?: string) {
       }),
       ...versions.map((v) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` })),
     ].sort((x, y) => y.time - x.time);
-    const opts = () => timeline.map((t) => new Option(t.label, t.value));
-    va.replaceChildren(...opts());
-    vb.replaceChildren(...(dirty ? [new Option(`Working tree · ${git.changed} file${git.changed > 1 ? "s" : ""} not committed`, "work")] : []), ...opts());
+    const menus = (timeline: { label: string; value: string }[]) => {
+      const opts = () => timeline.map((t) => new Option(t.label, t.value));
+      va.replaceChildren(...opts());
+      vb.replaceChildren(...(dirty ? [new Option(`Working tree · ${git.changed} file${git.changed > 1 ? "s" : ""} not committed`, "work")] : []), ...opts());
+    };
+    menus(timeline);
     // default: what is not committed yet against the last commit; with nothing uncommitted, the
     // two newest versions of whichever history has more than one
     const pool = commits.length >= 2 ? commits.map((c) => c.sha) : versions.map((v) => `ol:${v.v}`);
     if (dirty && !a && !b) [a, b] = [git.head, "work"];
     else [vb.value, va.value] = [pool[0], pool[1] ?? pool[0]];
     // a commit older than the list's window still has to be selectable
-    for (const [sel, sha] of [[va, a], [vb, b]] as const) {
-      if (!sha) continue;
+    const pick = (sel: HTMLSelectElement, sha?: string) => {
+      if (!sha) return;
       if (![...sel.options].some((o) => o.value === sha)) sel.add(new Option(sha.slice(0, 7), sha));
       sel.value = sha;
-    }
+    };
+    pick(va, a);
+    pick(vb, b);
     showCompare(true);
     autoCompare();
+    if (late)
+      fetching.then((vs) => {
+        if (!vs.length || entry !== enterRun || p !== project) return; // another Compare or project came meanwhile
+        olVersions = new Map(vs.map((v) => [`ol:${v.v}`, v]));
+        const [x, y] = [va.value, vb.value]; // what is picked stays picked
+        const extra = vs.map((v) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` }));
+        menus([...timeline, ...extra].sort((m, n) => n.time - m.time));
+        pick(va, x);
+        pick(vb, y);
+      });
     return true;
   } catch (e) {
     fail(e);
@@ -1700,12 +1718,18 @@ refresh().then(checkAll).catch(oops);
 let notes: Note[] = [];
 let highlights: Highlight[] = [];
 let previewPdf: string | null = null;
+let previewMain: string | null = null; // the main file of the build that the preview shows
+/** Whether a note or highlight belongs to the document in the preview (one without a main file: to any). */
+const inDoc = (x: { main?: string }) => !x.main || x.main === previewMain;
 
 let notesBroken = false;
 
-async function saveNotes() {
+/** Writes the open project's notes. `p` is the project the caller's notes came from: if another is open by now, the
+ * lists in memory are not its notes any more and nothing is written. */
+async function saveNotes(p = project) {
+  if (!p || p !== project) return;
   if (notesBroken) throw new Error("notes.json could not be read, so new notes are not saved");
-  await invoke("save_notes", { path: project!.path, notes: [...notes, ...highlights] });
+  await invoke("save_notes", { path: p.path, notes: [...notes, ...highlights] });
 }
 
 function drawNotes() {
@@ -1714,7 +1738,7 @@ function drawNotes() {
   for (const page of $("pdf").querySelectorAll<HTMLElement>(".page")) {
     page.querySelectorAll(".pin").forEach((e) => e.remove());
     const i = Number(page.dataset.page);
-    for (const n of notes.filter((n) => n.page === i)) {
+    for (const n of notes.filter((n) => n.page === i && inDoc(n))) {
       const b = document.createElement("button");
       b.className = "pin";
       b.dataset.id = n.id;
@@ -1773,11 +1797,12 @@ function openNote(n: Note, page: HTMLElement) {
 
 /** A note at (`x`, `y`) points of `page`, open for typing. */
 function newNote(page: HTMLElement, x: number, y: number) {
-  const n: Note = { id: crypto.randomUUID(), page: Number(page.dataset.page), x, y, text: "", created: Date.now() };
+  const n: Note = { id: crypto.randomUUID(), page: Number(page.dataset.page), x, y, text: "", created: Date.now(), main: previewMain ?? undefined };
   notes.push(n);
   drawNotes();
   openNote(n, page);
   // which source line is under the note, so the note can jump there later
+  const p = project;
   invoke<[string, number] | null>("synctex_edit", { path: project!.path, pdf: previewPdf, page: n.page, x: n.x, y: n.y })
     .then(async (hit) => {
       if (!hit) return;
@@ -1790,7 +1815,7 @@ function newNote(page: HTMLElement, x: number, y: number) {
       if (src) (src.hidden = false), (src.textContent = `${n.file}:${n.line}`);
       const send = document.querySelector<HTMLButtonElement>(".notepop .send");
       if (send) send.hidden = false;
-      if (n.text) saveNotes().catch(fail);
+      if (n.text) saveNotes(p).catch(fail);
     })
     .catch(() => {});
 }
@@ -1968,7 +1993,7 @@ function highlightSelection() {
     const copy = part.cloneContents();
     copy.querySelectorAll("br").forEach((b) => b.replaceWith(" "));
     const text = (copy.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (boxes.length && text) made.push({ kind: "highlight", id: crypto.randomUUID(), page: Number(page.dataset.page), rects: lines(boxes), text, color: "#ffd400", created: Date.now() });
+    if (boxes.length && text) made.push({ kind: "highlight", id: crypto.randomUUID(), page: Number(page.dataset.page), rects: lines(boxes), text, color: "#ffd400", created: Date.now(), main: previewMain ?? undefined });
   }
   if (!made.length) return false;
   highlights.push(...made);
@@ -1983,7 +2008,7 @@ function highlightSelection() {
 function drawHighlights() {
   for (const page of $("pdf").querySelectorAll<HTMLElement>(".page")) {
     page.querySelector(":scope > .hls")?.remove();
-    const mine = highlights.filter((h) => h.page === Number(page.dataset.page));
+    const mine = highlights.filter((h) => h.page === Number(page.dataset.page) && inDoc(h));
     if (!mine.length) continue;
     const layer = el("div", "hls");
     for (const h of mine)
@@ -2007,7 +2032,7 @@ $("pdf").addEventListener("click", (e) => {
   const r = page.getBoundingClientRect();
   const sc = Number(page.dataset.scale);
   const [x, y] = [(e.clientX - r.left) / sc, (e.clientY - r.top) / sc];
-  const h = highlights.find((h) => h.page === Number(page.dataset.page) && h.rects.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h));
+  const h = highlights.find((h) => inDoc(h) && h.page === Number(page.dataset.page) && h.rects.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h));
   if (h) openHighlight(h, page);
 });
 
@@ -2048,8 +2073,8 @@ type Entry = { id: string; page: number; y: number; created: number; text: strin
 const hlpanel = $("hlpanel");
 const entries = (): Entry[] =>
   [
-    ...highlights.map((h) => ({ id: h.id, page: h.page, y: h.rects[0]?.y ?? 0, created: h.created, text: h.text, note: h.note, hl: h })),
-    ...notes.map((n) => ({ id: n.id, page: n.page, y: n.y, created: n.created, text: n.text, n })),
+    ...highlights.filter(inDoc).map((h) => ({ id: h.id, page: h.page, y: h.rects[0]?.y ?? 0, created: h.created, text: h.text, note: h.note, hl: h })),
+    ...notes.filter(inDoc).map((n) => ({ id: n.id, page: n.page, y: n.y, created: n.created, text: n.text, n })),
   ].sort((a, b) => a.page - b.page || a.y - b.y);
 const day = (t: number) => new Date(t).toLocaleDateString("sv"); // 2026-12-21
 
@@ -2145,12 +2170,14 @@ $("hlcopy").onclick = async () => {
 };
 
 /** After a rebuild, puts each highlight on its text again, wherever the text has moved to; one whose text is gone stays. */
-async function reanchorHighlights() {
+async function reanchorHighlights(live: () => boolean) {
   const d = pdfDocs.get($("pdf"));
-  if (!d || !highlights.length) return;
+  const mine = highlights.filter(inDoc); // another document's highlights say nothing about this one's pages
+  if (!d || !mine.length) return;
   const pages = await pageTexts(d.doc);
+  if (!live()) return;
   let moved = false;
-  for (const h of highlights) {
+  for (const h of mine) {
     const now = locate(pages, h.text, h.page, h.rects[0].y, glyph);
     if (!now) continue;
     const rects = lines(now.boxes);
@@ -2308,14 +2335,15 @@ function nearest(boxes: Rect[], n: Note) {
 
 /** After a rebuild, moves each note to where its source line landed now (text above it may
  * have grown or shrunk). Notes without a source line, e.g. on a figure, stay put. */
-async function reanchorNotes(pdf: string) {
+async function reanchorNotes(pdf: string, live: () => boolean) {
   let moved = false;
-  const anchored = notes.filter((n) => n.file && n.line && n.k !== undefined);
+  const anchored = notes.filter((n) => inDoc(n) && n.file && n.line && n.k !== undefined);
   // one SyncTeX call per file, with every line of its notes
   const found = new Map<string, Rect[]>();
   for (const f of new Set(anchored.map((n) => n.file!))) {
     const ls = [...new Set(anchored.filter((n) => n.file === f).map((n) => n.line!))];
     const boxes = await linesBoxes(pdf, f, ls);
+    if (!live()) return;
     ls.forEach((l, i) => found.set(`${f}:${l}`, boxes[i]));
   }
   for (const n of anchored) {
@@ -2330,6 +2358,15 @@ async function reanchorNotes(pdf: string) {
     }
   }
   if (moved) await saveNotes();
+}
+
+/** After a build, in the background: notes and highlights follow their text, then the pins are drawn again.
+ * Stops when another build or project has taken the preview meanwhile. */
+async function reanchor(p: Project, run: number, pdf: string) {
+  const live = () => p === project && run === pdfRun;
+  await reanchorNotes(pdf, live).catch(() => {}); // keep notes where they were if SyncTeX fails
+  await reanchorHighlights(live).catch(() => {});
+  if (live()) drawNotes();
 }
 
 // ---- git: fetch / pull / commit / push ----
@@ -2353,6 +2390,20 @@ async function refreshGit(fetchFirst = false) {
     $("gitstate").textContent = "not a git repo?";
     $("gitstate").title = String(e);
   }
+}
+
+/** A pull can delete the open file. Left in the editor, the next keystroke would save it back: show the main file instead (or nothing). */
+async function closeIfGone(files: string[]) {
+  const gone = file;
+  if (!gone || files.includes(gone) || (await invoke("read_file", { path: project!.path, rel: gone }).then(() => true, () => false))) return;
+  const main = localStorage.getItem(mainKey());
+  const next = main && files.includes(main) ? await invoke<string>("read_file", { path: project!.path, rel: main }).catch(() => null) : null;
+  if (file !== gone) return; // the user opened something else meanwhile
+  dirty = false; // what was typed into a deleted file is not saved back
+  if (next !== null) show(main!, next);
+  else show("", "");
+  showDiagnostics();
+  status(`The pull deleted ${gone}${next !== null ? `; showing ${main}` : ""}`, true);
 }
 
 async function gitDo(action: "fetch" | "pull" | "commit" | "push", message?: string) {
@@ -2385,6 +2436,7 @@ async function gitDo(action: "fetch" | "pull" | "commit" | "push", message?: str
       const now = await invoke<{ files: string[] }>("list_tex", { path: p.path }).catch(() => null);
       if (now && p === project && String(now.files) !== String(texFiles)) (buildTree((texFiles = now.files)), markActive());
       index = null; // their labels and keys
+      if (now && p === project) await closeIfGone(now.files);
     }
     gitButtons.forEach((b) => (b.disabled = false));
     refreshGit();
