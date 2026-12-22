@@ -6,7 +6,7 @@ import { $, el, fail, status } from "./util";
 import { buildWork, engineSel, openFile, plural, project, save, view } from "./editor";
 import { type Deco, at, glyph, refitPdfs, renderPdf } from "./pdf";
 import { restoreVersion } from "./sync";
-import { cmpSplit } from "./main";
+import { cmpSplit } from "./layout";
 
 type OlVersion = { v: number; time: number; authors: string[] };
 let olVersions = new Map<string, OlVersion>();

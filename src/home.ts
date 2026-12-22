@@ -7,7 +7,7 @@ import { $, el, oops, say, tilde } from "./util";
 import { drawGraph } from "./graph";
 import { openProject, project } from "./editor";
 import { enterCompare } from "./compareView";
-import { readOverleafHistory } from "./main";
+import { readOverleafHistory } from "./account";
 
 let parent = localStorage.getItem("parent"); // the folder the last clone went into
 /** The folder button of the clone bar names the folder itself: a long path by its last two folders, which are

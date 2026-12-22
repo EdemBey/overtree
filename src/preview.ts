@@ -7,7 +7,7 @@ import type { Highlight, Note, Project, Rect } from "./types";
 import { $, el, fail, status } from "./util";
 import { addComment, file, flash, jump, openFile, pdfRun, project, texFiles, view } from "./editor";
 import { at, glyph, pageTexts, pdfDocs, refitPdfs } from "./pdf";
-import { editSplit } from "./main";
+import { editSplit } from "./layout";
 
 // ---- personal notes on the PDF preview (saved in <project>/.overtree/notes.json) ----
 export let notes: Note[] = [];

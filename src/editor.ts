@@ -17,7 +17,7 @@ import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
 import { closeFinds, renderPdf } from "./pdf";
 import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf } from "./preview";
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
-import { editSplit } from "./main";
+import { editSplit } from "./layout";
 
 // ---- editor + compile ----
 export let project: Project | null = null;
