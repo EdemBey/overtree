@@ -139,8 +139,9 @@ export function locate(pages: PageText[], text: string, page: number, y: number,
   // LONG words the selection is found by its first and last words only, which gives the same place
   const full = ws.length <= LONG ? pattern(ws) : null;
   for (const n of order) {
-    if (!full || spots.length >= maxSpots || late()) break;
+    if (!full || spots.length >= maxSpots) break;
     for (const m of pages[n].s.matchAll(full)) if (spots.push({ n, a: m.index, z: m.index + m[0].length }) >= maxSpots) break;
+    if (late()) break; // after the nearest page at least
   }
   // what the source writes and the PDF prints differently (a \cite and its "(Author, 2023)", a macro) breaks the whole;
   // a long selection is then found by its first and last words, in order and close together
@@ -157,7 +158,7 @@ export function locate(pages: PageText[], text: string, page: number, y: number,
   const tail = head ? firstFour((k) => ws.slice(ws.length - 4 - k, ws.length - k)) : null;
   if (head && tail) {
     for (const n of order) {
-      if (spots.length >= maxSpots || late()) break;
+      if (spots.length >= maxSpots) break;
       const p = pages[n];
       for (const h of p.s.matchAll(head)) {
         tail.lastIndex = h.index; // the two may overlap in a short selection
@@ -165,6 +166,7 @@ export function locate(pages: PageText[], text: string, page: number, y: number,
         if (t && t.index - h.index < text.length * 3) spots.push({ n, a: h.index, z: Math.max(t.index + t[0].length, h.index + h[0].length) });
         if (spots.length >= maxSpots) break;
       }
+      if (late()) break;
     }
   }
   const need = Math.min(minShared, nearScore(ctx[0], ctx[0], true) + nearScore(ctx[1], ctx[1], false));
