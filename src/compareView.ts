@@ -4,7 +4,8 @@ import { barsOf, changesOf, pageWords, textOf, versionName, wordMarks, wordsIn, 
 import type { Build, Commit, GitState } from "./types";
 import { $, el, fail, status } from "./util";
 import { buildWork, engineSel, openFile, plural, project, save, view } from "./editor";
-import { type Deco, at, cmpSplit, glyph, refitPdfs, renderPdf, restoreVersion } from "./main";
+import { type Deco, at, glyph, refitPdfs, renderPdf } from "./pdf";
+import { cmpSplit, restoreVersion } from "./main";
 
 type OlVersion = { v: number; time: number; authors: string[] };
 let olVersions = new Map<string, OlVersion>();
