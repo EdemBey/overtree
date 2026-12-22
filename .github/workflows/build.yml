@@ -22,27 +22,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Apple silicon runners are short (GitHub: "capacity constraints"; jobs waited 15 min and were cancelled),
+  # so pull requests build the other three only; manual runs and tags build all four.
+  plan:
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          arm='{"name":"macos-arm64","os":"macos-15","args":"--target aarch64-apple-darwin","rust-target":"aarch64-apple-darwin"}'
+          # a native Intel build: cross-compiling from Apple silicon can't find OpenSSL for libssh2
+          rest='{"name":"macos-x64","os":"macos-15-intel","args":"--target x86_64-apple-darwin","rust-target":"x86_64-apple-darwin"},{"name":"linux-x64","os":"ubuntu-22.04","args":"","rust-target":""},{"name":"windows-x64","os":"windows-latest","args":"","rust-target":""}'
+          if [ "$EVENT" = pull_request ]; then echo "matrix=[$rest]"; else echo "matrix=[$arm,$rest]"; fi >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macos-arm64
-            os: macos-latest
-            args: --target aarch64-apple-darwin
-            rust-target: aarch64-apple-darwin
-          - name: macos-x64
-            os: macos-15-intel # a native Intel build: cross-compiling from Apple silicon can't find OpenSSL for libssh2
-            args: --target x86_64-apple-darwin
-            rust-target: x86_64-apple-darwin
-          - name: linux-x64
-            os: ubuntu-22.04
-            args: ""
-            rust-target: ""
-          - name: windows-x64
-            os: windows-latest
-            args: ""
-            rust-target: ""
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
