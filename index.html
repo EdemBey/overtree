@@ -17,7 +17,7 @@
       </form>
       <p id="msg" role="status"></p>
       <form id="token" class="card" hidden>
-        <label for="tok">Token for <b id="host"></b></label>
+        <label for="tok">Token for <b id="host"></b></label> <button type="button" id="tokhelp" class="quiet">Get a token</button>
         <div class="row">
           <input id="tok" type="password" placeholder="Paste the access token" required />
           <button type="submit" class="primary">Save &amp; retry</button>
@@ -61,6 +61,7 @@
         <form id="gtokform" class="group fill edit-only" hidden>
           <input id="gtok" type="password" required />
           <button class="primary">Save &amp; sync</button>
+          <button type="button" id="gtokhelp" class="quiet" title="Open the page where this server makes tokens">Get a token</button>
           <button type="button" id="gtokcancel" class="quiet">Cancel</button>
         </form>
         <form id="commitform" class="group fill edit-only" hidden>

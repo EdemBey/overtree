@@ -113,13 +113,13 @@ On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` 
 
 overtree asks for two kinds of sign-in, each only when it is first needed.
 
-**A git token,** to clone, fetch and sync. When a server wants one, a form appears over the project list, or in the editor's toolbar when you sync: *Token for www.overleaf.com* (or the host of your git URL). Paste the token and press *Save & retry*. It is kept per host on this computer (see [Where things are kept](#where-things-are-kept)), and asked again only if the server rejects it.
+**A git token,** to clone, fetch and sync. When a server wants one, a form appears over the project list, or in the editor's toolbar when you sync: *Token for git.overleaf.com* (or the host of your git URL). *Get a token* beside it opens the page where that server makes one. Paste the token and press *Save & retry*. It is kept per host on this computer (see [Where things are kept](#where-things-are-kept)), and asked again only if the server rejects it.
 
 Where to get one:
 
-- **Overleaf:** Account settings, the Git integration part → *Generate token*. Git integration is part of Overleaf's paid plans (the project owner's plan counts).
-- **GitHub:** Settings → Developer settings → Personal access tokens → *Fine-grained tokens*, with access to the repository and the *Contents: Read and write* permission.
-- **GitLab:** Edit profile → Access → Personal access tokens, with the `read_repository` and `write_repository` scopes.
+- **Overleaf:** [Account settings](https://www.overleaf.com/user/settings), the Git integration part → *Generate token*. Git integration is part of Overleaf's paid plans (the project owner's plan counts).
+- **GitHub:** [Settings → Developer settings → Personal access tokens → *Fine-grained tokens*](https://github.com/settings/personal-access-tokens/new), with access to the repository and the *Contents: Read and write* permission.
+- **GitLab:** [Edit profile → Access → Personal access tokens](https://gitlab.com/-/user_settings/personal_access_tokens) (on gitlab.com; on your own GitLab, the same page of your server), with the `read_repository` and `write_repository` scopes.
 
 **Your Overleaf account** (optional), for the parts the git bridge doesn't carry: who wrote each change, and Overleaf's history versions in Compare. Press *Connect Overleaf* above the project list. Overleaf's own sign-in page opens in a window of the app; sign in as you do in the browser (password, Google, or your institution). The window closes by itself once your project list loads, and the button reads *✓ Overleaf connected*. Only Overleaf's cookies are kept, never your password.
 
