@@ -23,10 +23,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # GitHub's Apple silicon runners are short (jobs waited 15 min and were cancelled), so the Apple silicon build runs on
-  # a self-hosted Mac (labels self-hosted, macOS, ARM64), started by hand as a one-job `--ephemeral` runner for a release.
-  # Pull requests never get it: in a public repo a PR could change this file and run its code on that Mac.
-  # So pull requests build the other three; manual runs and tags build all four and wait until that runner is up.
+  # GitHub's macOS runners are short (Apple silicon jobs waited 15 min and were cancelled, then Intel ones too), so for
+  # tags and manual runs both macOS builds run on a self-hosted Apple silicon Mac (labels self-hosted, macOS, ARM64),
+  # started by hand as one-job `--ephemeral` runners for a release; the Intel app is cross-built there.
+  # Pull requests never get that Mac: in a public repo a PR could change this file and run its code on it. They build
+  # macOS Intel, Linux and Windows on GitHub. The smoke check always runs on GitHub's machines, never on that Mac.
   plan:
     runs-on: ubuntu-22.04
     outputs:
@@ -37,11 +38,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          arm='{"name":"macos-arm64","os":["self-hosted","macOS","ARM64"],"args":"--target aarch64-apple-darwin","rust-target":"aarch64-apple-darwin"}'
-          # a native Intel build: cross-compiling from Apple silicon can't find OpenSSL for libssh2
-          rest='{"name":"macos-x64","os":"macos-15-intel","args":"--target x86_64-apple-darwin","rust-target":"x86_64-apple-darwin"},{"name":"linux-x64","os":"ubuntu-22.04","args":"","rust-target":""},{"name":"windows-x64","os":"windows-latest","args":"","rust-target":""}'
-          if [ "$EVENT" = pull_request ]; then echo "matrix=[$rest]"; else echo "matrix=[$arm,$rest]"; fi >> "$GITHUB_OUTPUT"
-          echo "smoke=[$rest]" >> "$GITHUB_OUTPUT" # never install and start the app on the self-hosted Mac: it is someone's own machine
+          mac='["self-hosted","macOS","ARM64"]'
+          arm='{"name":"macos-arm64","os":'$mac',"args":"--target aarch64-apple-darwin","rust-target":"aarch64-apple-darwin"}'
+          x64_mac='{"name":"macos-x64","os":'$mac',"args":"--target x86_64-apple-darwin","rust-target":"x86_64-apple-darwin"}'
+          x64_gh='{"name":"macos-x64","os":"macos-15-intel","args":"--target x86_64-apple-darwin","rust-target":"x86_64-apple-darwin"}'
+          other='{"name":"linux-x64","os":"ubuntu-22.04","args":"","rust-target":""},{"name":"windows-x64","os":"windows-latest","args":"","rust-target":""}'
+          if [ "$EVENT" = pull_request ]; then echo "matrix=[$x64_gh,$other]"; else echo "matrix=[$arm,$x64_mac,$other]"; fi >> "$GITHUB_OUTPUT"
+          echo "smoke=[$x64_gh,$other]" >> "$GITHUB_OUTPUT" # GitHub's machines only: never install and start the app on that Mac
 
   build:
     needs: plan
