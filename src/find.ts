@@ -110,50 +110,78 @@ export function lines(boxes: Box[]): Box[] {
   return out;
 }
 
+const LONG = 24;
+export type Limits = { near?: number; spots?: number; ms?: number; minShared?: number };
 /** Where the text of a highlight is now: the place of `text` that is nearest to where it was (`page`, `y`), spaces
  * and line breaks ignored. null when the text is not in the document any more. */
 /** With `ctx` (the source's words just before and after `text`), the place whose printed neighbours share the most
- * of them wins before the nearest one: a word in a footnote is printed far from its source line's other words. */
-export function locate(pages: PageText[], text: string, page: number, y: number, glyph: (family: string, ch: string) => number, ctx: [string[], string[]] = [[], []]): Hit | null {
+ * of them wins before the nearest one: a word in a footnote is printed far from its source line's other words.
+ * `lim` bounds the work: `near` searches only that many pages on each side of `page`, `spots` stops after that many
+ * matches (nearest pages first), `ms` is the time after which the best place so far is taken, and `minShared`
+ * refuses a place whose neighbours share fewer words than that with `ctx` (null then: the caller stays put). */
+export function locate(pages: PageText[], text: string, page: number, y: number, glyph: (family: string, ch: string) => number, ctx: [string[], string[]] = [[], []], lim: Limits = {}): Hit | null {
+  const { near = Infinity, spots: maxSpots = 400, ms = 500, minShared = 0 } = lim;
+  const stop = performance.now() + ms;
+  const late = () => performance.now() > stop;
   const ws = words(text);
   if (!ws.length) return null;
   const esc = (c: string) => c.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
   // inside a word: a stray space where pdf.js split a run, or a hyphen where TeX broke the line ("condi- tions");
   // between words: any punctuation, which the source writes otherwise (``quotes'', --, ~), and at most one footnote
-  // mark ("tor 1 was"); one, not any digits, or a run of numbers in a table makes a failing search try every split
-  const pattern = (w: string[]) => new RegExp(w.map((x) => [...x].map(esc).join("-? ?")).join("[^\\p{L}\\p{N}]*(?:\\p{N}{1,3}[^\\p{L}\\p{N}]+)??"), "gu");
+  // mark ("tor 1 was"), but only before a word that is not a number itself: a run of equal numbers (a table of zeros)
+  // would else let every gap swallow a number or not, and a failing search tries every combination
+  const gap = (w: string) => "[^\\p{L}\\p{N}]*" + (/^\p{N}+$/u.test(w) ? "" : "(?:\\p{N}{1,3}[^\\p{L}\\p{N}]+)??");
+  const pattern = (w: string[]) => new RegExp(w.map((x, k) => (k ? gap(x) : "") + [...x].map(esc).join("-? ?")).join(""), "gu");
+  // the pages to search, the ones nearest to `page` first
+  const order = pages.map((_, n) => n).filter((n) => Math.abs(n + 1 - page) <= near).sort((a, b) => Math.abs(a + 1 - page) - Math.abs(b + 1 - page));
   const spots: { n: number; a: number; z: number }[] = [];
-  const full = pattern(ws);
-  pages.forEach((p, n) => {
-    for (const m of p.s.matchAll(full)) spots.push({ n, a: m.index, z: m.index + m[0].length });
-  });
+  // a pattern of many words costs about a millisecond a word just to compile, more than the search itself: past
+  // LONG words the selection is found by its first and last words only, which gives the same place
+  const full = ws.length <= LONG ? pattern(ws) : null;
+  for (const n of order) {
+    if (!full || spots.length >= maxSpots || late()) break;
+    for (const m of pages[n].s.matchAll(full)) if (spots.push({ n, a: m.index, z: m.index + m[0].length }) >= maxSpots) break;
+  }
   // what the source writes and the PDF prints differently (a \cite and its "(Author, 2023)", a macro) breaks the whole;
   // a long selection is then found by its first and last words, in order and close together
   // (the first and last four words that are printed as written: the selection may begin or end in a citation)
-  const found = (re: RegExp) => pages.some((p) => (re.lastIndex = 0, re.test(p.s)));
+  const found = (re: RegExp) => order.some((n) => (re.lastIndex = 0, re.test(pages[n].s)));
   const firstFour = (from: (k: number) => string[]) => {
-    for (let k = 0; k + 4 <= Math.min(ws.length, 16); k++) if (found(pattern(from(k)))) return pattern(from(k));
+    for (let k = 0; k + 4 <= Math.min(ws.length, 16) && !late(); k++) {
+      const re = pattern(from(k));
+      if (found(re)) return ((re.lastIndex = 0), re);
+    }
     return null;
   };
   const head = !spots.length && ws.length >= 5 ? firstFour((k) => ws.slice(k, k + 4)) : null;
   const tail = head ? firstFour((k) => ws.slice(ws.length - 4 - k, ws.length - k)) : null;
   if (head && tail) {
-    pages.forEach((p, n) => {
+    for (const n of order) {
+      if (spots.length >= maxSpots || late()) break;
+      const p = pages[n];
       for (const h of p.s.matchAll(head)) {
         tail.lastIndex = h.index; // the two may overlap in a short selection
         const t = tail.exec(p.s);
         if (t && t.index - h.index < text.length * 3) spots.push({ n, a: h.index, z: Math.max(t.index + t[0].length, h.index + h[0].length) });
+        if (spots.length >= maxSpots) break;
       }
-    });
+    }
   }
+  const need = Math.min(minShared, nearScore(ctx[0], ctx[0], true) + nearScore(ctx[1], ctx[1], false));
   let best: { hit: Hit; d: number } | null = null;
   for (const { n, a, z } of spots) {
+    if (best && late()) break;
     const p = pages[n];
     const boxes = boxesOf(p, a, z, glyph);
     const [b, f] = [words(p.s.slice(Math.max(0, a - 150), a)), words(p.s.slice(z, z + 150))];
     const shared = nearScore(b, ctx[0], true) + nearScore(f, ctx[1], false);
+    if (shared < need) continue;
     const d = Math.abs(n + 1 - page) * 1e5 + Math.abs(boxes[0].y - y) - shared * 1e7;
     if (!best || d < best.d) best = { hit: { page: n + 1, boxes }, d };
   }
   return best?.hit ?? null;
 }
+
+/** A highlight's colour as it may go into a style: a hex colour, else the app's own yellow. The notes file can be
+ * written by a document, and `url(…)` in a background would make the window fetch any address. */
+export const safeColor = (c: unknown) => (typeof c === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(c) ? c : "#ffd400");

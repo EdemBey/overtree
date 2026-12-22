@@ -12,7 +12,8 @@ import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
-import { foldQuery, indexPage, lines, locate, nearScore, search, words as pdfWords, type Hit as PdfHit, type PageText } from "./find";
+import { foldQuery, indexPage, lines, locate, safeColor, search, words, type Hit as PdfHit, type PageText } from "./find";
+import { bareWord, chooseSource, dropNotes, pickInLine, printedParts, rankSources, sourceText } from "./source";
 import { barsOf, changesOf, commitMessage, pageWords, textOf, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 
 type Project = { name: string; url: string; path: string; tags: string[]; seen?: string };
@@ -38,7 +39,7 @@ type Note = {
 };
 /** Text kept marked in the PDF: where (points from the page's top-left), what it says, an optional note of the reader's.
  * Stored beside the notes in notes.json, told apart by `kind`. */
-type Highlight = { kind: "highlight"; id: string; page: number; rects: Box[]; text: string; color: string; note?: string; created: number; main?: string };
+type Highlight = { kind: "highlight"; id: string; page: number; rects: Box[]; text: string; color: string; note?: string; created: number; main?: string; ctx?: [string[], string[]] };
 type GitState = { branch: string; head: string; upstream: boolean; ahead: number; behind: number; changed: number; merging: boolean };
 type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: string; quick: boolean };
 
@@ -1855,28 +1856,7 @@ function newNote(page: HTMLElement, x: number, y: number) {
     .catch(() => {});
 }
 
-const isWholeAt = (t: string, i: number, w: string) => !/[\p{L}\p{N}]/u.test(t[i - 1] ?? "") && !/[\p{L}\p{N}]/u.test(t[i + w.length] ?? "") && t.slice(i, i + w.length).toLowerCase() === w.toLowerCase();
-/** Where in `text` the word sits that the reader double-clicked: whole words before parts of words, the same case
- * before any case, and of several the one nearest to `at` (0..1 across the printed line). -1: not there. */
-function pickWord(text: string, word: string, at: number, ctx: [string[], string[]] = [[], []]) {
-  const isWord = (c?: string) => !!c && /[\p{L}\p{N}]/u.test(c);
-  const find = (hay: string, w: string, whole: boolean) => {
-    const out: number[] = [];
-    for (let i = hay.indexOf(w); i >= 0; i = hay.indexOf(w, i + 1)) if (!whole || (!isWord(hay[i - 1]) && !isWord(hay[i + w.length]))) out.push(i);
-    return out;
-  };
-  const [low, lw] = [text.toLowerCase(), word.toLowerCase()];
-  const found = [find(text, word, true), find(low, lw, true), find(text, word, false), find(low, lw, false)].find((f) => f.length);
-  if (!found) return -1;
-  const mid = (i: number) => Math.abs(i + word.length / 2 - at * text.length);
-  // the printed words around it decide first: a source line is often a whole paragraph, so `at` alone guesses wrong
-  const src = (t: string) => words(t.replace(/\\[a-zA-Z]+/g, " "));
-  const score = (i: number) => nearScore(src(text.slice(Math.max(0, i - 300), i)), ctx[0], true) + nearScore(src(text.slice(i + word.length, i + word.length + 300)), ctx[1], false);
-  return found.reduce((best, i) => (score(i) - score(best) || mid(best) - mid(i)) > 0 ? i : best);
-}
-
 const CTX = 8;
-const words = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 /** The printed words just before and just after the selected one, read from the page's text layer. Ranges, not
  * offsets: WebKit's double-click may put the selection's ends on elements rather than inside text. */
 function printedContext(range: Range, layer: Element): [string[], string[]] {
@@ -1915,17 +1895,13 @@ $("pdf").addEventListener("dblclick", (e) => {
   const sc = Number(page.dataset.scale);
   const [x, y] = [(e.clientX - r.left) / sc, (e.clientY - r.top) / sc];
   if (e.altKey) return newNote(page, x, y);
-  sourceAt(Number(page.dataset.page), x, y, word.replace(/^\d+(?=\p{L})|(?<=\p{L})\d+$/gu, ""))
+  sourceAt(Number(page.dataset.page), x, y, bareWord(word))
     .then(async (hit) => {
       if (!hit) return status("No source line for this spot: TeX made this part itself");
       await openFile(hit[0], hit[1]);
       const line = view.state.doc.line(Math.min(hit[1], view.state.doc.lines));
-      // a footnote mark sticks to its word in the PDF's text ("simulator2", "2CARLA"), and the source has no such digits;
-      // a word that really ends in digits (YOLO26) is found as it is first
-      let w = word;
-      let col = w ? pickWord(line.text, w, at, ctx) : -1;
-      const bare = word.replace(/^\d+(?=\p{L})|(?<=\p{L})\d+$/gu, "");
-      if (bare !== word && (col < 0 || !isWholeAt(line.text, col, w))) [w, col] = [bare, pickWord(line.text, bare, at, ctx)];
+      // a footnote mark sticks to its word in the PDF's text ("simulator2", "2CARLA"); see `bareWord`
+      const [w, col] = pickInLine(line.text, word, at, ctx);
       if (col >= 0) jump(line.number, col, w.length);
       flash(line.from);
     })
@@ -1939,23 +1915,8 @@ async function sourceAt(page: number, x: number, y: number, word = ""): Promise<
   const pdf = previewPdf!;
   const xs = [0, -12, 12, -30, 30, -60, 60, -120, 120].map((d) => x + d).filter((v) => v > 0);
   const got = await Promise.all(xs.map((px) => invoke<[string, number] | null>("synctex_edit", { path: project!.path, pdf, page, x: px, y }).catch(() => null)));
-  const count = new Map<string, { hit: [string, number]; n: number; first: number }>();
-  got.forEach((h, k) => {
-    if (!h || h[1] < 1 || !texFiles.includes(h[0])) return;
-    const key = `${h[0]}:${h[1]}`;
-    const c = count.get(key) ?? { hit: h, n: 0, first: k };
-    c.n++;
-    count.set(key, c);
-  });
-  const ranked = [...count.values()].sort((a, b) => b.n - a.n || a.first - b.first);
-  if (word && ranked.length > 1) {
-    const re = new RegExp(`(^|[^\\p{L}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu");
-    for (const c of ranked) {
-      const text = c.hit[0] === file ? view.state.doc.toString() : await invoke<string>("read_file", { path: project!.path, rel: c.hit[0] }).catch(() => "");
-      if (re.test(text.split("\n")[c.hit[1] - 1] ?? "")) return c.hit;
-    }
-  }
-  return ranked[0]?.hit ?? null;
+  const ranked = rankSources(got, (f) => texFiles.includes(f));
+  return chooseSource(ranked, word, async (h) => ((h[0] === file ? view.state.doc.toString() : await invoke<string>("read_file", { path: project!.path, rel: h[0] }).catch(() => "")).split("\n")[h[1] - 1] ?? ""));
 }
 
 // ⌘-click in the preview opens the source of what was clicked
@@ -2028,7 +1989,7 @@ function highlightSelection() {
     const copy = part.cloneContents();
     copy.querySelectorAll("br").forEach((b) => b.replaceWith(" "));
     const text = (copy.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (boxes.length && text) made.push({ kind: "highlight", id: crypto.randomUUID(), page: Number(page.dataset.page), rects: lines(boxes), text, color: "#ffd400", created: Date.now(), main: previewMain ?? undefined });
+    if (boxes.length && text) made.push({ kind: "highlight", id: crypto.randomUUID(), page: Number(page.dataset.page), rects: lines(boxes), text, color: "#ffd400", created: Date.now(), main: previewMain ?? undefined, ctx: printedContext(part, layer) });
   }
   if (!made.length) return false;
   highlights.push(...made);
@@ -2049,7 +2010,7 @@ function drawHighlights() {
     for (const h of mine)
       for (const r of h.rects) {
         const m = el("div", h.note ? "hl noted" : "hl");
-        m.style.background = h.color;
+        m.style.background = safeColor(h.color); // the notes file may be written by a document
         m.title = h.note ?? "";
         m.dataset.id = h.id;
         Object.assign(m.style, at(r));
@@ -2128,7 +2089,7 @@ function renderMenu() {
       ? rows.map((x) => {
           const li = el("li", "hli");
           const sw = el("i", x.hl ? "swatch" : "swatch pin");
-          if (x.hl) sw.style.background = x.hl.color;
+          if (x.hl) sw.style.background = safeColor(x.hl.color);
           const body = el("div");
           body.append(el("div", "meta", `${x.hl ? "Highlight" : "Note"} · page ${x.page} · ${day(x.created)}${x.n?.file ? ` · ${x.n.file}:${x.n.line}` : ""}`));
           const text = x.text.length > 220 ? `${x.text.slice(0, 220)}…` : x.text;
@@ -2215,7 +2176,10 @@ async function reanchorHighlights(live: () => boolean) {
   if (!live()) return;
   let moved = false;
   for (const h of mine) {
-    const now = locate(pages, h.text, h.page, h.rects[0].y, glyph);
+    // its printed neighbours, as they were when it was made: a place with none of them is not where it went, say
+    // after its words were deleted and the same words stand elsewhere; it stays then
+    const ctx = Array.isArray(h.ctx) && h.ctx.length === 2 && h.ctx.every((c) => Array.isArray(c) && c.every((w) => typeof w === "string")) ? h.ctx : undefined; // the file is not ours alone
+    const now = locate(pages, h.text, h.page, h.rects[0].y, glyph, ctx, { minShared: 3 });
     if (!now) continue;
     const rects = lines(now.boxes);
     const same = now.page === h.page && rects.length === h.rects.length && rects.every((b, k) => ["x", "y", "w", "h"].every((c) => Math.abs(b[c as keyof Box] - h.rects[k][c as keyof Box]) < 1));
@@ -2261,14 +2225,17 @@ async function showSelection() {
     .map(sourceText)
     .filter((t) => t.replace(/\s/g, "").length >= 2);
   if (!parts.length) return;
-  const b = (await lineBoxes(previewPdf, file, view.state.doc.lineAt(r.from).number))[0];
+  // the selection may begin on a line that prints nothing (a comment, \label): the first of its lines that does
+  const l0 = view.state.doc.lineAt(r.from).number;
+  const ls = Array.from({ length: Math.min(view.state.doc.lineAt(r.to).number - l0, 12) + 1 }, (_, k) => l0 + k);
+  const b = (await linesBoxes(previewPdf, file, ls)).find((x) => x.length)?.[0];
   if (!b || run !== selRun) return;
   // its neighbours in the source pick the right one of several equal words (one in a footnote, say)
-  const near = (a: number, z: number) => pdfWords(sourceText(dropNotes(view.state.sliceDoc(a, z))));
+  const near = (a: number, z: number) => words(sourceText(dropNotes(view.state.sliceDoc(a, z))));
   const ctx: [string[], string[]] = [near(Math.max(0, r.from - 800), r.from).slice(-CTX), near(r.to, r.to + 800).slice(0, CTX)];
   const pages = await pageTexts(d.doc);
   if (run !== selRun) return;
-  const hits = parts.map((t) => locate(pages, t, b.page, b.y, glyph, ctx)).filter((h) => h !== null);
+  const hits = parts.map((t) => locate(pages, t, b.page, b.y, glyph, ctx, { near: 2 })).filter((h) => h !== null);
   const marks = (hits.length ? hits.map((h) => [h.page, lines(h.boxes)] as const) : [[b.page, [b]] as const]).flatMap(([n, boxes]) => {
     const page = col.querySelector<HTMLElement>(`.page[data-page="${n}"]`);
     return page
@@ -2283,54 +2250,6 @@ async function showSelection() {
   if (!marks.length) return;
   const [c, m] = [col.getBoundingClientRect(), marks[0].getBoundingClientRect()];
   if (m.top < c.top || m.bottom > c.bottom) marks[0].scrollIntoView({ block: "center" }); // only when it is out of view
-}
-const NOTE = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/y;
-/** Splits `sel` into the stretches that print together: the running text, and each footnote's words (a selection may
- * start inside one, which `before`, the source just before it, tells). */
-function printedParts(before: string, sel: string): string[] {
-  const scan = (t: string, from: { note: boolean; depth: number }, main: string[], notes: string[]) => {
-    let { note, depth } = from;
-    let cur = "";
-    for (let i = 0; i < t.length; i++) {
-      if (!note) {
-        NOTE.lastIndex = i;
-        const m = NOTE.exec(t);
-        if (m) {
-          [note, depth, i] = [true, 1, i + m[0].length - 1];
-          continue;
-        }
-        main.push(t[i]);
-      } else if (t[i] === "\\") (cur += t[i] + (t[i + 1] ?? ""), i++); // \} and \\ are text, not a brace
-      else if (t[i] === "%") for (; i < t.length && t[i] !== "\n"; i++); // a comment's braces don't count
-      else if (t[i] === "{") (depth++, (cur += t[i]));
-      else if (t[i] === "}" && --depth === 0) (notes.push(cur), (cur = ""), (note = false));
-      else cur += t[i];
-    }
-    if (cur) notes.push(cur);
-    return { note, depth };
-  };
-  const state = scan(before, { note: false, depth: 0 }, [], []);
-  const [main, notes]: [string[], string[]] = [[], []];
-  scan(sel, state, main, notes);
-  return [main.join(""), ...notes];
-}
-/** Drops whole \\footnote{…} (and \\marginpar, \\thanks) groups: they print elsewhere, not beside the words around them. */
-function dropNotes(t: string) {
-  const re = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/g;
-  let out = "";
-  let last = 0;
-  for (let m = re.exec(t); m; m = re.exec(t)) {
-    let [i, depth] = [m.index + m[0].length, 1];
-    for (; i < t.length && depth; i++) if (t[i] === "{" && t[i - 1] !== "\\") depth++; else if (t[i] === "}" && t[i - 1] !== "\\") depth--;
-    if (depth) break; // not closed in this stretch: keep it, it may be the one the selection is in
-    out += t.slice(last, m.index);
-    last = re.lastIndex = i;
-  }
-  return out + t.slice(last);
-}
-/** What a stretch of LaTeX prints, roughly: no comments, command names, braces or math dollars. */
-function sourceText(t: string) {
-  return t.replace(/(^|[^\\])%.*$/gm, "$1").replace(/\\(?:cite|ref|eqref|label)\w*\*?(?:\[[^\]]*\])*\{[^}]*\}/g, " ").replace(/\\([%&$#_{}])|\\[a-zA-Z@]+\*?|[{}$~&]/g, (_, c) => c ?? " "); // \cite and \ref print as something else; \% prints %
 }
 
 // ---- ⇧⌘F: search every text file of the project ----
