@@ -136,13 +136,19 @@ jobs:
         run: |
           set -x
           sudo apt-get update
-          sudo apt-get install -y xvfb imagemagick "./$(find dist -name '*.deb' | head -1)"
+          sudo apt-get install -y xvfb x11-utils imagemagick "./$(find dist -name '*.deb' | head -1)"
           export DISPLAY=:99
           Xvfb :99 -screen 0 1400x900x24 &
           sleep 2
           overtree & sleep 20
           pgrep -x overtree
+          xwininfo -root -tree | grep -i overtree || true
           import -window root shot.png
+          pkill -x overtree; sleep 2
+          # Xvfb has no GPU: the same start without WebKit's GL compositing, to tell a CI-only black window from a real one
+          WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 overtree & sleep 20
+          pgrep -x overtree
+          import -window root shot-nocompositing.png
           pkill -x overtree; sleep 2
           appimage=$(find dist -name '*.AppImage' | head -1)
           chmod +x "$appimage"
