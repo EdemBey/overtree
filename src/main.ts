@@ -19,38 +19,9 @@ import { autoResolve, findConflicts } from "./conflicts";
 import { autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
 import { parseCollapsed, sections } from "./groups";
 import { barsOf, changesOf, commitMessage, pageWords, textOf, versionName, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
+import type { Build, Check, Commit, GitState, Highlight, Note, Overview, Project, Rect, TexError } from "./types";
+import { $, dark, el, errorSeen, fail, oops, say, setErrorSeen, status, tilde } from "./util";
 
-type Project = { name: string; url: string; path: string; tags: string[]; seen?: string; group?: string };
-type Overview = { authors: string[]; last: number; tip: string | null; new: Commit[]; who: string[] };
-type Check = { overview: Overview; error: string | null };
-type TexError = { file: string; line: number; message: string };
-type Commit = { sha: string; summary: string; author: string; time: number };
-type Rect = { line: number; page: number; x: number; y: number; w: number; h: number };
-type Note = {
-  id: string;
-  page: number;
-  x: number;
-  y: number;
-  text: string;
-  file?: string;
-  line?: number;
-  /** which of the source line's boxes the note sat on, and how far below that box's top */
-  k?: number;
-  dy?: number;
-  /** the main file of the document it was made on; an older note has none and belongs to whichever is shown */
-  main?: string;
-  created: number;
-};
-/** Text kept marked in the PDF: where (points from the page's top-left), what it says, an optional note of the reader's.
- * Stored beside the notes in notes.json, told apart by `kind`. */
-type Highlight = { kind: "highlight"; id: string; page: number; rects: Box[]; text: string; color: string; note?: string; created: number; main?: string; ctx?: [string[], string[]] };
-type GitState = { branch: string; head: string; upstream: boolean; ahead: number; behind: number; changed: number; merging: boolean };
-type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: string; quick: boolean };
-
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const dark = matchMedia("(prefers-color-scheme: dark)");
-/** A path as the Finder's title bar would say it: the home folder (this is a Mac app) is "~". */
-const tilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 let parent = localStorage.getItem("parent"); // the folder the last clone went into
 /** The folder button of the clone bar names the folder itself: a long path by its last two folders, which are
  * what tells folders apart (every iCloud Drive path starts with the same 48 characters). */
@@ -60,12 +31,6 @@ function showParent() {
   $("pick").title = parent ? `New clones go into ${parent}. Click to choose another folder.` : "Choose the folder new clones go into";
 }
 showParent();
-
-function say(text: string, error = false) {
-  $("msg").textContent = text;
-  $("msg").className = error ? "error" : "";
-}
-const oops = (e: unknown) => say(String(e), true);
 
 let tagFilter: string | null = null;
 let graph: cytoscape.Core | null = null;
@@ -906,14 +871,6 @@ const engineKey = () => `engine:${project!.path}`;
 const plural = (n: number) => `${n} error${n === 1 ? "" : "s"}`;
 const NO_PDF = $("pdf").dataset.empty!; // what the empty PDF pane says before the first build
 
-let errorSeen = ""; // the last error shown, so that Auto-sync can tell a failed sync from a good one
-function status(text: string, error = false) {
-  if (error) errorSeen = text;
-  const el = $("status");
-  el.textContent = el.title = text; // the title shows a message too long for the bar
-  el.className = error ? "error" : "";
-}
-const fail = (e: unknown) => status(String(e), true);
 
 function setMain(rel: string) {
   localStorage.setItem(mainKey(), rel);
@@ -1488,7 +1445,6 @@ va.onchange = vb.onchange = autoCompare;
 $("runcmp").onclick = () => compare();
 
 const secs = (t: number) => `${((performance.now() - t) / 1000).toFixed(1)}s`;
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
 
 /** Lists what changed between the picked versions at once, then builds the new version (and
  * the old one, if its PDF is switched on) and marks the changes in it. */
@@ -1764,7 +1720,6 @@ $("oldbtn").onclick = () => {
   const s = shown;
   if (oldOn && s && !s.built[0]) alone(async () => status(`Old: ${await showSide(s, 0)}`));
 };
-
 const glyphs = new Map<string, number>();
 const ruler = document.createElement("canvas").getContext("2d")!;
 /** A character's width in the browser's stand-in for a PDF font, as a fraction of the font size. */
@@ -1777,7 +1732,6 @@ function glyph(family: string, ch: string) {
   }
   return w;
 }
-
 /** What `renderPdf` draws on a version's pages (`side` 0: old, 1: new): a bar beside every
  * changed stretch at once, and, when a page comes on screen and its text is read, a tint on the
  * changed words and a caret where the other version has words this one lacks. `owner` says which
@@ -1848,7 +1802,6 @@ function marker(s: Shown, side: 0 | 1, spans: Span[], owner: Map<string, number[
     };
   };
 }
-
 /** One page of a drawn PDF: `w`×`h` points at scale 1, `scale` pixels per point now, `shown` the scale its canvas was drawn at. */
 type PageRec = { div: HTMLElement; page: pdfjs.PDFPageProxy; w: number; h: number; scale: number; shown: number; ver: number; task?: ReturnType<pdfjs.PDFPageProxy["render"]>; later?: ReturnType<NonNullable<Deco>>; first: boolean };
 const pdfDocs = new Map<HTMLElement, { task: ReturnType<typeof pdfjs.getDocument>; doc: pdfjs.PDFDocumentProxy; io: IntersectionObserver; zoom: number; recs: PageRec[] }>();
@@ -1974,7 +1927,6 @@ function rescale(col: HTMLElement) {
   wrap.style.transform = wrap.style.transformOrigin = ""; // the gesture's stand-in scaling ends where the real one begins
   keepAnchor(col);
 }
-
 /** Builds one version (or takes its PDF from the cache), finds the changes in it and shows it;
  * returns how long each step took, for the status line. */
 async function showSide(s: Shown, side: 0 | 1): Promise<string> {
@@ -2029,9 +1981,7 @@ async function showSide(s: Shown, side: 0 | 1): Promise<string> {
   else reveal(col, s.cur);
   return `${built} · ${found} · show ${secs(t)}`;
 }
-
 refresh().then(checkAll).catch(oops);
-
 // ---- personal notes on the PDF preview (saved in <project>/.overtree/notes.json) ----
 let notes: Note[] = [];
 let highlights: Highlight[] = [];
@@ -2992,7 +2942,7 @@ async function autoTick() {
     }
     if (pollDue(autoState(), fetchedAt)) await refreshGit(true); // a fetch that finds nothing new changes nothing
     if (!isOpen(p) || !autoSyncDue(autoState())) return;
-    errorSeen = "";
+    setErrorSeen("");
     await sync();
     if (!isOpen(p)) return;
     // a conflict or a token prompt has its own place on screen, and stops Auto-sync by itself; any other error is a failure to retry later

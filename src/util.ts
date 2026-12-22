@@ -1,0 +1,22 @@
+// Small helpers every screen uses: DOM lookups, the two status lines, the system theme.
+
+
+export const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+export const dark = matchMedia("(prefers-color-scheme: dark)");
+/** A path as the Finder's title bar would say it: the home folder (this is a Mac app) is "~". */
+export const tilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
+export function say(text: string, error = false) {
+  $("msg").textContent = text;
+  $("msg").className = error ? "error" : "";
+}
+export const oops = (e: unknown) => say(String(e), true);
+export let errorSeen = ""; // the last error shown, so that Auto-sync can tell a failed sync from a good one
+export const setErrorSeen = (v: typeof errorSeen) => (errorSeen = v);
+export function status(text: string, error = false) {
+  if (error) errorSeen = text;
+  const el = $("status");
+  el.textContent = el.title = text; // the title shows a message too long for the bar
+  el.className = error ? "error" : "";
+}
+export const fail = (e: unknown) => status(String(e), true);
+export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
