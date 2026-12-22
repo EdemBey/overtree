@@ -1,0 +1,14 @@
+\section{Introduction}\label{sec:intro}
+
+Sparse sensor arrays are attractive wherever hardware is expensive or space is short: a nested or coprime layout can resolve more sources than it has elements \citep{pal2010nested,vaidyanathan2011sparse}. The price is sensitivity: the difference co-array that gives these layouts their reach is only as good as the assumed element positions, and a displacement of a tenth of a wavelength is enough to blur it.
+
+In practice positions are never exact. Arrays mounted on a vehicle flex, towed arrays sway, and low-cost deployments are placed by hand. Calibration with a known source \citep{friedlander1991eigenstructure} removes most of the error, but it needs the source, the time and an array that stays put afterwards. Robust beamformers \citep{vorobyov2003robust} tolerate errors in the steering vector, which is not the same thing as errors in the positions.
+
+We take a different view and treat the offsets as nuisance parameters. The contributions of this paper are:
+\begin{itemize}
+  \item a weight design that stays close to the optimum for every offset inside a stated bound;
+  \item a convex relaxation of that design, solved in a few milliseconds per snapshot block;
+  \item an evaluation on coprime and nested layouts with up to 24 elements.
+\end{itemize}
+
+The remainder of the paper is organised as follows. Section~\ref{sec:method} states the signal model and the design. Section~\ref{sec:results} reports the simulations, and Section~\ref{sec:conclusion} closes with limitations.

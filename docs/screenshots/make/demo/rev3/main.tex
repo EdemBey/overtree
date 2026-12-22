@@ -1,0 +1,29 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=2.7cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage{tikz}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks,allcolors=blue!50!black]{hyperref}
+
+\title{Adaptive Beamforming for Sparse Sensor Arrays\\with Uncertain Element Positions}
+\author{Elena Vasquez \and Marcus Lindqvist \and Priya Raman \and Tomás Ibarra}
+\date{March 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Sparse arrays resolve more sources than they have sensors, but only when every element sits where the model says it does. We study beamforming when element positions are known up to a small random offset, and give a robust adaptive weight design that needs no calibration signal. In simulation the method stays within three decibels of a perfectly calibrated array, even when offsets reach a tenth of a wavelength.
+\end{abstract}
+
+\input{sections/intro}
+\input{sections/method}
+\input{sections/results}
+\input{sections/conclusion}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}
