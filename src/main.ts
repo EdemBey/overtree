@@ -13,6 +13,8 @@ import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { foldQuery, indexPage, lines, locate, nearScore, search, words as pdfWords, type Hit as PdfHit, type PageText } from "./find";
+import { conflictCount, conflictField } from "./conflictView";
+import { findConflicts } from "./conflicts";
 import { barsOf, changesOf, commitMessage, pageWords, textOf, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 
 type Project = { name: string; url: string; path: string; tags: string[]; seen?: string };
@@ -679,6 +681,8 @@ $("token").onsubmit = async (e) => {
 };
 // ---- editor + compile ----
 let project: Project | null = null;
+/** Whether `p` is the project open now. By path: leaving a project and opening it again makes another object of it. */
+const isOpen = (p: Project) => p.path === project?.path;
 let file = "";
 let dirty = false;
 let base = ""; // the open file as it is on disk: the text last read from it or written to it
@@ -688,6 +692,7 @@ let errors: TexError[] = [];
 let pdfRun = 0; // ignore a preview render that a newer compile replaced
 const view = new EditorView({ parent: $("editor") });
 const lockSlot = new Compartment(); // read-only while a sync merges: typing then would be saved over their merged text
+let locked = false; // whether it is on, for a file opened meanwhile
 const darkSlot = new Compartment(); // which of CodeMirror's built-in light/dark styles is on
 const engineSel = $<HTMLSelectElement>("engine");
 const mainSel = $<HTMLSelectElement>("mainsel");
@@ -862,6 +867,7 @@ function showErrors(log = "") {
 
 /** `\\cmd{…}` round each selection, which stays selected inside it. */
 const wrap = (cmd: string) => (v: EditorView) => {
+  if (v.state.readOnly) return true; // a sync is merging: the editor keeps the text the merge reads
   const n = cmd.length + 2;
   v.dispatch(
     v.state.changeByRange((r) => ({
@@ -883,8 +889,10 @@ const keys = Prec.high(
 );
 
 /** A comment for the co-authors: a `%` line above the cursor's line, signed and dated. Git carries it to them and
- * the PDF does not print it. `text` is the comment, when it is written already (a PDF note). */
+ * the PDF does not print it. `text` is the comment, when it is written already (a PDF note). False when the editor
+ * is held and nothing was written. */
 function addComment(text = "") {
+  if (view.state.readOnly) return (status("A sync is merging this file: comment in a moment", true), false); // see `wrap`; false: a note sent from the PDF stays
   const line = view.state.doc.lineAt(view.state.selection.main.head);
   const indent = /^\s*/.exec(line.text)![0];
   const sign = [myName, new Date().toLocaleDateString("sv")].filter(Boolean).join(", "); // "sv" writes 2026-12-21
@@ -967,12 +975,13 @@ function show(rel: string, text: string) {
         EditorState.languageData.of(() => [{ autocomplete: complete }]),
         syntaxHighlighting(classHighlighter), // tok-* classes, coloured in styles.css
         darkSlot.of(EditorView.darkTheme.of(dark.matches)),
-        lockSlot.of(EditorState.readOnly.of(syncing)),
+        lockSlot.of(EditorState.readOnly.of(locked)),
+        conflictField,
         lintGutter(),
         EditorView.lineWrapping,
         // the system's spell check underlines typos (right-click for suggestions); autocorrect stays off, it would rewrite LaTeX
         EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
-        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.selectionSet && selectionMoved())),
+        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved())),
       ],
     }),
   );
@@ -1054,13 +1063,15 @@ function buildWork(args: { path: string; main: string | null; engine: string; fa
   return b;
 }
 
-async function compile(full = false) {
+/** `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
+async function compile(full = false, after = "") {
   const p = project;
   if (!p) return;
+  const say = (text: string, error = false) => status(after ? `${after} · ${text}` : text, error);
   const main = localStorage.getItem(mainKey())!;
   const btns = [$<HTMLButtonElement>("compile"), $<HTMLButtonElement>("fullbuild")];
   btns.forEach((x) => (x.disabled = true));
-  status(full ? `Full build of ${main}…` : `Compiling ${main}…`);
+  say(full ? `Full build of ${main}…` : `Compiling ${main}…`);
   const t = performance.now();
   let texSecs = "";
   try {
@@ -1086,10 +1097,10 @@ async function compile(full = false) {
     const shown = ((performance.now() - t) / 1000 - Number(texSecs)).toFixed(1);
     const failed = errors.length > 0 || !b.pdf || !!b.log; // a failed build can still leave an older PDF behind
     const what = errors.length ? plural(errors.length) : failed ? "Build failed" : b.quick ? "Quick pass (refs may lag — Full for final)" : "Compiled";
-    status(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
+    say(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
   } catch (e) {
     const err = String(e);
-    status(err.startsWith("cannot run") ? `${err} — is TeX (MacTeX) installed?` : err, true);
+    say(err.startsWith("cannot run") ? `${err} — is TeX (MacTeX) installed?` : err, true);
   } finally {
     btns.forEach((x) => (x.disabled = false));
   }
@@ -1814,7 +1825,7 @@ function openNote(n: Note, page: HTMLElement) {
     if (!ta.value.trim()) return ta.focus();
     try {
       await openFile(n.file!, n.line);
-      addComment(ta.value.trim());
+      if (!addComment(ta.value.trim())) return; // the editor is held by a sync: the note stays
       await close(false);
     } catch (e) {
       fail(e);
@@ -2467,7 +2478,7 @@ function paintGit(s: GitState) {
   gitChip.disabled = syncing || (!s.merging && !s.changed); // the commit message, or during a merge the way to undo it
   syncBtn.disabled = syncing;
   gitChip.title = s.merging
-    ? "The merge with your co-authors' commits stopped at a conflict. Edit the text between the <<<<<<< and >>>>>>> lines, delete those lines, then Sync. Click here to undo the merge instead."
+    ? "The merge with your co-authors' commits stopped at a conflict. In each conflict choose Keep mine, Keep theirs or Keep both (or edit the text and delete its <<<<<<<, ======= and >>>>>>> lines), then Sync. Click here to undo the merge instead."
     : s.changed
       ? "Read or edit the message your changes are committed with. Sync writes one by itself."
       : "Branch · ↑ your commits the server lacks · ↓ co-authors' commits you lack, as of the last check";
@@ -2483,9 +2494,9 @@ async function refreshGit(fetchFirst = false) {
       await (fetching = invoke("git_run", { path: p.path, action: "fetch" }).catch(() => {})); // offline is fine
     }
     const s = await invoke<GitState>("git_state", { path: p.path });
-    if (p === project) paintGit(s);
+    if (isOpen(p)) paintGit(s);
   } catch (e) {
-    if (p !== project) return;
+    if (!isOpen(p)) return;
     git = null;
     gitChip.textContent = "not a git repo?";
     gitChip.title = String(e);
@@ -2493,18 +2504,31 @@ async function refreshGit(fetchFirst = false) {
   }
 }
 
-/** A sync can delete the open file. Left in the editor, the next keystroke would save it back: show the main file instead (or nothing). */
+/** A sync can delete the open file. Left in the editor, the next keystroke would save it back: show the main file instead (or nothing).
+ * Says what it did, or nothing. */
 async function closeIfGone(files: string[]) {
   const gone = file;
-  if (!gone || files.includes(gone) || (await invoke("read_file", { path: project!.path, rel: gone }).then(() => true, () => false))) return;
+  if (!gone || files.includes(gone) || (await invoke("read_file", { path: project!.path, rel: gone }).then(() => true, () => false))) return "";
   const main = localStorage.getItem(mainKey());
   const next = main && files.includes(main) ? await invoke<string>("read_file", { path: project!.path, rel: main }).catch(() => null) : null;
-  if (file !== gone) return; // the user opened something else meanwhile
+  if (file !== gone) return ""; // the user opened something else meanwhile
   dirty = false; // what was typed into a deleted file is not saved back
   if (next !== null) show(main!, next);
   else show("", "");
   showDiagnostics();
-  status(`The sync deleted ${gone}${next !== null ? `; showing ${main}` : ""}`, true);
+  return `The sync deleted ${gone}${next !== null ? `; showing ${main}` : ""}`;
+}
+
+/** After git rewrote files (a merge, an undone one): the open file as it is on disk now, the files it brought or
+ * took away, and what happens to an open file that is gone. If the user typed meanwhile, the next save asks which
+ * version of the open file to keep. Says what it did to the open file, or nothing. */
+async function afterGit(p: Project) {
+  await fromDisk();
+  index = null; // their labels and keys
+  const now = await invoke<{ files: string[] }>("list_tex", { path: p.path }).catch(() => null);
+  if (!now || !isOpen(p)) return "";
+  if (String(now.files) !== String(texFiles)) (buildTree((texFiles = now.files)), markActive());
+  return closeIfGone(now.files);
 }
 
 /** The message a sync commits with when the user wrote none: made from what changed since the commit `head`. */
@@ -2521,7 +2545,8 @@ async function autoMessage(p: Project, head: string) {
 }
 
 /** Sync: saves, commits what changed (with `message`, or one made from the changes), merges what the co-authors
- * pushed, pushes. The backend runs the git steps in one go; here are the save before and the reload after. */
+ * pushed, pushes. The backend does it in three steps: the editor is held only for the middle one, which rewrites
+ * files; the wait for the server, before and after it, leaves it free. */
 // shortcut: the autosave is not held back while git merges. A save that lands before the merge makes git refuse
 // it ("Sync again"), one that lands after it meets the disk guard; hold saves for the merge itself if the gap
 // between that guard's check and its write ever bites
@@ -2531,17 +2556,31 @@ async function sync(message?: string) {
   syncing = true;
   syncBtn.disabled = gitChip.disabled = true;
   status("Syncing…");
-  let ran = false; // git was reached, so files on disk may have changed
-  let conflict = ""; // the files of a merge that stopped, as the backend lists them
+  const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of((locked = on))) });
+  const step = (action: string, done: string) => invoke<string>("git_run", { path: p.path, action, message, done });
   let said = ""; // what the sync did, shown again when the build after it has nothing to say
   try {
     await save();
-    view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(true)) }); // until the merged files are read back
     await fetching;
     const s = await invoke<GitState>("git_state", { path: p.path });
     if (!message?.trim() && s.changed && !s.merging) message = await autoMessage(p, s.head);
-    ran = true;
-    status((said = await invoke<string>("git_run", { path: p.path, action: "sync", message })));
+    let done = await step("sync-fetch", "");
+    // the merge rewrites files, and typing then would be saved over their merged text: held until they are read back
+    hold(true);
+    const merged = await save()
+      .then(() => step("sync-merge", done)) // commits first what was typed while the server answered
+      .then((d) => ({ d }), (e) => ({ e }));
+    let note = "";
+    try {
+      if (isOpen(p)) note = await afterGit(p);
+    } finally {
+      hold(false);
+    }
+    if ("e" in merged) throw merged.e;
+    done = merged.d;
+    said = await step("sync-push", done);
+    if (note) said += `. ${note}`;
+    status(said, !!note);
   } catch (e) {
     const err = String(e);
     if (err.startsWith("AUTH_REQUIRED:")) {
@@ -2551,29 +2590,23 @@ async function sync(message?: string) {
       $("gitgroup").hidden = true;
       $("gtokform").hidden = false;
       $("gtok").focus();
-      status(why === "rejected" ? "Not synced: the server rejected the saved token" : "Not synced: the server wants a token", true);
-    } else if (err.startsWith("CONFLICT:")) conflict = err.slice("CONFLICT:".length);
-    else status(err, true);
+      status(
+        why === "rejected"
+          ? "Not synced: the server rejected the saved token"
+          : why === "forbidden"
+            ? "Not synced: the server refused access (403). The project may be read-only for you, or the token may not be allowed to write"
+            : "Not synced: the server wants a token",
+        true,
+      );
+    } else if (err.startsWith("CONFLICT:")) {
+      if (isOpen(p)) await showConflict(err.slice("CONFLICT:".length)).catch(fail);
+    } else status(err, true);
   } finally {
-    if (ran && p === project) {
-      // the merge rewrote files on disk (maybe with conflict marks): show what is there now, and the files it
-      // brought. If the user typed meanwhile, the next save asks which version of the open file to keep.
-      await fromDisk();
-      const now = await invoke<{ files: string[] }>("list_tex", { path: p.path }).catch(() => null);
-      if (now && p === project && String(now.files) !== String(texFiles)) (buildTree((texFiles = now.files)), markActive());
-      index = null; // their labels and keys
-      if (now && p === project) await closeIfGone(now.files);
-      if (conflict && p === project) await showConflict(conflict).catch(fail);
-    }
     syncing = false;
-    view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(false)) });
     syncBtn.disabled = false;
     refreshGit();
     // what the sync brought in is in the PDF at once; when nothing came, the build cache answers without TeX
-    if (said && p === project) // a sync that failed keeps its message on screen; a conflict is not built
-      compile().then(() => {
-        if (p === project && $("status").textContent?.startsWith("Nothing changed")) status(said);
-      }, () => {});
+    if (said && isOpen(p)) compile(false, said).catch(() => {}); // a sync that failed keeps its message on screen; a conflict is not built
   }
 }
 
@@ -2584,14 +2617,24 @@ async function sync(message?: string) {
 async function showConflict(report: string) {
   const [marked, plain = []] = report.split("\n\n").map((l) => l.split("\n").filter(Boolean));
   const parts = ["Conflict, nothing was pushed."];
-  if (marked.length) parts.push(`Edit between <<<<<<< and >>>>>>>, delete those lines, then Sync: ${marked.join(", ")}.`);
+  conflictFiles = new Set(marked);
+  if (marked.length) parts.push(`Choose Keep mine, Keep theirs or Keep both above each conflict (or edit the text and delete the <<<<<<<, ======= and >>>>>>> lines), then Sync: ${marked.join(", ")}.`);
   if (plain.length) parts.push(`Both sides changed ${plain.join(", ")}: Sync ${marked.length ? "" : "again "}keeps what is on your disk now.`);
   status(parts.join(" "), true);
-  const rel = marked.find((f) => texFiles.includes(f));
+  const rel = marked.find((f) => texFiles.includes(f)) ?? marked[0]; // a .gitignore or a .txt is no tree file, and opens all the same
   if (!rel) return;
   await openFile(rel);
   const doc = view.state.doc;
-  for (let n = 1; n <= doc.lines; n++) if (doc.line(n).text.startsWith("<<<<<<< ")) return jump(n);
+  const first = findConflicts(doc.toString())[0];
+  if (first) return jump(doc.lineAt(first.from).number);
+  for (let n = 1; n <= doc.lines; n++) if (doc.line(n).text.startsWith("<<<<<<<")) return jump(n);
+}
+
+let conflictFiles = new Set<string>(); // the files a stopped merge left with marks, as far as the user has not settled them
+/** The open file holds no conflict block any more. */
+function settled() {
+  if (!conflictFiles.delete(file) && !git?.merging) return;
+  status(conflictFiles.size ? `Conflict settled in ${file}. Still to settle: ${[...conflictFiles].join(", ")}` : `Conflict settled in ${file}: you can Sync now`);
 }
 
 const closeTok = () => {
@@ -2620,15 +2663,17 @@ gitChip.onclick = async () => {
   if (s.merging) {
     // the way out of a merge the user does not want to settle: back to their own last commit
     const undo = await confirm("Undo the unfinished merge? Your files go back to how they were before the sync; the co-authors' changes stay on the server for the next sync.", { title: "Unfinished merge", kind: "warning", okLabel: "Undo merge", cancelLabel: "Keep resolving" }).catch(() => false);
-    if (!undo || p !== project) return;
-    await invoke<string>("git_run", { path: p.path, action: "abort" }).then(status, fail);
-    await fromDisk();
+    if (!undo || !isOpen(p)) return;
+    const undone = await invoke<string>("git_run", { path: p.path, action: "abort" }).then((m) => (status(m), true), (e) => (fail(e), false));
+    if (undone) conflictFiles.clear();
+    const note = await afterGit(p).catch(() => ""); // the files the merge had brought are gone again, and the open one may be
+    if (undone && note) status(note, true);
     return refreshGit();
   }
   gitChip.disabled = true; // until the next state is painted
   await save().catch(fail);
   const [subject, ...rest] = (await autoMessage(p, s.head)).split("\n");
-  if (p !== project) return;
+  if (!isOpen(p)) return;
   autoBody = rest.length ? `\n${rest.join("\n")}` : "";
   cmsg.value = subject;
   $("gitgroup").hidden = true;

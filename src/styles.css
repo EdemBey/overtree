@@ -423,3 +423,19 @@ input.addtag:focus { border-style: solid; }
 /* the source line a double-click in the PDF lands on */
 .cm-line.cm-flash { animation: lineflash 1.3s ease-out; }
 @keyframes lineflash { 0%, 35% { background: color-mix(in srgb, var(--accent) 30%, transparent); } 100% { background: transparent; } }
+
+/* ---- a merge conflict in the editor: buttons above the block, the marks said in words, the words that differ lit ---- */
+#editor .cm-cf-bar { display: flex; align-items: center; gap: var(--s2); margin: var(--s2) 0 0; padding: 3px var(--s2); border: 1px solid var(--danger); border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--danger) 10%, var(--surface)); font: 12px/1.4 var(--font); }
+#editor .cm-cf-title { margin-right: auto; color: var(--danger); font-weight: 600; }
+#editor .cm-cf-btn { height: 22px; padding: 0 var(--s2); font-size: 12px; }
+#editor .cm-cf-line { border-left: 3px solid transparent; }
+#editor .cm-cf-line.cm-cf-mine { border-left-color: var(--accent); background: var(--accent-soft); }
+#editor .cm-cf-line.cm-cf-theirs { border-left-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+#editor .cm-cf-line.cm-cf-start, #editor .cm-cf-line.cm-cf-sep, #editor .cm-cf-line.cm-cf-base, #editor .cm-cf-line.cm-cf-end { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); font: 11px/1.8 var(--font); font-weight: 600; letter-spacing: 0.03em; }
+#editor .cm-cf-start { border-top: 1px solid var(--danger); }
+#editor .cm-cf-end { border-bottom: 1px solid var(--danger); }
+#editor .cm-cf-start .cm-cf-label { color: var(--accent-fg); }
+#editor .cm-cf-sep .cm-cf-label { color: var(--ok); }
+#editor .cm-cf-end .cm-cf-label, #editor .cm-cf-base .cm-cf-label { color: var(--muted); font-weight: 400; }
+#editor .cm-cf-mine .cm-cf-diff { background: color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 2px; }
+#editor .cm-cf-theirs .cm-cf-diff { background: color-mix(in srgb, var(--ok) 38%, transparent); border-radius: 2px; }
