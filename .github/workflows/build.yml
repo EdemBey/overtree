@@ -3,8 +3,9 @@
 # Pushing a tag `v*` also creates a DRAFT GitHub Release holding them; nothing is published until you do it.
 #
 # No code signing, on purpose:
-#  - macOS: the app is unsigned and not notarized, so Gatekeeper refuses a double click.
-#    Right-click the app -> Open (once), or run `xattr -dr com.apple.quarantine /Applications/overtree.app`.
+#  - macOS: the app is only ad-hoc signed (signingIdentity "-") and not notarized; without even that,
+#    Apple silicon calls a downloaded app "damaged". Gatekeeper still refuses the first open:
+#    System Settings -> Privacy & Security -> Open Anyway, or `xattr -dr com.apple.quarantine /Applications/overtree.app`.
 #  - Windows: SmartScreen warns about an unknown publisher ("More info" -> "Run anyway").
 name: build
 
@@ -22,21 +23,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Apple silicon runners are short (GitHub: "capacity constraints"; jobs waited 15 min and were cancelled),
-  # so pull requests build the other three only; manual runs and tags build all four.
+  # GitHub's Apple silicon runners are short (jobs waited 15 min and were cancelled), so the Apple silicon build runs on
+  # a self-hosted Mac (labels self-hosted, macOS, ARM64), started by hand as a one-job `--ephemeral` runner for a release.
+  # Pull requests never get it: in a public repo a PR could change this file and run its code on that Mac.
+  # So pull requests build the other three; manual runs and tags build all four and wait until that runner is up.
   plan:
     runs-on: ubuntu-22.04
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      smoke: ${{ steps.m.outputs.smoke }}
     steps:
       - id: m
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          arm='{"name":"macos-arm64","os":"macos-15","args":"--target aarch64-apple-darwin","rust-target":"aarch64-apple-darwin"}'
+          arm='{"name":"macos-arm64","os":["self-hosted","macOS","ARM64"],"args":"--target aarch64-apple-darwin","rust-target":"aarch64-apple-darwin"}'
           # a native Intel build: cross-compiling from Apple silicon can't find OpenSSL for libssh2
           rest='{"name":"macos-x64","os":"macos-15-intel","args":"--target x86_64-apple-darwin","rust-target":"x86_64-apple-darwin"},{"name":"linux-x64","os":"ubuntu-22.04","args":"","rust-target":""},{"name":"windows-x64","os":"windows-latest","args":"","rust-target":""}'
           if [ "$EVENT" = pull_request ]; then echo "matrix=[$rest]"; else echo "matrix=[$arm,$rest]"; fi >> "$GITHUB_OUTPUT"
+          echo "smoke=[$rest]" >> "$GITHUB_OUTPUT" # never install and start the app on the self-hosted Mac: it is someone's own machine
 
   build:
     needs: plan
@@ -47,7 +52,7 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false # the write token is for the release upload only, not left in .git/config
 
@@ -57,7 +62,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -80,11 +85,11 @@ jobs:
           # an empty tagName means: build only, no release
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: overtree ${{ github.ref_name }}
-          releaseBody: Unsigned builds. macOS - right-click the app, Open. Windows - More info, Run anyway.
+          releaseBody: Not notarized or signed with a paid certificate. macOS - open the app once, then System Settings, Privacy & Security, Open Anyway (or run xattr -dr com.apple.quarantine /Applications/overtree.app). Windows - More info, Run anyway.
           releaseDraft: true
           args: ${{ matrix.args }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: overtree-${{ matrix.name }}
           if-no-files-found: error
@@ -94,3 +99,104 @@ jobs:
             src-tauri/target/**/release/bundle/appimage/*.AppImage
             src-tauri/target/**/release/bundle/msi/*.msi
             src-tauri/target/**/release/bundle/nsis/*.exe
+
+  # Installs each build on a clean runner, starts it, and checks it is still running 20 s later.
+  # A screenshot of the window is kept as an artifact (overtree-smoke-*) to see that the UI drew.
+  smoke:
+    needs: [plan, build]
+    if: ${{ !cancelled() }} # one platform's build failing (or never getting a runner) must not skip the others' check
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.smoke) }}
+    name: smoke ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: overtree-${{ matrix.name }}
+          path: dist
+
+      - name: macOS - signature, install, start
+        if: runner.os == 'macOS'
+        run: |
+          set -x
+          dmg=$(find dist -name '*.dmg' | head -1)
+          hdiutil attach -nobrowse -mountpoint /tmp/ot "$dmg"
+          cp -R /tmp/ot/overtree.app /Applications/
+          hdiutil detach /tmp/ot
+          # an app whose bundle carries no signature is "damaged" on Apple silicon
+          codesign --verify --deep --strict --verbose=2 /Applications/overtree.app
+          codesign -dv /Applications/overtree.app 2>&1 | grep -E 'Signature|Identifier|Format'
+          open /Applications/overtree.app
+          sleep 20
+          pgrep -x overtree
+          screencapture -x shot.png || true # may hold only the wallpaper (screen-recording permission)
+
+      - name: Linux - .deb and AppImage, start
+        if: runner.os == 'Linux'
+        run: |
+          set -x
+          sudo apt-get update
+          sudo apt-get install -y xvfb x11-utils imagemagick "./$(find dist -name '*.deb' | head -1)"
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1400x900x24 &
+          sleep 2
+          overtree & sleep 20
+          pgrep -x overtree
+          xwininfo -root -tree | grep -i overtree || true
+          import -window root shot.png
+          pkill -x overtree; sleep 2
+          # Xvfb has no GPU: the same start without WebKit's GL compositing, to tell a CI-only black window from a real one
+          WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 overtree & sleep 20
+          pgrep -x overtree
+          import -window root shot-nocompositing.png
+          pkill -x overtree; sleep 2
+          appimage=$(find dist -name '*.AppImage' | head -1)
+          chmod +x "$appimage"
+          APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" & sleep 20
+          pgrep -x overtree
+          import -window root shot-appimage.png
+
+      - name: Windows - installers, start
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          function Shot($name) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD\$name")
+          }
+          # the MSI first, on a clean machine: after the NSIS install it found nothing to do
+          $msi = Get-ChildItem dist -Recurse -Filter *.msi | Select-Object -First 1
+          $p = Start-Process msiexec -ArgumentList '/i', $msi.FullName, '/qn', '/l*v', 'msi.log' -Wait -PassThru
+          Select-String msi.log -Pattern 'INSTALLDIR|Product: |Installation success|already installed|Return value 3' | Select-Object -First 20 | ForEach-Object Line
+          if ($p.ExitCode -ne 0) { throw "msi install failed: $($p.ExitCode)" }
+          $m = Get-ChildItem "$env:ProgramFiles", "${env:ProgramFiles(x86)}", "$env:LOCALAPPDATA" -Recurse -Filter overtree.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $m) { throw "the MSI installed no overtree.exe" }
+          $m.FullName
+          Start-Process $m.FullName
+          Start-Sleep 20
+          Get-Process overtree
+          Shot shot-msi.png
+          Stop-Process -Name overtree; Start-Sleep 2
+
+          $exe = Get-ChildItem dist -Recurse -Filter *-setup.exe | Select-Object -First 1
+          Start-Process $exe.FullName -ArgumentList '/S' -Wait
+          $app = "$env:LOCALAPPDATA\overtree\overtree.exe" # NSIS installs per user
+          if (-not (Test-Path $app)) { throw "the setup.exe installed no $app" }
+          Start-Process $app
+          Start-Sleep 20
+          Get-Process overtree
+          Shot shot.png
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: overtree-smoke-${{ matrix.name }}
+          path: shot*.png
+          if-no-files-found: warn
