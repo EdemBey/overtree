@@ -1532,7 +1532,7 @@ fn sync_step(path: &Path, message: &str, step: &str, mut done: Vec<String>) -> R
 
 /// A new file Sync refuses to publish: keys and secrets, and what a TeX run in a terminal leaves beside the source.
 /// `file` is relative to the project `path`: a PDF is TeX's own when a main file of the same name stands beside it.
-fn not_to_publish(path: &Path, file: &str) -> bool {
+fn not_to_publish(file: &str) -> bool {
     let name = Path::new(file).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     name.starts_with(".env")
@@ -1543,8 +1543,8 @@ fn not_to_publish(path: &Path, file: &str) -> bool {
         || name == "tokens.toml"
         || name.ends_with(".synctex.gz")
         || name.ends_with(".run.xml")
+        // no PDF here: a standalone figure's PDF, or a main.pdf kept for a supervisor, is meant to be published
         || ["pem", "key", "p12", "aux", "log", "fls", "fdb_latexmk", "blg", "out", "toc", "lof", "lot", "xdv", "bcf", "nav", "snm", "idx"].contains(&ext)
-        || (ext == "pdf" && fs::read_to_string(path.join(file).with_extension("tex")).is_ok_and(|t| t.contains("\\documentclass")))
 }
 
 /// The first step of a sync, and again at the start of the next: finishes a merge whose marks are gone, or commits
@@ -1559,7 +1559,7 @@ fn commit(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), Stri
     if !nested.is_empty() {
         return Err(format!("these folders hold a git repository of their own, which a sync would publish as an empty pointer: {} (move them out of the project, or list them in .gitignore)", nested.join(", ")));
     }
-    let risky: Vec<&str> = new.split('\0').filter(|f| !f.is_empty() && not_to_publish(path, f)).collect();
+    let risky: Vec<&str> = new.split('\0').filter(|f| !f.is_empty() && not_to_publish(f)).collect();
     if !risky.is_empty() {
         return Err(format!("these new files look private or built, so nothing was published: {} (delete them, or list them in .gitignore)", risky.join(", ")));
     }
@@ -3052,17 +3052,14 @@ mod tests {
 
     #[test]
     fn keeps_private_and_built_files_unpublished() {
-        let d = Tmp::new("private");
-        fs::write(d.0.join("main.tex"), "\\documentclass{article}\n").unwrap();
-        fs::write(d.0.join("intro.tex"), "Intro\n").unwrap();
         for f in [
             ".env", ".env.local", "id_rsa", "keys/id_ed25519.pub", "server.pem", "a.key", "main.aux", "sub/main.log", "main.synctex.gz", ".netrc",
-            "café.aux", "Глава.log", "my \"notes\".key", "main.bcf", "main.run.xml", "slides.nav", "slides.snm", "main.idx", "main.pdf",
+            "café.aux", "Глава.log", "my \"notes\".key", "main.bcf", "main.run.xml", "slides.nav", "slides.snm", "main.idx",
         ] {
-            assert!(not_to_publish(&d.0, f), "{f}");
+            assert!(not_to_publish(f), "{f}");
         }
-        for f in ["main.tex", "refs.bib", "img/fig.pdf", "keyboard.tex", "environment.tex", "log.png", "chapters/out.tex", "intro.pdf", "other.pdf"] {
-            assert!(!not_to_publish(&d.0, f), "{f}");
+        for f in ["main.tex", "refs.bib", "img/fig.pdf", "keyboard.tex", "environment.tex", "log.png", "chapters/out.tex", "intro.pdf", "main.pdf", "fig/plot.pdf"] {
+            assert!(!not_to_publish(f), "{f}");
         }
     }
 

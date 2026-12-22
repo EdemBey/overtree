@@ -2546,7 +2546,7 @@ async function showConflict(report: string) {
   const doc = view.state.doc;
   const first = findConflicts(doc.toString())[0];
   if (first) return jump(doc.lineAt(first.from).number);
-  for (let n = 1; n <= doc.lines; n++) if (doc.line(n).text.startsWith("<<<<<<<")) return jump(n);
+  for (let n = 1; n <= doc.lines; n++) if (/^(<{7}|={7}$|>{7})/.test(doc.line(n).text)) return jump(n); // a mark left alone, ======= too
 }
 
 let conflictFiles = new Set<string>(); // the files a stopped merge left with marks, as far as the user has not settled them

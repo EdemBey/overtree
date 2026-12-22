@@ -57,3 +57,15 @@ test("only the words that differ are marked, on each side", () => {
   const [added] = findConflicts("<<<<<<< HEAD\nOne two three\n=======\nOne two NEW three\n>>>>>>> o\n");
   assert.deepEqual(differing(added).mine, []); // an insertion has no word on the other side to mark
 });
+
+test("a side of one blank line is kept: it is a paragraph break", () => {
+  const text = "a\n<<<<<<< HEAD\n\n=======\nB\n>>>>>>> o\nz\n";
+  const [c] = findConflicts(text);
+  const apply = (how: "mine" | "theirs" | "both") => {
+    const r = replacement(c, how);
+    return text.slice(0, r.from) + r.insert + text.slice(r.to);
+  };
+  assert.equal(apply("mine"), "a\n\nz\n");
+  assert.equal(apply("both"), "a\n\nB\nz\n");
+  assert.equal(apply("theirs"), "a\nB\nz\n");
+});

@@ -4,7 +4,7 @@ import { diffWords, PIECE, type Tok } from "./compare.ts";
 
 /** The lines of one side of a conflict, from the start of the first to the end of the last (no line break
  * after it); `from === to` when the side has no line. */
-export type Side = { from: number; to: number; text: string };
+export type Side = { from: number; to: number; text: string; n: number }; // n: lines; a blank line is one, an empty side none
 /** One of the lines git writes around the sides, as offsets without its line break. `base` is the original,
  * which only a diff3 conflict has. */
 export type Mark = { from: number; to: number; kind: "start" | "base" | "sep" | "end" };
@@ -39,7 +39,7 @@ export function findConflicts(text: string): Conflict[] {
       const side = (a: number, b: number): Side => {
         const lines = open.slice(a, b);
         const from = open[a].from; // an empty side starts where the next mark does
-        return { from, to: lines.length ? lines[lines.length - 1].to : from, text: lines.map((x) => x.text).join("\n") };
+        return { from, to: lines.length ? lines[lines.length - 1].to : from, text: lines.map((x) => x.text).join("\n"), n: lines.length };
       };
       const mark = (i: number, kind: Mark["kind"]): Mark => ({ from: open[i].from, to: open[i].to, kind });
       out.push({
@@ -59,8 +59,9 @@ export function findConflicts(text: string): Conflict[] {
 /** The change that settles `c` as `how`: the block becomes one side, or both (mine, then theirs), marks gone. */
 export function replacement(c: Conflict, how: How): { from: number; to: number; insert: string } {
   const keep = how === "mine" ? [c.mine] : how === "theirs" ? [c.theirs] : [c.mine, c.theirs];
-  const insert = keep.filter((s) => s.to > s.from).map((s) => s.text).join("\n");
-  if (insert) return { from: c.from, to: c.to, insert };
+  const kept = keep.filter((s) => s.n > 0); // a side of one blank line is kept: in LaTeX it is a paragraph break
+  const insert = kept.map((s) => s.text).join("\n");
+  if (kept.length) return { from: c.from, to: c.to, insert };
   // nothing is kept: the block's own line goes with it, and no blank line is left
   return c.eof ? { from: Math.max(0, c.from - 1), to: c.to, insert } : { from: c.from, to: c.to + 1, insert };
 }
