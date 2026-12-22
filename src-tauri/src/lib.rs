@@ -1841,6 +1841,8 @@ fn undo_refused(e: &str) -> String {
 }
 
 /// PATH with the places a GUI app launched from Finder doesn't see (it gets no shell PATH) in front.
+/// Linux and Windows keep the inherited PATH: TeX Live and MiKTeX installers add their bin folders to it,
+/// and `join_paths` uses the platform's own separator (`:` or `;`).
 fn tool_path() -> std::ffi::OsString {
     let extra: &[&str] = if cfg!(target_os = "macos") { &["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"] } else { &[] };
     std::env::join_paths(extra.iter().map(PathBuf::from).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap_or_default()

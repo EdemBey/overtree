@@ -23,10 +23,14 @@ Caveats:
 
 ## Requirements
 
-- macOS, Linux or Windows
-- A TeX distribution with `latexmk` and `synctex` on the PATH: [MacTeX](https://www.tug.org/mactex/) on macOS (or a TeX Live installed outside your home folder), TeX Live on Linux, [MiKTeX](https://miktex.org/) or TeX Live on Windows
-- git (on Windows, with `curl` and `tar`, which Windows 10 and later include)
-- Linux: `unzip` and `libwebkit2gtk-4.1` (the .deb pulls it in)
+On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` on the PATH (the app uses the PATH it is started with).
+
+- **macOS:** [MacTeX](https://www.tug.org/mactex/), or a TeX Live installed outside your home folder.
+- **Linux:** TeX Live from your distribution, with latexmk, plus `unzip` (for Overleaf history) and webkit2gtk 4.1 (the .deb depends on it; the AppImage carries its own).
+  - Debian/Ubuntu: `sudo apt install latexmk texlive-latex-extra texlive-xetex texlive-luatex` (or `texlive-full`); webkit2gtk is `libwebkit2gtk-4.1-0`.
+  - Fedora: `sudo dnf install texlive-latexmk texlive-scheme-medium`; webkit2gtk is `webkit2gtk4.1`.
+- **Windows:** [TeX Live](https://tug.org/texlive/windows.html) or [MiKTeX](https://miktex.org/), with latexmk. MiKTeX's latexmk needs Perl, for example [Strawberry Perl](https://strawberryperl.com/). Windows 10 or later (it includes `curl` and `tar`, which the app calls).
+- The TeX sandbox is macOS-only (see above): on Linux and Windows a co-author's document builds without one, with your user's rights, so open only projects you trust.
 - For Overleaf projects: Overleaf's git integration and a git token (Overleaf → Account settings). *Connect Overleaf* signs in once in an app window, so the app can read Overleaf's history: who edited what, and older versions for Compare.
 
 ## Develop
