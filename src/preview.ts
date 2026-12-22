@@ -88,7 +88,7 @@ function openNote(n: Note, page: HTMLElement) {
   pop.querySelector<HTMLButtonElement>(".ok")!.onclick = () => close(true);
   pop.querySelector<HTMLButtonElement>(".del")!.onclick = () => close(false);
   ta.onkeydown = (e) => {
-    if (e.key === "Escape" || (e.key === "Enter" && e.metaKey)) (e.preventDefault(), e.stopPropagation(), close(true));
+    if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) (e.preventDefault(), e.stopPropagation(), close(true));
   };
   pop.onclick = pop.ondblclick = (e) => e.stopPropagation();
   page.append(pop);
@@ -321,7 +321,7 @@ function openHighlight(h: Highlight, page: HTMLElement) {
   pop.querySelector<HTMLButtonElement>(".ok")!.onclick = () => close(false);
   pop.querySelector<HTMLButtonElement>(".del")!.onclick = () => close(true);
   ta.onkeydown = (e) => {
-    if (e.key === "Escape" || (e.key === "Enter" && e.metaKey)) (e.preventDefault(), e.stopPropagation(), close(false));
+    if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) (e.preventDefault(), e.stopPropagation(), close(false));
   };
   pop.onclick = pop.ondblclick = (e) => e.stopPropagation();
   page.append(pop);
