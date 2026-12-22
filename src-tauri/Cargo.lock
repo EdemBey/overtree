@@ -2049,6 +2049,7 @@ name = "overtree"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "flate2",
  "git2",
  "objc2-foundation",
  "serde",
