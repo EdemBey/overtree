@@ -1638,7 +1638,7 @@ fn prune_builds(path: &Path, spare: &Path, keep: usize) {
         let _ = fs::remove_file(&pdf);
         let sync = synctex_for(&pdf);
         let _ = fs::remove_file(&sync);
-        let _ = fs::remove_file(sync.with_file_name(format!("{}.errors.json", pdf.file_stem().unwrap_or_default().to_string_lossy())));
+        let _ = fs::remove_file(errors_for(&pdf));
     }
 }
 
