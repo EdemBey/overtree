@@ -2219,25 +2219,62 @@ async function showSelection() {
   const r = view.state.selection.main;
   const d = pdfDocs.get(col);
   if (r.empty || !previewPdf || !d || $("pdfpane").classList.contains("folded")) return;
-  const text = sourceText(view.state.sliceDoc(r.from, Math.min(r.to, r.from + 2000)));
-  if (text.replace(/\s/g, "").length < 2) return;
+  // a footnote's words print at the page's foot, not between the words around them: each part is found on its own
+  const parts = printedParts(view.state.sliceDoc(Math.max(0, r.from - 2000), r.from), view.state.sliceDoc(r.from, Math.min(r.to, r.from + 2000)))
+    .map(sourceText)
+    .filter((t) => t.replace(/\s/g, "").length >= 2);
+  if (!parts.length) return;
   const b = (await lineBoxes(previewPdf, file, view.state.doc.lineAt(r.from).number))[0];
   if (!b || run !== selRun) return;
   // its neighbours in the source pick the right one of several equal words (one in a footnote, say)
   const near = (a: number, z: number) => pdfWords(sourceText(dropNotes(view.state.sliceDoc(a, z))));
   const ctx: [string[], string[]] = [near(Math.max(0, r.from - 800), r.from).slice(-CTX), near(r.to, r.to + 800).slice(0, CTX)];
-  const hit = locate(await pageTexts(d.doc), text, b.page, b.y, glyph, ctx);
+  const pages = await pageTexts(d.doc);
   if (run !== selRun) return;
-  const page = col.querySelector<HTMLElement>(`.page[data-page="${hit?.page ?? b.page}"]`);
-  if (!page) return;
-  const marks = (hit ? lines(hit.boxes) : [b]).map((x) => {
-    const m = el("div", "selmark");
-    Object.assign(m.style, at(x));
-    page.append(m);
-    return m;
+  const hits = parts.map((t) => locate(pages, t, b.page, b.y, glyph, ctx)).filter((h) => h !== null);
+  const marks = (hits.length ? hits.map((h) => [h.page, lines(h.boxes)] as const) : [[b.page, [b]] as const]).flatMap(([n, boxes]) => {
+    const page = col.querySelector<HTMLElement>(`.page[data-page="${n}"]`);
+    return page
+      ? boxes.map((x) => {
+          const m = el("div", "selmark");
+          Object.assign(m.style, at(x));
+          page.append(m);
+          return m;
+        })
+      : [];
   });
+  if (!marks.length) return;
   const [c, m] = [col.getBoundingClientRect(), marks[0].getBoundingClientRect()];
   if (m.top < c.top || m.bottom > c.bottom) marks[0].scrollIntoView({ block: "center" }); // only when it is out of view
+}
+const NOTE = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/y;
+/** Splits `sel` into the stretches that print together: the running text, and each footnote's words (a selection may
+ * start inside one, which `before`, the source just before it, tells). */
+function printedParts(before: string, sel: string): string[] {
+  const scan = (t: string, from: { note: boolean; depth: number }, main: string[], notes: string[]) => {
+    let { note, depth } = from;
+    let cur = "";
+    for (let i = 0; i < t.length; i++) {
+      const esc = t[i - 1] === "\\";
+      if (!note) {
+        NOTE.lastIndex = i;
+        const m = NOTE.exec(t);
+        if (m) {
+          [note, depth, i] = [true, 1, i + m[0].length - 1];
+          continue;
+        }
+        main.push(t[i]);
+      } else if (t[i] === "{" && !esc) (depth++, (cur += t[i]));
+      else if (t[i] === "}" && !esc && --depth === 0) (notes.push(cur), (cur = ""), (note = false));
+      else cur += t[i];
+    }
+    if (cur) notes.push(cur);
+    return { note, depth };
+  };
+  const state = scan(before, { note: false, depth: 0 }, [], []);
+  const [main, notes]: [string[], string[]] = [[], []];
+  scan(sel, state, main, notes);
+  return [main.join(""), ...notes];
 }
 /** Drops whole \\footnote{…} (and \\marginpar, \\thanks) groups: they print elsewhere, not beside the words around them. */
 function dropNotes(t: string) {
