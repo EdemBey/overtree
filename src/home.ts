@@ -5,7 +5,8 @@ import { parseCollapsed, sections } from "./groups";
 import type { Check, Overview, Project } from "./types";
 import { $, el, oops, say, tilde } from "./util";
 import { drawGraph } from "./graph";
-import { enterCompare, openProject, project, readOverleafHistory } from "./main";
+import { openProject, project } from "./editor";
+import { enterCompare, readOverleafHistory } from "./main";
 
 let parent = localStorage.getItem("parent"); // the folder the last clone went into
 /** The folder button of the clone bar names the folder itself: a long path by its last two folders, which are

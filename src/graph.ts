@@ -3,7 +3,7 @@ import cytoscape from "cytoscape";
 import type { Project } from "./types";
 import { $, dark, oops } from "./util";
 import { fold, refresh, setFilter, tagFilter } from "./home";
-import { openProject } from "./main";
+import { openProject } from "./editor";
 
 let graph: cytoscape.Core | null = null;
 /**
