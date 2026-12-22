@@ -1967,6 +1967,25 @@ fn open_release(url: String) -> Result<(), String> {
         return Err("only overtree's release pages can be opened from here".into());
     }
     let url = url::Url::parse(&url).map_err(|e| e.to_string())?.to_string(); // the form that was checked, not the raw text
+    open_in_browser(&url)
+}
+
+/// Where a git token for `host` is made. Fixed pages only: the host comes from a server's error, so it never builds a URL.
+fn token_page(host: &str) -> &'static str {
+    match host {
+        "www.overleaf.com" | "git.overleaf.com" | "overleaf.com" => "https://www.overleaf.com/user/settings",
+        "github.com" => "https://github.com/settings/personal-access-tokens/new",
+        "gitlab.com" => "https://gitlab.com/-/user_settings/personal_access_tokens",
+        _ => "https://github.com/EdemBey/overtree#signing-in",
+    }
+}
+
+#[tauri::command]
+fn open_token_page(host: String) -> Result<(), String> {
+    open_in_browser(token_page(&host))
+}
+
+fn open_in_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut c = Command::new("open");
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -1977,7 +1996,7 @@ fn open_release(url: String) -> Result<(), String> {
         c.arg("url.dll,FileProtocolHandler");
         c
     };
-    c.arg(&url).spawn().map(drop).map_err(|e| format!("cannot open the browser: {e}"))
+    c.arg(url).spawn().map(drop).map_err(|e| format!("cannot open the browser: {e}"))
 }
 
 /// PATH with the places a GUI app launched from Finder doesn't see (it gets no shell PATH) in front.
@@ -3072,6 +3091,7 @@ pub fn run() {
             forget_git_tokens,
             check_update,
             open_release,
+            open_token_page,
             overleaf_versions,
             overleaf_version_commit
         ])
@@ -3106,6 +3126,14 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn token_pages_are_fixed() {
+        assert_eq!(token_page("git.overleaf.com"), "https://www.overleaf.com/user/settings");
+        assert_eq!(token_page("github.com"), "https://github.com/settings/personal-access-tokens/new");
+        // an unknown or hostile host never turns into a URL of its own
+        assert_eq!(token_page("evil.example/x?y"), "https://github.com/EdemBey/overtree#signing-in");
     }
 
     #[test]

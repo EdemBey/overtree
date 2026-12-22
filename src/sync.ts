@@ -245,6 +245,7 @@ const closeTok = () => {
   $<HTMLInputElement>("gtok").value = "";
 };
 $("gtokcancel").onclick = closeTok;
+$("gtokhelp").onclick = () => invoke("open_token_page", { host: $("gtok").dataset.host }).catch(fail);
 $("gtokform").onsubmit = async (e) => {
   e.preventDefault();
   try {
