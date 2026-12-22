@@ -1646,6 +1646,41 @@ async fn git_run(path: PathBuf, action: String, message: Option<String>, done: O
     .map_err(|e| e.to_string())?
 }
 
+/// Makes the project's files (or only `file`) what they were in commit `rev`, in the working tree and the index
+/// only: no branch moves, nothing is pushed. What was there is first committed locally as `before`, by the same
+/// `commit` a sync starts with (so a private-looking file stops it), which makes the restore itself undoable.
+/// Files tracked now and missing in `rev` are removed; untracked files, `.cache/`, `builds/`, `.overtree/` stay.
+fn restore(path: &Path, rev: &str, file: Option<&str>, before: &str) -> Result<(), String> {
+    if rev.starts_with('-') {
+        return Err("bad version".into());
+    }
+    let sha = run_git(git(path).args(["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])).map_err(|_| "That version is not in this project's history")?;
+    if merging(path) {
+        return Err("Finish or undo the unfinished merge first".into());
+    }
+    if let Some(f) = file {
+        inside(path, f)?;
+    }
+    let untracked = run_git(git(path).args(["ls-files", "--others", "--exclude-standard", "-z"]))?;
+    commit(path, before, &mut Vec::new()).map_err(|e| format!("Nothing was restored: {}", brief(&e)))?;
+    let mut args: Vec<String> = ["restore".into(), format!("--source={sha}"), "--staged".into(), "--worktree".into(), "--".into()].to_vec();
+    match file {
+        Some(f) => args.push(format!(":(literal){f}")),
+        None => {
+            args.push(".".into());
+            // a new file that the safety commit just took in is still the user's own: it stays where it is
+            args.extend(untracked.split('\0').filter(|f| !f.is_empty()).map(|f| format!(":(exclude,literal){f}")));
+            args.extend([".cache", "builds", ".overtree"].map(|d| format!(":(exclude,literal){d}")));
+        }
+    }
+    run_git(git(path).args(&args)).map(drop).map_err(|e| brief(&e))
+}
+
+#[tauri::command]
+async fn restore_version(path: PathBuf, rev: String, file: Option<String>, before: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || restore(&path, &rev, file.as_deref(), &before)).await.map_err(|e| e.to_string())?
+}
+
 /// Why `git merge --abort` could not go back. A file the merge had settled, which the user then typed in, stops it
 /// with "error: Entry 'other.tex' not uptodate. Cannot merge."
 fn undo_refused(e: &str) -> String {
@@ -2710,6 +2745,7 @@ pub fn run() {
             synctex_edit,
             git_state,
             git_run,
+            restore_version,
             set_tags,
             overview,
             check_project,
@@ -3215,6 +3251,90 @@ mod tests {
         assert_eq!(sync(&them, "").unwrap(), "Got 2 commits from the server");
         fs::write(them.join("main.tex"), "one\ntwo\n").unwrap();
         assert_eq!(sync(&them, " ").unwrap(), "Committed “Update” · pushed");
+    }
+
+    /// Three commits in `me`: v1 (main.tex "one", old.tex), v2 (main.tex "two", old.tex removed, new.tex added),
+    /// then an uncommitted edit, an untracked file and an ignored one. Returns v1's id.
+    fn restore_setup(me: &Path) -> String {
+        fs::write(me.join("old.tex"), "old\n").unwrap();
+        fs::write(me.join("main.tex"), "one\n").unwrap();
+        g(me, &["add", "-A"]);
+        g(me, &["commit", "-q", "-m", "v1"]);
+        let v1 = g(me, &["rev-parse", "HEAD"]);
+        fs::remove_file(me.join("old.tex")).unwrap();
+        fs::write(me.join("main.tex"), "two\n").unwrap();
+        fs::write(me.join("new.tex"), "new\n").unwrap();
+        g(me, &["add", "-A"]);
+        g(me, &["commit", "-q", "-m", "v2"]);
+        fs::write(me.join("main.tex"), "three, not committed\n").unwrap();
+        fs::write(me.join("loose.tex"), "untracked\n").unwrap();
+        fs::create_dir_all(me.join(".cache")).unwrap();
+        fs::write(me.join(".cache/x"), "cache\n").unwrap();
+        prepare_cache(me).unwrap();
+        v1
+    }
+
+    #[test]
+    fn restore_brings_back_a_version_and_keeps_what_was_there() {
+        let (_d, me, _) = server_and_clones("restore");
+        let v1 = restore_setup(&me);
+        restore(&me, &v1, None, "Before restoring v1").unwrap();
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(me.join("old.tex")).unwrap(), "old\n"); // gone since, back again
+        assert!(!me.join("new.tex").exists()); // newer than the version: removed
+        assert!(me.join("loose.tex").exists() && me.join(".cache/x").exists()); // untracked and ours: left alone
+        // the safety commit holds the text as it was, and is the only new commit: nothing pushed, nothing rewritten
+        assert_eq!(g(&me, &["log", "-1", "--format=%s"]), "Before restoring v1");
+        assert_eq!(g(&me, &["show", "HEAD:main.tex"]), "three, not committed");
+        assert_eq!(g(&me, &["rev-list", "--count", "origin/main..HEAD"]), "3"); // v1, v2 and the safety commit
+        assert_eq!(g(&me, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+        // an ordinary change now: the next sync commits it, and one more restore undoes this one
+        let st = git_state(me.clone()).unwrap();
+        assert!(st.changed > 0 && !st.merging);
+        let safety = g(&me, &["rev-parse", "HEAD"]);
+        restore(&me, &safety, None, "Before restoring the safety commit").unwrap();
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "three, not committed\n");
+        assert!(me.join("new.tex").exists() && !me.join("old.tex").exists());
+        assert!(sync(&me, "Restore").is_ok());
+    }
+
+    #[test]
+    fn restore_of_one_file_touches_only_that_file() {
+        let (_d, me, _) = server_and_clones("restore-one");
+        let v1 = restore_setup(&me);
+        restore(&me, &v1, Some("main.tex"), "Before restoring main.tex").unwrap();
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one\n");
+        assert!(!me.join("old.tex").exists() && me.join("new.tex").exists() && me.join("loose.tex").exists());
+        assert_eq!(g(&me, &["show", "HEAD:main.tex"]), "three, not committed");
+        // a file the version did not have is removed; a path out of the project is refused
+        restore(&me, &v1, Some("new.tex"), "Before restoring new.tex").unwrap();
+        assert!(!me.join("new.tex").exists());
+        assert!(restore(&me, &v1, Some("../x"), "x").is_err());
+    }
+
+    #[test]
+    fn restore_is_refused_for_a_bad_version_a_merge_or_a_private_file() {
+        let (_d, me, them) = server_and_clones("restore-refused");
+        let v1 = restore_setup(&me);
+        for bad in ["nonsense", "--help", "", "refs/heads/nope"] {
+            assert!(restore(&me, bad, None, "x").is_err(), "{bad:?}");
+        }
+        // a blob is no commit
+        assert!(restore(&me, "HEAD:main.tex", None, "x").is_err());
+        // a private-looking new file: the safety commit is refused, and so nothing is restored
+        fs::write(me.join(".env"), "SECRET=1\n").unwrap();
+        let e = restore(&me, &v1, None, "x").unwrap_err();
+        assert!(e.starts_with("Nothing was restored") && e.contains(".env"), "{e}");
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "three, not committed\n");
+        fs::remove_file(me.join(".env")).unwrap();
+        // an unfinished merge
+        fs::write(them.join("main.tex"), "one\ntheirs\n").unwrap();
+        sync(&them, "theirs").unwrap();
+        fs::write(me.join("main.tex"), "one\nmine\n").unwrap();
+        assert_eq!(sync(&me, "mine").unwrap_err(), "CONFLICT:main.tex");
+        let text = fs::read_to_string(me.join("main.tex")).unwrap();
+        assert_eq!(restore(&me, &v1, None, "x").unwrap_err(), "Finish or undo the unfinished merge first");
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), text);
     }
 
     #[test]
