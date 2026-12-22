@@ -168,7 +168,7 @@ input.addtag:focus { border-style: solid; }
 .bar > .group.end { margin-left: auto; border-left: 0; }
 .bar label { display: flex; gap: 6px; align-items: center; min-width: 0; color: var(--muted); }
 .bar > #pname { flex: 0 100 auto; min-width: 8ch; overflow: hidden; text-overflow: ellipsis; } /* 100: it gives way long before a form or a menu does */
-#gtokform label, #gtok { flex: 1; }
+#gtok { flex: 1; min-width: 12ch; }
 #va, #vb { max-width: 22vw; }
 /* compare is a mode: the toolbar is tinted and trades its file and Compile controls for the two versions */
 #work.comparing .bar { background: linear-gradient(var(--accent-soft), var(--accent-soft)); }

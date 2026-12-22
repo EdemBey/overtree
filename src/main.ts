@@ -2542,7 +2542,8 @@ async function sync(message?: string) {
     const err = String(e);
     if (err.startsWith("AUTH_REQUIRED:")) {
       const [host, why] = err.slice("AUTH_REQUIRED:".length).split(":");
-      $("gtokhost").textContent = host;
+      // the field names its host itself: a label beside it left the field 70 px wide in a 1000 pt window
+      Object.assign($<HTMLInputElement>("gtok"), { placeholder: `Token for ${host}`, title: `Token for ${host}` }).dataset.host = host;
       $("gitgroup").hidden = true;
       $("gtokform").hidden = false;
       $("gtok").focus();
@@ -2592,7 +2593,7 @@ $("gtokcancel").onclick = closeTok;
 $("gtokform").onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await invoke("set_token", { host: $("gtokhost").textContent, token: $<HTMLInputElement>("gtok").value });
+    await invoke("set_token", { host: $("gtok").dataset.host, token: $<HTMLInputElement>("gtok").value });
   } catch (err) {
     return fail(err); // e.g. a broken tokens.toml: retrying would only hide this message
   }
