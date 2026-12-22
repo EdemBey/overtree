@@ -13,7 +13,8 @@ import { conflictCount, conflictField } from "./conflictView";
 import type { Build, Highlight, Note, Project, TexError } from "./types";
 import { $, dark, el, fail, oops, say, status } from "./util";
 import { home, refresh } from "./home";
-import { armAuto, autoBox, autoKey, closeFinds, cmpRun, drawNotes, editSplit, findInPdf, reanchor, refreshGit, renderMenu, renderPdf, selectionMoved, setCmpRun, setConflictFiles, setGit, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf, setRetryAt, setShown, setSyncFails, setTouched, setTypedAt, settled, showCompare } from "./main";
+import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
+import { armAuto, autoBox, autoKey, closeFinds, drawNotes, editSplit, findInPdf, reanchor, refreshGit, renderMenu, renderPdf, selectionMoved, setConflictFiles, setGit, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./main";
 
 // ---- editor + compile ----
 export let project: Project | null = null;
