@@ -5,7 +5,8 @@ import type { Build, Commit, GitState } from "./types";
 import { $, el, fail, status } from "./util";
 import { buildWork, engineSel, openFile, plural, project, save, view } from "./editor";
 import { type Deco, at, glyph, refitPdfs, renderPdf } from "./pdf";
-import { cmpSplit, restoreVersion } from "./main";
+import { restoreVersion } from "./sync";
+import { cmpSplit } from "./main";
 
 type OlVersion = { v: number; time: number; authors: string[] };
 let olVersions = new Map<string, OlVersion>();
