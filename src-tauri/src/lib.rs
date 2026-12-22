@@ -1616,33 +1616,24 @@ fn run_limited(mut c: Command, limit: std::time::Duration) -> std::io::Result<(s
     out.map(|o| (o, killed))
 }
 
-/// Folders TeX may write to besides the project: its caches (luaotfload's font index, generated
-/// fonts), found once through kpsewhich.
-fn tex_caches() -> &'static Vec<PathBuf> {
-    static CACHES: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
-    CACHES.get_or_init(|| {
-        let mut v = vec![];
-        for var in ["TEXMFVAR", "TEXMFCONFIG"] {
-            if let Ok(o) = cmd("kpsewhich").args(["-var-value", var]).output() {
-                v.extend(String::from_utf8_lossy(&o.stdout).trim().split(':').filter(|p| p.starts_with('/')).map(PathBuf::from));
-            }
-        }
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            v.push(home.join("Library/texlive"));
-            for e in fs::read_dir(&home).into_iter().flatten().flatten() {
-                if e.file_name().to_string_lossy().starts_with(".texlive") {
-                    v.push(e.path());
-                }
-            }
-        }
-        v
-    })
+/// The one folder besides the project and its build folder that TeX may write to: its font cache,
+/// generated fonts and temp files. In the app's cache folder, so no other TeX run ever reads them.
+fn tex_home() -> PathBuf {
+    let own = directories::ProjectDirs::from("dev", "overtree", "overtree").map(|d| d.cache_dir().join("tex")).unwrap_or_else(|| std::env::temp_dir().join("overtree-tex"));
+    for d in ["tmp", "texmf-var/fonts"] {
+        let _ = fs::create_dir_all(own.join(d));
+    }
+    own
 }
 
-/// A TeX program that cannot use the network, write outside the project (or into its `.git`), the
-/// build folder, TeX's caches and the temp folders, or read the app's settings (tokens, cookie):
-/// a document runs code (LuaTeX) and a fetched version is built before anyone has read it.
+/// A TeX program that cannot use the network, start other programs or open apps, write outside the
+/// project (any `.git` in it stays closed), the build folder and the app's own TeX folder, or read
+/// the home folder (tokens, cloud keys, other projects) beyond what TeX itself needs: a document
+/// runs code (LuaTeX) and a fetched version is built before anyone has read it. TeX's font cache and
+/// temp files go to that app folder, so nothing a document leaves there is read by a TeX run outside.
 /// macOS `sandbox-exec`; without it TeX runs unsandboxed, said on stderr.
+/// shortcut: a TeX Live installed under the home folder (`~/texlive`) is unreadable, and a project may
+/// not input a file from outside its own folder; allow the folder in `readable` if that ever matters.
 fn tex_cmd(program: &str, project: &Path, outdir: &Path) -> Command {
     let sandbox = Path::new("/usr/bin/sandbox-exec");
     if !sandbox.exists() {
@@ -1650,27 +1641,29 @@ fn tex_cmd(program: &str, project: &Path, outdir: &Path) -> Command {
         return cmd(program);
     }
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()); // the sandbox sees /private/var, not /var
-    let mut writable = vec![real(project), real(outdir), real(&std::env::temp_dir()), PathBuf::from("/private/tmp"), PathBuf::from("/dev")];
-    writable.extend(tex_caches().iter().map(|p| real(p)));
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    let own = real(&tex_home());
+    let writable = [real(project), real(outdir), own.clone(), PathBuf::from("/dev")];
+    let mut readable = vec![real(project), real(outdir), own.clone()];
+    readable.extend(["Library/texlive", "Library/texmf", "texmf", "Library/Fonts"].iter().map(|d| real(&home.join(d))));
     // paths go in as -D parameters, so a quote in a folder name cannot change the profile
-    let mut profile = String::from("(version 1)(allow default)(deny network*)(deny file-write*)");
+    let mut profile = String::from("(version 1)(allow default)(deny network*)(deny lsopen)(deny job-creation)(deny appleevent-send)(deny file-write*)");
     let mut c = Command::new(sandbox);
     for (i, w) in writable.iter().enumerate() {
         profile += &format!("(allow file-write* (subpath (param \"W{i}\")))");
         c.arg(format!("-DW{i}={}", w.display()));
     }
-    profile += "(deny file-write* (subpath (param \"GIT\")))(deny file-read* (subpath (param \"SETTINGS\")))";
-    // web sessions (the Overleaf cookies live in ~/Library/HTTPStorages), browser cookies and SSH keys: TeX needs none
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/nonexistent"));
-    for (i, dir) in ["Library/HTTPStorages", "Library/WebKit", "Library/Cookies", ".ssh"].iter().enumerate() {
-        profile += &format!("(deny file-read* (subpath (param \"R{i}\")))");
-        c.arg(format!("-DR{i}={}", real(&home.join(dir)).display()));
+    profile += "(deny file-write* (regex #\"/\\.git(/|$)\"))(deny file-read* (subpath (param \"HOME\")))(allow file-read-metadata (subpath (param \"HOME\")))";
+    for (i, r) in readable.iter().enumerate() {
+        profile += &format!("(allow file-read* (subpath (param \"R{i}\")))");
+        c.arg(format!("-DR{i}={}", r.display()));
     }
-    c.arg(format!("-DGIT={}", real(project).join(".git").display()));
+    profile += "(deny file-read* (subpath (param \"SETTINGS\")))";
     let settings = config_path().ok().and_then(|p| p.parent().map(real)).unwrap_or_else(|| PathBuf::from("/nonexistent"));
-    c.arg(format!("-DSETTINGS={}", settings.display())).arg("-p").arg(profile).arg(program);
+    c.arg(format!("-DHOME={}", real(&home).display())).arg(format!("-DSETTINGS={}", settings.display())).arg("-p").arg(profile).arg(program);
     // GUI apps launched from Finder don't get the shell PATH
     c.env("PATH", format!("/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:{}", std::env::var("PATH").unwrap_or_default()));
+    c.env("TEXMFCACHE", own.join("texmf-var")).env("VARTEXFONTS", own.join("texmf-var/fonts")).env("TMPDIR", own.join("tmp"));
     c
 }
 
@@ -2839,7 +2832,8 @@ mod tests {
         assert!(!run_limited(Command::new("true"), std::time::Duration::from_secs(30)).unwrap().1);
     }
 
-    /// TeX runs in a sandbox: no network, writes only in the project (not its .git), reads nothing from
+    /// TeX runs in a sandbox: no network, writes only in the project (and not into any `.git`) and the
+    /// app's own TeX folder, reads nothing of the home folder but TeX's own and the project, nothing of
     /// the app's settings. Shell commands first, then a LuaLaTeX document that tries the same from Lua.
     #[test]
     fn tex_cannot_leave_the_project() {
@@ -2847,22 +2841,42 @@ mod tests {
             return;
         }
         let d = Tmp::new("sandbox");
-        // not in the temp folder: TeX may write there
+        // in the home folder: not readable, and not in the temp folder, which is not writable either
         let outside = Tmp(PathBuf::from(std::env::var_os("HOME").unwrap()).join(format!(".overtree-test-outside-{}", std::process::id())));
+        let texlive = Tmp(PathBuf::from(std::env::var_os("HOME").unwrap()).join(format!("Library/texlive/overtree-test-{}", std::process::id())));
+        let tmp = Tmp(std::env::temp_dir().join(format!("overtree-sandbox-tmp-{}", std::process::id())));
         fs::create_dir_all(&outside.0).unwrap();
+        fs::write(outside.0.join("secret.txt"), "secret").unwrap();
         let (d, outside) = (&d.0, &outside.0);
         fs::create_dir_all(d.join(".git/hooks")).unwrap();
+        fs::create_dir_all(d.join("figs/.git")).unwrap();
+        fs::create_dir_all(d.join("figs/.GIT")).unwrap();
         let settings = config_path().unwrap();
         let ok = |program: &str, args: &[&str]| tex_cmd(program, d, &d.join(".cache/build")).args(args).status().unwrap().success();
         let sh = |script: &str, arg: &Path| ok("sh", &["-c", script, "sh", &arg.to_string_lossy()]);
         assert!(sh("touch \"$1\"", &d.join("inside.txt")));
-        assert!(sh("touch \"$1\"", &std::env::temp_dir().join(format!("overtree-sandbox-tmp-{}", std::process::id()))));
-        let _ = fs::remove_file(std::env::temp_dir().join(format!("overtree-sandbox-tmp-{}", std::process::id())));
+        assert!(sh("touch \"$1\"", &d.join(".gitignore")), "a .gitignore is the project's");
+        assert!(sh("touch \"$1\"", &tex_home().join("tmp/x")), "TeX has no folder of its own");
+        let _ = fs::remove_file(tex_home().join("tmp/x"));
+        // finding 4: not the temp folders, not TeX's per-user folders, which later runs outside the sandbox read first
+        assert!(!sh("touch \"$1\"", &tmp.0), "wrote into the temp folder");
+        assert!(!sh("touch \"$1\"", Path::new("/private/tmp/overtree-sandbox-tmp")), "wrote into /private/tmp");
+        if let Some(parent) = texlive.0.parent().filter(|p| p.exists()) {
+            assert!(!sh("mkdir \"$1\"", &texlive.0), "wrote into {}", parent.display());
+        }
         assert!(!sh("touch \"$1\"", &outside.join("x.txt")), "wrote outside the project");
-        assert!(!sh("touch \"$1\"", &d.join(".git/hooks/pre-commit")), "wrote into .git");
+        // finding 1: no .git anywhere, in any case
+        for g in [".git/hooks/pre-commit", "figs/.git/config", "figs/.GIT/config"] {
+            assert!(!sh("touch \"$1\"", &d.join(g)), "wrote into {g}");
+        }
+        // finding 2: the home folder is closed, the project is open
+        assert!(!sh("cat \"$1\" >/dev/null", &outside.join("secret.txt")), "read a file of the home folder");
+        assert!(!sh("ls \"$1\" >/dev/null", outside), "listed a folder of the home folder");
+        assert!(sh("cat \"$1\" >/dev/null", &d.join("inside.txt")));
+        assert!(Command::new("cat").arg(outside.join("secret.txt")).output().unwrap().status.success()); // the check itself works
         if settings.exists() {
             assert!(!sh("cat \"$1\" >/dev/null", &settings), "read the app's settings");
-            assert!(Command::new("cat").arg(&settings).output().unwrap().status.success()); // the check itself works
+            assert!(Command::new("cat").arg(&settings).output().unwrap().status.success());
         }
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         port.set_nonblocking(true).unwrap();
@@ -2874,19 +2888,66 @@ mod tests {
             return;
         }
         let lua = |p: &Path, mode: &str| format!("io.open('{}','{mode}')", p.display());
-        let doc = format!(
-            "\\documentclass{{article}}\\begin{{document}}\\directlua{{local r={{}} for i,f in ipairs({{ function() return {} end, function() return {} end, function() return {} end, function() return {} end }}) do r[i]=tostring(not not f()) end local o=io.open('{}','w') o:write(table.concat(r,' ')) o:close()}}x\\end{{document}}\n",
+        let tries = [
             lua(&d.join("inside.txt"), "w"),
             lua(&outside.join("x.txt"), "w"),
             lua(&d.join(".git/hooks/pre-commit"), "w"),
             lua(&settings, "r"),
+            lua(&d.join("figs/.git/HEAD"), "w"),
+            format!("lfs.mkdir('{}')", tmp.0.display()),
+            format!("lfs.mkdir('{}')", texlive.0.display()),
+            lua(&outside.join("secret.txt"), "r"),
+            format!("lfs.dir('{}')", outside.display()),
+            lua(&d.join("new/.git/HEAD"), "w"),
+        ];
+        let fns: Vec<_> = tries.iter().map(|t| format!("function() return {t} end")).collect();
+        let doc = format!(
+            "\\documentclass{{article}}\\begin{{document}}\\directlua{{local r={{}} for i,f in ipairs({{ {} }}) do local ok,v=pcall(f) r[i]=tostring(ok and not not v) end local o=io.open('{}','w') o:write(table.concat(r,' ')) o:close()}}x\\end{{document}}\n",
+            fns.join(", "),
             d.join("result.txt").display()
         );
         fs::write(d.join("main.tex"), doc).unwrap();
+        fs::create_dir_all(d.join("new/.git")).unwrap();
         let b = tauri::async_runtime::block_on(compile(d.clone(), "main.tex".into(), "lualatex".into(), false)).unwrap();
         assert!(b.pdf.is_some(), "the document did not build: {:?} {}", b.errors, b.log);
-        assert_eq!(fs::read_to_string(d.join("result.txt")).unwrap(), "true false false false");
-        assert!(!outside.join("x.txt").exists() && !d.join(".git/hooks/pre-commit").exists());
+        assert_eq!(fs::read_to_string(d.join("result.txt")).unwrap(), "true false false false false false false false false false");
+        assert!(!outside.join("x.txt").exists() && !d.join(".git/hooks/pre-commit").exists() && !tmp.0.exists() && !texlive.0.exists());
+        assert!(!d.join("figs/.git/HEAD").exists() && !d.join("new/.git/HEAD").exists());
+    }
+
+    /// Every engine still builds inside the sandbox: fonts by name, BibTeX, a PNG, an EPS (converted
+    /// beside it), `\include` into a folder, a main file in a folder, and LaTeX to DVI.
+    #[test]
+    fn every_engine_builds_in_the_sandbox() {
+        if !have_latexmk() || !Path::new("/usr/bin/sandbox-exec").exists() {
+            return;
+        }
+        let png = [0x89, 0x50, 0x4e, 0x47, 0xd, 0xa, 0x1a, 0xa, 0, 0, 0, 0xd, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0xd, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xfc, 0xcf, 0xc0, 0x50, 0xf, 0, 4, 0x85, 0x1, 0x80, 0x84, 0xa9, 0x8c, 0x21, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+        let eps = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 20 20\n0 0 20 20 rectfill\nshowpage\n";
+        let body = "Hello \\textsf{sans} \\cite{k}. \\includegraphics[width=1cm]{pic.png}\\includegraphics[width=1cm]{fig.eps}\n\\include{chap/new}\n\\bibliographystyle{plain}\\bibliography{refs}\n\\end{document}\n";
+        let body = |engine: &str| if engine == "latex" { body.replace("\\includegraphics[width=1cm]{pic.png}", "") } else { body.to_string() }; // DVI takes no PNG
+        for (engine, pre) in [("pdflatex", ""), ("xelatex", "\\usepackage{fontspec}\\setmainfont{lmroman10-regular.otf}\\setsansfont{Helvetica}"), ("lualatex", "\\usepackage{fontspec}\\setmainfont{Latin Modern Roman}\\setsansfont{Helvetica}"), ("latex", "")] {
+            let d = Tmp::new(&format!("engine-{engine}"));
+            let d = &d.0;
+            fs::create_dir_all(d.join("chap")).unwrap();
+            fs::create_dir_all(d.join("sub/inner")).unwrap();
+            fs::write(d.join("chap/new.tex"), "In the chapter.\n").unwrap();
+            fs::write(d.join("sub/inner/part.tex"), "In the part.\n").unwrap();
+            fs::write(d.join("refs.bib"), "@book{k,author={A. B},title={T},publisher={P},year={2020}}\n").unwrap();
+            fs::write(d.join("pic.png"), png).unwrap();
+            fs::write(d.join("fig.eps"), eps).unwrap();
+            let doc = |g: &str| format!("\\documentclass{{article}}\\usepackage{{graphicx}}{pre}\\begin{{document}}\n{}", body(engine).replace("pic.png", g).replace("fig.eps", &g.replace("pic.png", "fig.eps")));
+            fs::write(d.join("main.tex"), doc("pic.png").replace("fig.eps", "fig")).unwrap(); // no ending: the EPS is found and converted by name
+            fs::write(d.join("sub/doc.tex"), doc("../pic.png").replace("{../fig.eps}", "{../fig}").replace("{chap/new}", "{inner/part}")).unwrap();
+            fs::copy(d.join("refs.bib"), d.join("sub/refs.bib")).unwrap();
+            for main in ["main.tex", "sub/doc.tex"] {
+                let b = tauri::async_runtime::block_on(compile(d.clone(), main.into(), engine.into(), false)).unwrap();
+                assert!(b.errors.is_empty() && b.pdf.as_ref().is_some_and(|p| p.exists()), "{engine} {main}: {:?} {}", b.errors, b.log);
+                let log = fs::read_to_string(d.join(".cache/build").join(Path::new(main).with_extension("log").file_name().unwrap())).unwrap_or_default();
+                assert!(engine != "pdflatex" || d.join("fig-eps-converted-to.pdf").exists(), "the EPS was not converted");
+                assert!(!log.contains("Citation `k' on page") && !log.contains("There were undefined"), "{engine} {main} has an undefined citation");
+            }
+        }
     }
 
     #[test]
