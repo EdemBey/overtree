@@ -15,7 +15,7 @@ import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { foldQuery, indexPage, lines, locate, safeColor, search, words, type Hit as PdfHit, type PageText } from "./find";
 import { bareWord, chooseSource, dropNotes, pickInLine, printedParts, rankSources, sourceText } from "./source";
 import { conflictCount, conflictField } from "./conflictView";
-import { findConflicts } from "./conflicts";
+import { autoResolve, findConflicts } from "./conflicts";
 import { barsOf, changesOf, commitMessage, pageWords, textOf, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 
 type Project = { name: string; url: string; path: string; tags: string[]; seen?: string };
@@ -2469,7 +2469,7 @@ async function autoMessage(p: Project, head: string) {
 // shortcut: the autosave is not held back while git merges. A save that lands before the merge makes git refuse
 // it ("Sync again"), one that lands after it meets the disk guard; hold saves for the merge itself if the gap
 // between that guard's check and its write ever bites
-async function sync(message?: string) {
+async function sync(message?: string, settled = "") { // `settled`: the words of conflicting paragraphs were merged just now, and this is the sync that finishes the merge
   const p = project;
   if (!p || syncing) return;
   syncing = true;
@@ -2478,6 +2478,7 @@ async function sync(message?: string) {
   const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of((locked = on))) });
   const step = (action: string, done: string) => invoke<string>("git_run", { path: p.path, action, message, done });
   let said = ""; // what the sync did, shown again when the build after it has nothing to say
+  let resume = ""; // set when a stopped merge was settled by merging words: sync again, which finishes it
   try {
     await save();
     await fetching;
@@ -2499,6 +2500,7 @@ async function sync(message?: string) {
     done = merged.d;
     said = await step("sync-push", done);
     if (note) said += `. ${note}`;
+    if (settled) said = `${settled}. ${said}`;
     status(said, !!note);
   } catch (e) {
     const err = String(e);
@@ -2518,7 +2520,12 @@ async function sync(message?: string) {
         true,
       );
     } else if (err.startsWith("CONFLICT:")) {
-      if (isOpen(p)) await showConflict(err.slice("CONFLICT:".length)).catch(fail);
+      if (isOpen(p)) {
+        // the blocks whose words merge cleanly are settled here; only the rest is left to the user. Once, not again after the sync it starts
+        const words = settled ? null : await mergeWords(p, err.slice("CONFLICT:".length), hold).catch(() => null);
+        if (words?.note && !words.report.trim()) resume = words.note;
+        else await showConflict(words?.note ? words.report : err.slice("CONFLICT:".length), words?.note).catch(fail);
+      }
     } else status(err, true);
   } finally {
     syncing = false;
@@ -2526,16 +2533,49 @@ async function sync(message?: string) {
     refreshGit();
     // what the sync brought in is in the PDF at once; when nothing came, the build cache answers without TeX
     if (said && isOpen(p)) compile(false, said).catch(() => {}); // a sync that failed keeps its message on screen; a conflict is not built
+    if (resume) await sync(message, resume);
   }
+}
+
+/** A merge stopped at `report` (see `showConflict`). git merges lines, and a paragraph is one line: two authors who
+ * changed different words of it collide. Each file with marks is read, every block whose words merge cleanly
+ * (`autoResolve`) is settled, the others lose their base section and stay for Keep mine / theirs / both, and the file
+ * is written back (the disk guard and the line ends as in `save`). A file that cannot be read as text, or changed
+ * on disk meanwhile, stays as git left it. The editor is held (`hold`) while the files are rewritten.
+ * Gives what the status line says of it (empty if no block merged) and the report of what is left to settle. */
+async function mergeWords(p: Project, report: string, hold: (on: boolean) => void) {
+  const [marked, plain] = report.split("\n\n");
+  const [merged, left] = [[] as string[], [] as string[]];
+  let wrote = false;
+  hold(true);
+  try {
+    await save();
+    for (const rel of marked.split("\n").filter(Boolean)) {
+      try {
+        const text = await invoke<string>("read_file", { path: p.path, rel });
+        const r = autoResolve(text);
+        if (r.text !== text) (await invoke("write_file", { path: p.path, rel, content: r.text, base: text }), (wrote = true));
+        if (r.merged) merged.push(rel);
+        if (!r.clean) left.push(rel);
+      } catch {
+        left.push(rel);
+      }
+    }
+    if (wrote && isOpen(p)) await afterGit(p); // the open file as it is now
+  } finally {
+    hold(false);
+  }
+  const note = merged.length ? `Merged your and your co-authors' edits in the same paragraph (${merged.join(", ")})` : "";
+  return { note, report: `${left.join("\n")}${plain ? `\n\n${plain}` : ""}` };
 }
 
 /** A merge stopped. `report` lists the files that hold git's marks, one per line, and after an empty line those
  * that hold none (a picture both sides changed, a file one side deleted). Says what to do, in the order that
  * survives a short status line: nothing is pushed, the instruction, then the files. Puts the cursor on the first
  * mark in the first file the editor can open. */
-async function showConflict(report: string) {
+async function showConflict(report: string, merged = "") {
   const [marked, plain = []] = report.split("\n\n").map((l) => l.split("\n").filter(Boolean));
-  const parts = ["Conflict, nothing was pushed."];
+  const parts = [...(merged ? [`${merged}.`] : []), "Conflict, nothing was pushed."];
   conflictFiles = new Set(marked);
   if (marked.length) parts.push(`Choose Keep mine, Keep theirs or Keep both above each conflict (or edit the text and delete the <<<<<<<, ======= and >>>>>>> lines), then Sync: ${marked.join(", ")}.`);
   if (plain.length) parts.push(`Both sides changed ${plain.join(", ")}: Sync ${marked.length ? "" : "again "}keeps what is on your disk now.`);

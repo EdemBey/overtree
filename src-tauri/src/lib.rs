@@ -1467,11 +1467,11 @@ fn unmerged(path: &Path) -> Result<Vec<String>, String> {
     Ok(out.split('\0').filter(|f| !f.is_empty()).map(String::from).collect())
 }
 
-/// Whether `rel` still holds one of the three lines git writes around the two versions of a conflict (a bare
-/// `=======` too: whoever deleted the other two lines has both versions in the file still).
+/// Whether `rel` still holds one of the lines git writes around the versions of a conflict (a bare `=======` too:
+/// whoever deleted the other lines has both versions in the file still; `|||||||` opens the original of a diff3 block).
 // shortcut: a file that really holds a line of exactly seven `=` (a Markdown heading) stays refused until that line gets one more
 fn has_marks(path: &Path, rel: &str) -> bool {
-    let mark = |l: &str| l == "=======" || ["<<<<<<<", ">>>>>>>"].iter().any(|m| l == *m || l.strip_prefix(m).is_some_and(|r| r.starts_with(' ')));
+    let mark = |l: &str| l == "=======" || ["<<<<<<<", ">>>>>>>", "|||||||"].iter().any(|m| l == *m || l.strip_prefix(m).is_some_and(|r| r.starts_with(' ')));
     fs::read(path.join(rel)).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(mark))
 }
 
@@ -1597,8 +1597,10 @@ fn merge(path: &Path, done: &mut Vec<String>) -> Result<(), String> {
     let theirs = upstream_name(path)?;
     let behind = count(path, &format!("HEAD..{theirs}"))?;
     if behind > 0 {
-        // --ff also where the user's git is set to refuse fast-forwards or to allow nothing else
-        if let Err(e) = run_git(git(path).args(["merge", "--no-edit", "--ff", &theirs])) {
+        // --ff also where the user's git is set to refuse fast-forwards or to allow nothing else; diff3, so that a
+        // conflict block carries the original between `|||||||` and `=======`: the app merges the words of both
+        // sides with it (src/conflicts.ts) and leaves the real conflicts to the user
+        if let Err(e) = run_git(git(path).args(["-c", "merge.conflictStyle=diff3", "merge", "--no-edit", "--ff", &theirs])) {
             let files = unmerged(path)?;
             if !files.is_empty() {
                 return Err(conflict(path, &files));
@@ -3240,6 +3242,36 @@ mod tests {
         assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
         assert_eq!(g(&me, &["log", "-1", "--format=%B"]), "Merge remote-tracking branch 'origin/main'");
         assert_eq!(g(&me, &["log", "-1", "--format=%s", "HEAD^1"]), "mine");
+    }
+
+    /// The merge writes diff3 blocks: the original sits between `|||||||` and `=======`, which is what lets the app merge
+    /// the words of a paragraph both of us edited (src/conflicts.ts). Once the app has written the merged paragraph, the
+    /// next Sync finishes the merge and publishes both edits. A `|||||||` line left behind still holds Sync back.
+    #[test]
+    fn sync_conflict_blocks_carry_the_original_and_a_word_merge_publishes() {
+        let (d, me, them) = server_and_clones("diff3");
+        let server = || g(&d.0.join("server"), &["rev-parse", "main"]);
+        let para = "Natural history studies patterns of animal behaviour in the wild, with direct observation.";
+        let edit = |from: &str, to: &str| format!("\\section{{Intro}}\n{}\n", para.replace(from, to));
+        fs::write(me.join("main.tex"), edit("", "")).unwrap(); // the paragraph as it was
+        sync(&me, "paragraph").unwrap();
+        sync(&them, "").unwrap();
+        fs::write(them.join("main.tex"), edit("observation", "observation1")).unwrap();
+        sync(&them, "theirs").unwrap();
+        fs::write(me.join("main.tex"), edit("history", "HU1")).unwrap();
+        assert_eq!(sync(&me, "mine").unwrap_err(), "CONFLICT:main.tex"); // one line: git cannot tell the words apart
+        let text = fs::read_to_string(me.join("main.tex")).unwrap();
+        let want = format!("<<<<<<< HEAD\n{}\n||||||| ", para.replace("history", "HU1"));
+        assert!(text.contains(&want) && text.contains(&format!("{para}\n=======\n{}\n>>>>>>> origin/main", para.replace("observation", "observation1"))), "{text}");
+        // the original line left behind after the other marks are deleted: not a settled file
+        fs::write(me.join("main.tex"), format!("||||||| abc123\n{para}\n")).unwrap();
+        assert_eq!(sync(&me, "").unwrap_err(), "CONFLICT:main.tex");
+        // what the app writes when the words merge
+        let merged = para.replace("history", "HU1").replace("observation", "observation1");
+        fs::write(me.join("main.tex"), format!("\\section{{Intro}}\n{merged}\n")).unwrap();
+        assert_eq!(sync(&me, "").unwrap(), "Finished the merge · pushed");
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
+        assert_eq!(g(&d.0.join("server"), &["show", "main:main.tex"]), format!("\\section{{Intro}}\n{merged}"));
     }
 
     /// A folder with a `.git` of its own (a template cloned into the project, or one a TeX run made) would be committed
