@@ -3365,7 +3365,13 @@ mod tests {
         let (out, killed) = run_limited(c, std::time::Duration::from_millis(500)).unwrap();
         assert!(killed && t.elapsed().as_secs() < 20);
         let child = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        assert!(!Command::new("kill").args(["-0", &child]).stderr(std::process::Stdio::null()).status().unwrap().success(), "the sleep outlived the run");
+        // killed, the sleep may linger a moment as a zombie until whoever adopted it reaps it: that counts as gone
+        let alive = || {
+            let ps = Command::new("ps").args(["-o", "stat=", "-p", &child]).output().unwrap();
+            let stat = String::from_utf8_lossy(&ps.stdout).trim().to_string();
+            !stat.is_empty() && !stat.starts_with('Z')
+        };
+        assert!(!(0..50).all(|_| alive() && { std::thread::sleep(std::time::Duration::from_millis(100)); true }), "the sleep outlived the run");
         assert!(!run_limited(Command::new("true"), std::time::Duration::from_secs(30)).unwrap().1);
     }
 
