@@ -1764,13 +1764,14 @@ fn commit_pdf(path: &Path, sha: &str, main: &str, engine: &str) -> PathBuf {
 const KEPT_PDFS: usize = 20;
 
 /// Deletes all but the `keep` newest PDFs in `builds/` (by modification time), with their SyncTeX and error
-/// files; `spare` is the one about to be read or written and stays.
+/// files; `spare` is the one about to be read or written and stays. Only the app's own names (` · `, see
+/// `commit_pdf`): a project may keep PDFs of its own in a `builds` folder.
 fn prune_builds(path: &Path, spare: &Path, keep: usize) {
     let mut pdfs: Vec<_> = fs::read_dir(path.join("builds"))
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "pdf") && e.path() != spare)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "pdf") && e.path() != spare && e.file_name().to_string_lossy().contains(" · "))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     pdfs.sort_by(|a, b| b.0.cmp(&a.0));
@@ -3047,11 +3048,13 @@ mod tests {
             fs::write(c.join(format!("{i} · a · pdflatex.errors.json")), "[]").unwrap();
         }
         fs::write(b.join("notes.txt"), "not a PDF").unwrap();
+        fs::write(b.join("mine.pdf"), "the project's own, older than all").unwrap();
+        fs::File::options().write(true).open(b.join("mine.pdf")).unwrap().set_modified(t0 - std::time::Duration::from_secs(99)).unwrap();
         let spare = b.join("0 · a · pdflatex.pdf"); // the oldest, but the one being read
         prune_builds(&d, &spare, 2);
         let mut left: Vec<_> = fs::read_dir(&b).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
-        assert_eq!(left, ["0 · a · pdflatex.pdf", "3 · a · pdflatex.pdf", "4 · a · pdflatex.pdf", "notes.txt"]);
+        assert_eq!(left, ["0 · a · pdflatex.pdf", "3 · a · pdflatex.pdf", "4 · a · pdflatex.pdf", "mine.pdf", "notes.txt"]);
         let mut kept: Vec<_> = fs::read_dir(&c).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         kept.sort();
         assert_eq!(kept.len(), 6, "{kept:?}"); // 0, 3, 4 each with synctex and errors
