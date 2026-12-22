@@ -18,12 +18,76 @@ struct Project {
     /// Newest commit the user has looked at; "what's new" counts from here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seen: Option<String>,
+    /// The user's own group on the home screen (one at most); a name from `Config::groups`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
 struct Config {
+    /// The groups and their order, so an empty one survives. Before `projects`: TOML wants plain values before tables.
+    #[serde(default)]
+    groups: Vec<String>,
     #[serde(default)]
     projects: Vec<Project>,
+}
+
+impl Config {
+    /// A group name as stored: trimmed, not empty, and not another group's (letter case aside).
+    fn clean_group(&self, raw: &str, renaming: Option<&str>) -> Result<String, String> {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err("group name is empty".into());
+        }
+        if self.groups.iter().any(|g| g.to_lowercase() == name.to_lowercase() && Some(g.as_str()) != renaming) {
+            return Err(format!("there is already a group named {name}"));
+        }
+        Ok(name.to_string())
+    }
+
+    fn create_group(&mut self, raw: &str) -> Result<String, String> {
+        let name = self.clean_group(raw, None)?;
+        self.groups.push(name.clone());
+        Ok(name)
+    }
+
+    /// Its projects stay in it under the new name.
+    fn rename_group(&mut self, from: &str, raw: &str) -> Result<String, String> {
+        let name = self.clean_group(raw, Some(from))?;
+        let g = self.groups.iter_mut().find(|g| *g == from).ok_or("unknown group")?;
+        *g = name.clone();
+        for p in self.projects.iter_mut().filter(|p| p.group.as_deref() == Some(from)) {
+            p.group = Some(name.clone());
+        }
+        Ok(name)
+    }
+
+    /// Its projects become ungrouped; none is deleted.
+    fn delete_group(&mut self, name: &str) -> Result<(), String> {
+        if !self.groups.iter().any(|g| g == name) {
+            return Err("unknown group".into());
+        }
+        self.groups.retain(|g| g != name);
+        for p in self.projects.iter_mut().filter(|p| p.group.as_deref() == Some(name)) {
+            p.group = None;
+        }
+        Ok(())
+    }
+
+    fn set_group(&mut self, path: &Path, group: Option<String>) -> Result<(), String> {
+        if let Some(g) = &group {
+            if !self.groups.contains(g) {
+                return Err("unknown group".into());
+            }
+        }
+        self.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?.group = group;
+        Ok(())
+    }
+
+    /// The named groups first in the given order; any not named keep their relative order after them.
+    fn reorder_groups(&mut self, names: &[String]) {
+        self.groups.sort_by_key(|g| names.iter().position(|x| x == g).unwrap_or(usize::MAX));
+    }
 }
 
 fn config_path() -> Result<PathBuf, String> {
@@ -288,7 +352,7 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
             if let Some(p) = cfg.projects.iter().find(|p| p.path == dest) {
                 return Ok(p.clone());
             }
-            let project = Project { name, url, path: dest, tags: vec![], seen: None };
+            let project = Project { name, url, path: dest, tags: vec![], seen: None, group: None };
             cfg.projects.push(project.clone());
             save_config(&cfg)?;
             return Ok(project);
@@ -330,7 +394,7 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
         return Err(if auth { format!("AUTH_REQUIRED:{host}:{}", if had_token { "rejected" } else { "missing" }) } else { e.message().to_string() });
     }
 
-    let project = Project { name, url: url.trim().to_string(), path: dest, tags: vec![], seen: None };
+    let project = Project { name, url: url.trim().to_string(), path: dest, tags: vec![], seen: None, group: None };
     let _lock = config_lock();
     let mut cfg = load_config()?;
     cfg.projects.retain(|p| p.path != project.path); // the folder was deleted by hand but the entry stayed
@@ -368,6 +432,57 @@ fn set_tags(path: PathBuf, tags: Vec<String>) -> Result<(), String> {
             p.tags.push(t);
         }
     }
+    save_config(&cfg)
+}
+
+#[tauri::command]
+fn list_groups() -> Result<Vec<String>, String> {
+    let _lock = config_lock();
+    Ok(load_config()?.groups)
+}
+
+/// Returns the name as stored (trimmed).
+#[tauri::command]
+fn create_group(name: String) -> Result<String, String> {
+    let _lock = config_lock();
+    let mut cfg = load_config()?;
+    let name = cfg.create_group(&name)?;
+    save_config(&cfg)?;
+    Ok(name)
+}
+
+#[tauri::command]
+fn rename_group(from: String, to: String) -> Result<String, String> {
+    let _lock = config_lock();
+    let mut cfg = load_config()?;
+    let name = cfg.rename_group(&from, &to)?;
+    save_config(&cfg)?;
+    Ok(name)
+}
+
+/// The group's projects become ungrouped; they are never deleted.
+#[tauri::command]
+fn delete_group(name: String) -> Result<(), String> {
+    let _lock = config_lock();
+    let mut cfg = load_config()?;
+    cfg.delete_group(&name)?;
+    save_config(&cfg)
+}
+
+/// Puts the project in a group, or in none (`None`).
+#[tauri::command]
+fn set_group(path: PathBuf, group: Option<String>) -> Result<(), String> {
+    let _lock = config_lock();
+    let mut cfg = load_config()?;
+    cfg.set_group(&path, group)?;
+    save_config(&cfg)
+}
+
+#[tauri::command]
+fn reorder_groups(names: Vec<String>) -> Result<(), String> {
+    let _lock = config_lock();
+    let mut cfg = load_config()?;
+    cfg.reorder_groups(&names);
     save_config(&cfg)
 }
 
@@ -2761,6 +2876,12 @@ pub fn run() {
             git_run,
             restore_version,
             set_tags,
+            list_groups,
+            create_group,
+            rename_group,
+            delete_group,
+            set_group,
+            reorder_groups,
             overview,
             check_project,
             my_name,
@@ -3656,7 +3777,7 @@ mod tests {
             repo.commit(to, &sig(who), &sig(by), &format!("c{n}"), &tree, &parents.iter().collect::<Vec<_>>()).unwrap()
         };
         let a = commit(Some("HEAD"), "Ann", "Ann", None, 1);
-        let p = Project { name: "t".into(), url: "https://example.invalid/t.git".into(), path: dir.clone(), tags: vec![], seen: Some(a.to_string()) };
+        let p = Project { name: "t".into(), url: "https://example.invalid/t.git".into(), path: dir.clone(), tags: vec![], seen: Some(a.to_string()), group: None };
         let news = || {
             let o = overview_of(&p);
             (o.new.iter().map(|c| c.summary.clone()).collect::<Vec<_>>().join(" "), o.who.join(", "))
@@ -3875,5 +3996,72 @@ mod tests {
         assert!(capped.capped && capped.hits.len() == 2);
         assert!(!search_dir(&dir, "quick", 4).capped);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn project(path: &str, group: Option<&str>) -> Project {
+        Project { name: path.into(), url: String::new(), path: path.into(), tags: vec![], seen: None, group: group.map(Into::into) }
+    }
+
+    #[test]
+    fn config_without_groups_loads_and_roundtrips() {
+        let old = "[[projects]]\nname = \"a\"\nurl = \"https://x/a\"\npath = \"/p/a\"\n";
+        let cfg: Config = toml::from_str(old).unwrap();
+        assert!(cfg.groups.is_empty() && cfg.projects[0].group.is_none());
+        let mut cfg = cfg;
+        cfg.create_group("Thesis").unwrap();
+        cfg.set_group(Path::new("/p/a"), Some("Thesis".into())).unwrap();
+        cfg.create_group("Empty").unwrap(); // an empty group survives the file
+        let back: Config = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert_eq!(back.groups, ["Thesis", "Empty"]);
+        assert_eq!(back.projects[0].group.as_deref(), Some("Thesis"));
+    }
+
+    #[test]
+    fn group_names_are_trimmed_and_unique() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.create_group("  Thesis ").unwrap(), "Thesis");
+        assert!(cfg.create_group("thesis").is_err());
+        assert!(cfg.create_group("   ").is_err());
+        assert_eq!(cfg.rename_group("Thesis", "THESIS").unwrap(), "THESIS"); // its own name in other letters is fine
+    }
+
+    #[test]
+    fn rename_keeps_members() {
+        let mut cfg = Config { groups: vec!["A".into(), "B".into()], projects: vec![project("/a", Some("A")), project("/b", Some("B")), project("/c", None)] };
+        cfg.rename_group("A", "Papers").unwrap();
+        assert_eq!(cfg.groups, ["Papers", "B"]);
+        let g: Vec<_> = cfg.projects.iter().map(|p| p.group.as_deref()).collect();
+        assert_eq!(g, [Some("Papers"), Some("B"), None]);
+        assert!(cfg.rename_group("Papers", "b").is_err());
+        assert!(cfg.rename_group("Nope", "X").is_err());
+    }
+
+    #[test]
+    fn delete_ungroups_and_keeps_projects() {
+        let mut cfg = Config { groups: vec!["A".into(), "B".into()], projects: vec![project("/a", Some("A")), project("/b", Some("B"))] };
+        cfg.delete_group("A").unwrap();
+        assert_eq!(cfg.groups, ["B"]);
+        assert_eq!(cfg.projects.len(), 2);
+        assert_eq!(cfg.projects[0].group, None);
+        assert_eq!(cfg.projects[1].group.as_deref(), Some("B"));
+        assert!(cfg.delete_group("A").is_err());
+    }
+
+    #[test]
+    fn set_group_needs_a_known_group_and_project_and_can_clear() {
+        let mut cfg = Config { groups: vec!["A".into()], projects: vec![project("/a", None)] };
+        assert!(cfg.set_group(Path::new("/a"), Some("Nope".into())).is_err());
+        assert!(cfg.set_group(Path::new("/zzz"), Some("A".into())).is_err());
+        cfg.set_group(Path::new("/a"), Some("A".into())).unwrap();
+        assert_eq!(cfg.projects[0].group.as_deref(), Some("A"));
+        cfg.set_group(Path::new("/a"), None).unwrap();
+        assert_eq!(cfg.projects[0].group, None);
+    }
+
+    #[test]
+    fn reorder_groups_puts_named_first() {
+        let mut cfg = Config { groups: vec!["A".into(), "B".into(), "C".into()], projects: vec![] };
+        cfg.reorder_groups(&["C".into(), "A".into()]);
+        assert_eq!(cfg.groups, ["C", "A", "B"]);
     }
 }
