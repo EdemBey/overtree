@@ -687,6 +687,7 @@ let myName = ""; // the user's name in git, which signs their comments
 let errors: TexError[] = [];
 let pdfRun = 0; // ignore a preview render that a newer compile replaced
 const view = new EditorView({ parent: $("editor") });
+const lockSlot = new Compartment(); // read-only while a sync merges: typing then would be saved over their merged text
 const darkSlot = new Compartment(); // which of CodeMirror's built-in light/dark styles is on
 const engineSel = $<HTMLSelectElement>("engine");
 const mainSel = $<HTMLSelectElement>("mainsel");
@@ -966,6 +967,7 @@ function show(rel: string, text: string) {
         EditorState.languageData.of(() => [{ autocomplete: complete }]),
         syntaxHighlighting(classHighlighter), // tok-* classes, coloured in styles.css
         darkSlot.of(EditorView.darkTheme.of(dark.matches)),
+        lockSlot.of(EditorState.readOnly.of(syncing)),
         lintGutter(),
         EditorView.lineWrapping,
         // the system's spell check underlines typos (right-click for suggestions); autocorrect stays off, it would rewrite LaTeX
@@ -2462,10 +2464,10 @@ function paintGit(s: GitState) {
     ? [el("span", "error", "unfinished merge")]
     : [s.upstream ? "" : "local only", arrows.textContent ? arrows : "", s.changed ? `${s.changed} changed` : ""].filter(Boolean);
   gitChip.replaceChildren(s.branch, ...(bits.length ? bits : ["up to date"]).flatMap((b) => [" · ", b]));
-  gitChip.disabled = syncing || s.merging || !s.changed; // it opens the commit message, and only changes get one
+  gitChip.disabled = syncing || (!s.merging && !s.changed); // the commit message, or during a merge the way to undo it
   syncBtn.disabled = syncing;
   gitChip.title = s.merging
-    ? "The merge with your co-authors' commits stopped at a conflict. Edit the text between the <<<<<<< and >>>>>>> lines, delete those lines, then Sync."
+    ? "The merge with your co-authors' commits stopped at a conflict. Edit the text between the <<<<<<< and >>>>>>> lines, delete those lines, then Sync. Click here to undo the merge instead."
     : s.changed
       ? "Read or edit the message your changes are committed with. Sync writes one by itself."
       : "Branch · ↑ your commits the server lacks · ↓ co-authors' commits you lack, as of the last check";
@@ -2533,6 +2535,7 @@ async function sync(message?: string) {
   let conflict = ""; // the files of a merge that stopped, as the backend lists them
   try {
     await save();
+    view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(true)) }); // until the merged files are read back
     await fetching;
     const s = await invoke<GitState>("git_state", { path: p.path });
     if (!message?.trim() && s.changed && !s.merging) message = await autoMessage(p, s.head);
@@ -2562,6 +2565,7 @@ async function sync(message?: string) {
       if (conflict && p === project) await showConflict(conflict).catch(fail);
     }
     syncing = false;
+    view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(false)) });
     syncBtn.disabled = false;
     refreshGit();
   }
@@ -2607,6 +2611,14 @@ const cmsg = $<HTMLInputElement>("cmsg");
 gitChip.onclick = async () => {
   const [p, s] = [project, git]; // as they are now: leaving the project meanwhile clears `git`
   if (!p || !s) return;
+  if (s.merging) {
+    // the way out of a merge the user does not want to settle: back to their own last commit
+    const undo = await confirm("Undo the unfinished merge? Your files go back to how they were before the sync; the co-authors' changes stay on the server for the next sync.", { title: "Unfinished merge", kind: "warning", okLabel: "Undo merge", cancelLabel: "Keep resolving" }).catch(() => false);
+    if (!undo || p !== project) return;
+    await invoke<string>("git_run", { path: p.path, action: "abort" }).then(status, fail);
+    await fromDisk();
+    return refreshGit();
+  }
   gitChip.disabled = true; // until the next state is painted
   await save().catch(fail);
   const [subject, ...rest] = (await autoMessage(p, s.head)).split("\n");

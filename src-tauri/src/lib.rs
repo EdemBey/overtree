@@ -1499,9 +1499,29 @@ fn sync(path: &Path, message: &str) -> Result<String, String> {
     }
 }
 
+/// A new file Sync refuses to publish: keys and secrets, and what a TeX run in a terminal leaves beside the source.
+fn not_to_publish(file: &str) -> bool {
+    let name = Path::new(file).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    name.starts_with(".env")
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name.starts_with("id_ecdsa")
+        || name == ".netrc"
+        || name == "tokens.toml"
+        || name.ends_with(".synctex.gz")
+        || ["pem", "key", "p12", "aux", "log", "fls", "fdb_latexmk", "blg", "out", "toc", "lof", "lot", "xdv"].contains(&ext)
+}
+
 /// The steps of `sync`, each noted in `done` as it succeeds. An Err is git's own complaint or one line of ours.
 fn sync_steps(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), String> {
     run_git(git(path).args(["symbolic-ref", "-q", "HEAD"])).map_err(|_| "no branch is checked out (check one out in a terminal first)")?;
+    // one click publishes the whole folder: never a key, a password file or TeX's own output from a terminal build
+    let new = run_git(git(path).args(["ls-files", "--others", "--exclude-standard"]))?;
+    let risky: Vec<&str> = new.lines().filter(|f| not_to_publish(f)).collect();
+    if !risky.is_empty() {
+        return Err(format!("these new files look private or built, so nothing was published: {} (delete them, or list them in .gitignore)", risky.join(", ")));
+    }
     if merging(path) {
         let files = unmerged(path)?;
         if files.iter().any(|f| has_marks(path, f)) {
@@ -1553,6 +1573,7 @@ async fn git_run(path: PathBuf, action: String, message: Option<String>) -> Resu
     tauri::async_runtime::spawn_blocking(move || match action.as_str() {
         "fetch" => git_remote(&path, &["fetch", "--prune"]),
         "sync" => sync(&path, message.as_deref().unwrap_or_default()),
+        "abort" => run_git(git(&path).args(["merge", "--abort"])).map(|_| "Merge undone: your files are as they were before the sync".into()),
         _ => Err(format!("unknown git action {action}")),
     })
     .await
@@ -2892,6 +2913,16 @@ mod tests {
         let mut top = vec![err("main.tex")];
         under_main(&mut top, "main.tex");
         assert_eq!(top[0].file, "main.tex");
+    }
+
+    #[test]
+    fn keeps_private_and_built_files_unpublished() {
+        for f in [".env", ".env.local", "id_rsa", "keys/id_ed25519.pub", "server.pem", "a.key", "main.aux", "sub/main.log", "main.synctex.gz", ".netrc"] {
+            assert!(not_to_publish(f), "{f}");
+        }
+        for f in ["main.tex", "refs.bib", "img/fig.pdf", "keyboard.tex", "environment.tex", "log.png", "chapters/out.tex"] {
+            assert!(!not_to_publish(f), "{f}");
+        }
     }
 
     #[test]
