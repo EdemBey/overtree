@@ -1047,6 +1047,7 @@ async function openProject(p: Project) {
   refreshGit(true);
   autoBox.checked = localStorage.getItem(autoKey()) === "1";
   [typedAt, touched, syncFails, retryAt] = [0, false, 0, 0];
+  conflictFiles = new Set(); // another project's stopped merge does not pause this one's auto-sync
   armAuto();
   texFiles = files;
   index = null;
@@ -2543,7 +2544,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
     refreshGit();
     // what the sync brought in is in the PDF at once; when nothing came, the build cache answers without TeX
     if (said && isOpen(p)) compile(false, said).catch(() => {}); // a sync that failed keeps its message on screen; a conflict is not built
-    if (resume) await sync(message, resume);
+    if (resume && isOpen(p)) await sync(message, resume); // not if the user opened another project meanwhile
   }
 }
 
@@ -2730,7 +2731,7 @@ async function autoTick() {
     await sync();
     if (!isOpen(p)) return;
     // a conflict or a token prompt has its own place on screen, and stops Auto-sync by itself; any other error is a failure to retry later
-    if (errorSeen && !conflictFiles.size && $("gtokform").hidden) retryAt = Date.now() + backoff(++syncFails);
+    if (errorSeen && !conflictFiles.size) retryAt = Date.now() + backoff(++syncFails);
     else [syncFails, retryAt] = [0, 0];
   } finally {
     autoRunning = false;
