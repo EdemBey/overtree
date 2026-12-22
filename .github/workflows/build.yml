@@ -199,7 +199,7 @@ jobs:
           # a current rolling distribution, with its own libraries, runs the same AppImage under X11 with a window manager
           cat > arch.sh <<'SH'
           set -ex
-          pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xwininfo xdotool imagemagick openbox dbus >/dev/null
+          pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xwininfo xdotool imagemagick openbox dbus ttf-dejavu >/dev/null # the image has no fonts at all; a desktop always has some
           Xvfb :99 -screen 0 1400x900x24 & sleep 2
           export DISPLAY=:99
           dbus-run-session -- sh -c '
