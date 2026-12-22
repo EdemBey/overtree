@@ -1024,7 +1024,7 @@ async function openProject(p: Project) {
   $("psearch").hidden = true;
   $("psl").replaceChildren();
   psRun++;
-  $("commitform").hidden = true;
+  $("commitform").hidden = $("gtokform").hidden = true; // neither a message nor a token asked for in the last project
   $("gitgroup").hidden = false;
   git = null;
   refreshGit(true);
@@ -2597,11 +2597,11 @@ syncBtn.onclick = () => sync();
 let autoBody = ""; // the lines under the subject: one per file, kept whatever the subject becomes
 const cmsg = $<HTMLInputElement>("cmsg");
 gitChip.onclick = async () => {
-  const p = project;
-  if (!p || !git) return;
+  const [p, s] = [project, git]; // as they are now: leaving the project meanwhile clears `git`
+  if (!p || !s) return;
   gitChip.disabled = true; // until the next state is painted
   await save().catch(fail);
-  const [subject, ...rest] = (await autoMessage(p, git.head)).split("\n");
+  const [subject, ...rest] = (await autoMessage(p, s.head)).split("\n");
   if (p !== project) return;
   autoBody = rest.length ? `\n${rest.join("\n")}` : "";
   cmsg.value = subject;
