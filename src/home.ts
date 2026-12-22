@@ -606,6 +606,7 @@ function askToken(err: string, retry: () => unknown) {
 
 $("pick").onclick = () => pickFolder().catch(oops);
 $("add").onsubmit = (e) => (e.preventDefault(), clone().catch(oops));
+$("tokhelp").onclick = () => invoke("open_token_page", { host: $("host").textContent }).catch(oops);
 $("tokcancel").onclick = () => {
   $("token").hidden = true;
   say("");
