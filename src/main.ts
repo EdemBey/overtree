@@ -17,9 +17,10 @@ import { bareWord, chooseSource, dropNotes, pickInLine, printedParts, rankSource
 import { conflictCount, conflictField } from "./conflictView";
 import { autoResolve, findConflicts } from "./conflicts";
 import { autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
+import { parseCollapsed, sections } from "./groups";
 import { barsOf, changesOf, commitMessage, pageWords, textOf, versionName, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 
-type Project = { name: string; url: string; path: string; tags: string[]; seen?: string };
+type Project = { name: string; url: string; path: string; tags: string[]; seen?: string; group?: string };
 type Overview = { authors: string[]; last: number; tip: string | null; new: Commit[]; who: string[] };
 type Check = { overview: Overview; error: string | null };
 type TexError = { file: string; line: number; message: string };
@@ -127,7 +128,8 @@ $("list").addEventListener("pointerdown", (e) => {
     const mid = m.clientY - grab + li.offsetHeight / 2;
     const prev = li.previousElementSibling as HTMLElement | null;
     const next = li.nextElementSibling as HTMLElement | null;
-    const passed = prev && mid < prev.getBoundingClientRect().top + prev.offsetHeight / 2 ? prev : next && mid > next.getBoundingClientRect().top + next.offsetHeight / 2 ? next : null;
+    const top = prev && !prev.previousElementSibling && prev.classList.contains("grouphead"); // the first group's header stays on top
+    const passed = prev && !top && mid < prev.getBoundingClientRect().top + prev.offsetHeight / 2 ? prev : next && mid > next.getBoundingClientRect().top + next.offsetHeight / 2 ? next : null;
     if (passed) {
       const before = passed.getBoundingClientRect().top;
       if (passed === prev) prev.before(li);
@@ -150,13 +152,23 @@ $("list").addEventListener("pointerdown", (e) => {
     const shown = [...$("list").querySelectorAll<HTMLElement>(".project")].map((x) => x.dataset.path!);
     // projects hidden by a filter keep their order, after the shown ones
     const order = [...shown, ...listed.map((p) => p.path).filter((p) => !shown.includes(p))];
-    sortSel.value = "manual";
-    try {
-      localStorage.setItem("sort", "manual");
-    } catch {
-      // not remembered
+    // the group the card now sits in is the one of the header above it (cards and headers are siblings in the list)
+    let head = li.previousElementSibling;
+    while (head && !head.classList.contains("grouphead")) head = head.previousElementSibling;
+    const was = listed.find((p) => p.path === li.dataset.path);
+    const into = (head as HTMLElement | null)?.dataset.group ?? "";
+    const regrouped = !!head && !!was && (was.group ?? "") !== into;
+    if (regrouped) await invoke("set_group", { path: was.path, group: into || null }).catch(oops);
+    // moving into another group keeps the sort; only a move inside a group (or a manual order) is an order of its own
+    if (!regrouped) {
+      sortSel.value = "manual";
+      try {
+        localStorage.setItem("sort", "manual");
+      } catch {
+        // not remembered
+      }
     }
-    await invoke("reorder_projects", { paths: order }).catch(oops);
+    if (sortSel.value === "manual") await invoke("reorder_projects", { paths: order }).catch(oops);
     await refresh().catch(oops);
   };
   window.addEventListener("pointermove", move);
@@ -170,9 +182,189 @@ function setFilter(tag: string | null) {
 
 let ov: Record<string, Overview> = {}; // each project's overview as last read, by path
 
+// ---- groups: the user's own sections of the list; a project is in one at most ----
+let groups: string[] = []; // as last read, in their order
+let collapsed = parseCollapsed(localStorage.getItem("collapsed-groups")); // "" is the ungrouped section
+const saveCollapsed = () => {
+  try {
+    localStorage.setItem("collapsed-groups", JSON.stringify([...collapsed]));
+  } catch {
+    // not remembered
+  }
+};
+
+type MenuItem = { label: string; run?: () => void; checked?: boolean; disabled?: boolean } | "-";
+/** A small menu at a point of the window; it closes on a pick, a click elsewhere or Escape. */
+function popup(x: number, y: number, items: MenuItem[]) {
+  document.querySelector(".menu")?.remove();
+  const m = el("div", "menu");
+  m.setAttribute("role", "menu");
+  const close = () => {
+    m.remove();
+    window.removeEventListener("pointerdown", away, true);
+    window.removeEventListener("keydown", key, true);
+  };
+  const away = (e: Event) => m.contains(e.target as Node) || close();
+  const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+  for (const it of items) {
+    if (it === "-") {
+      m.append(el("hr"));
+      continue;
+    }
+    const b = el("button", "quiet");
+    b.append(el("span", "tick", it.checked ? "✓" : ""), it.label);
+    b.setAttribute("role", "menuitem");
+    b.disabled = !!it.disabled;
+    b.onclick = () => {
+      close();
+      it.run?.();
+    };
+    m.append(b);
+  }
+  document.body.append(m);
+  m.style.left = `${Math.max(4, Math.min(x, innerWidth - m.offsetWidth - 4))}px`;
+  m.style.top = `${Math.max(4, Math.min(y, innerHeight - m.offsetHeight - 4))}px`;
+  window.addEventListener("pointerdown", away, true);
+  window.addEventListener("keydown", key, true);
+  m.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+}
+
+/** A row at the top of the list asking for a group's name; Enter makes it, Escape or leaving it empty does not. */
+function askGroupName(then: (name: string) => Promise<unknown>) {
+  const li = el("li", "grouphead");
+  const input = Object.assign(el("input", "renamebox"), { placeholder: "Group name", spellcheck: false });
+  input.setAttribute("aria-label", "New group's name");
+  let finished = false;
+  const done = async (ok: boolean) => {
+    if (finished) return; // Enter, then the blur it causes
+    finished = true;
+    li.remove();
+    if (!ok || !input.value.trim()) return;
+    await then(input.value).catch(oops);
+    await refresh().catch(oops);
+  };
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") done(true);
+    if (e.key === "Escape") done(false);
+  };
+  input.onblur = () => done(true);
+  li.append(input);
+  $("list").prepend(li);
+  input.focus();
+}
+
+/** The groups to move a project to, and a new one. */
+function moveMenu(p: Project, x: number, y: number) {
+  const put = (group: string | null) => invoke("set_group", { path: p.path, group }).then(refresh).catch(oops);
+  const known = !!p.group && groups.includes(p.group);
+  popup(x, y, [
+    { label: "No group", checked: !known, run: () => put(null) },
+    ...groups.map((g): MenuItem => ({ label: g, checked: p.group === g, run: () => put(g) })),
+    "-",
+    { label: "New group…", run: () => askGroupName((name) => invoke<string>("create_group", { name }).then((g) => invoke("set_group", { path: p.path, group: g }))) },
+  ]);
+}
+
+/** A section's header: the name with its count and an arrow that folds it, and for a named group a ⋯ menu. The
+ * ungrouped section (`name` null) can fold but not be renamed or deleted. */
+function groupHead(name: string | null, count: number, closed: boolean) {
+  const key = name ?? "";
+  const li = el("li", "grouphead");
+  li.dataset.group = key;
+  const toggle = el("button", "gtoggle");
+  toggle.setAttribute("aria-expanded", String(!closed));
+  toggle.title = closed ? "Show the projects" : "Hide the projects";
+  toggle.append(el("span", "caret", closed ? "▸" : "▾"), el("b", "", name ?? "No group"), el("span", "muted", String(count)));
+  toggle.onclick = () => {
+    if (closed) collapsed.delete(key);
+    else collapsed.add(key);
+    saveCollapsed();
+    refresh().catch(oops);
+  };
+  li.append(toggle, el("span", "sp"));
+  if (name !== null) {
+    const more = Object.assign(el("button", "quiet gmore", "⋯"), { title: `Rename or delete ${name}` });
+    more.setAttribute("aria-label", `Group ${name}: rename, move or delete`);
+    more.onclick = () => {
+      const r = more.getBoundingClientRect();
+      const i = groups.indexOf(name);
+      const swap = (d: number) => {
+        const to = [...groups];
+        [to[i], to[i + d]] = [to[i + d], to[i]];
+        invoke("reorder_groups", { names: to }).then(refresh).catch(oops);
+      };
+      popup(r.left, r.bottom, [
+        { label: "Rename", run: () => renameGroup(li, name) },
+        { label: "Move up", disabled: i <= 0, run: () => swap(-1) },
+        { label: "Move down", disabled: i >= groups.length - 1, run: () => swap(1) },
+        "-",
+        { label: "Delete group…", run: () => deleteGroup(name, count) },
+      ]);
+    };
+    li.append(more);
+  }
+  return li;
+}
+
+function renameGroup(li: HTMLElement, name: string) {
+  const input = Object.assign(el("input", "renamebox"), { value: name });
+  input.setAttribute("aria-label", "Group name");
+  let finished = false;
+  const done = async (ok: boolean) => {
+    if (finished) return;
+    finished = true;
+    const to = input.value.trim();
+    if (ok && to && to !== name) {
+      try {
+        const now = await invoke<string>("rename_group", { from: name, to });
+        if (collapsed.delete(name)) collapsed.add(now);
+        saveCollapsed();
+      } catch (e) {
+        oops(e);
+      }
+    }
+    await refresh().catch(oops);
+  };
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") done(true);
+    if (e.key === "Escape") done(false);
+  };
+  input.onblur = () => done(true);
+  li.querySelector(".gtoggle")!.replaceWith(input);
+  input.select();
+}
+
+async function deleteGroup(name: string, count: number) {
+  try {
+    const sure = await confirm(count ? `Its ${count === 1 ? "project moves" : `${count} projects move`} out of the group. No project is deleted.` : "No project is in it.", {
+      title: `Delete the group ${name}?`,
+      okLabel: "Delete group",
+      kind: "warning",
+    });
+    if (!sure) return;
+    await invoke("delete_group", { name });
+    collapsed.delete(name);
+    saveCollapsed();
+    await refresh();
+  } catch (e) {
+    oops(e);
+  }
+}
+
+$("newgroup").onclick = () => askGroupName((name) => invoke("create_group", { name }));
+// a right click on a card is the same menu as its Group button
+$("list").addEventListener("contextmenu", (e) => {
+  const t = e.target as HTMLElement;
+  const p = listed.find((x) => x.path === t.closest<HTMLElement>(".project")?.dataset.path);
+  if (!p || t.closest("input")) return;
+  e.preventDefault();
+  moveMenu(p, e.clientX, e.clientY);
+});
+
 async function refresh() {
-  const [projects, read] = await Promise.all([invoke<Project[]>("list_projects"), invoke<Record<string, Overview>>("overview")]);
+  const [projects, read, named] = await Promise.all([invoke<Project[]>("list_projects"), invoke<Record<string, Overview>>("overview"), invoke<string[]>("list_groups")]);
   ov = read;
+  groups = named;
   const authors = Object.fromEntries(Object.entries(ov).map(([k, o]) => [k, o.authors]));
   // "manual" keeps the config's order, which drag-and-drop writes
   const mode = sortSel.value;
@@ -192,8 +384,7 @@ async function refresh() {
     c.setAttribute("aria-pressed", String(on));
     return c;
   };
-  $("list").replaceChildren(
-    ...shown.map((p) => {
+  const card = (p: Project) => {
       const li = document.createElement("li");
       li.className = "card project";
       li.dataset.path = p.path;
@@ -238,7 +429,19 @@ async function refresh() {
         if (e.key === "Enter" && input.value.trim()) setTags([...p.tags, input.value.trim()]);
       };
       li.querySelector(".actions")!.prepend(input); // with the other rare actions, so the tags never move under the pointer
+      const move = Object.assign(el("button", "quiet", "Group ▾"), { title: "Move to a group" });
+      move.onclick = () => {
+        const r = move.getBoundingClientRect();
+        moveMenu(p, r.left, r.bottom);
+      };
+      input.after(move);
       return li;
+  };
+  // headers and cards are siblings: dragging a card past a header moves it into that group
+  $("list").replaceChildren(
+    ...sections(shown, groups, !!tagFilter).flatMap((s) => {
+      const closed = collapsed.has(s.name ?? "");
+      return [...(groups.length ? [groupHead(s.name, s.items.length, closed)] : []), ...(closed ? [] : s.items.map(card))];
     }),
   );
   paintNews();
