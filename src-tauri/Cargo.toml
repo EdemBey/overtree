@@ -31,6 +31,9 @@ flate2 = "1"
 [target.'cfg(target_os = "macos")'.dependencies]
 # already in the tree through wry; turns on the system spell check of the webview
 objc2-foundation = { version = "0.3.2", features = ["NSUserDefaults", "NSString"] }
+# libssh2 (through git2) links OpenSSL. Built from source, so an Apple silicon Mac can also build the Intel app:
+# Homebrew's OpenSSL there is arm64 only. The app carries this OpenSSL, so its fixes come with overtree's releases.
+openssl-sys = { version = "0.9", features = ["vendored"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
