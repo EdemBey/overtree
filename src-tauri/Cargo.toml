@@ -26,6 +26,7 @@ git2 = { version = "0.22.0", features = ["https"] }
 directories = "6.0.0"
 toml = "1.2.3"
 url = "2.5.9"
+flate2 = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # already in the tree through wry; turns on the system spell check of the webview
