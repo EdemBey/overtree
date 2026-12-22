@@ -1662,18 +1662,32 @@ fn restore(path: &Path, rev: &str, file: Option<&str>, before: &str) -> Result<(
         inside(path, f)?;
     }
     let untracked = run_git(git(path).args(["ls-files", "--others", "--exclude-standard", "-z"]))?;
+    // ignored files are in no commit, so nothing could bring the user's copy back: they are never restored over
+    let ignored = run_git(git(path).args(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]))?;
     commit(path, before, &mut Vec::new()).map_err(|e| format!("Nothing was restored: {}", brief(&e)))?;
-    let mut args: Vec<String> = ["restore".into(), format!("--source={sha}"), "--staged".into(), "--worktree".into(), "--".into()].to_vec();
-    match file {
-        Some(f) => args.push(format!(":(literal){f}")),
-        None => {
-            args.push(".".into());
+    let specs: Vec<String> = match file {
+        Some(f) => vec![format!(":(literal){f}")],
+        None => [".".to_string()]
+            .into_iter()
             // a new file that the safety commit just took in is still the user's own: it stays where it is
-            args.extend(untracked.split('\0').filter(|f| !f.is_empty()).map(|f| format!(":(exclude,literal){f}")));
-            args.extend([".cache", "builds", ".overtree"].map(|d| format!(":(exclude,literal){d}")));
-        }
-    }
-    run_git(git(path).args(&args)).map(drop).map_err(|e| brief(&e))
+            .chain(untracked.split('\0').chain(ignored.split('\0')).filter(|f| !f.is_empty()).map(|f| format!(":(exclude,literal){}", f.trim_end_matches('/'))))
+            .chain([".cache", "builds", ".overtree"].map(|d| format!(":(exclude,literal){d}")))
+            // today's .gitignore stays: the old one would let files ignored now be published by the next Sync
+            .chain([":(exclude,glob)**/.gitignore".to_string()])
+            .collect(),
+    };
+    // the pathspecs go through stdin: a big untracked folder would make the command line too long
+    use std::io::Write;
+    let mut child = git(path)
+        .args(["restore", &format!("--source={sha}"), "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    child.stdin.take().unwrap().write_all(specs.join("\0").as_bytes()).map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(brief(&String::from_utf8_lossy(&out.stderr))) }
 }
 
 #[tauri::command]
@@ -3296,6 +3310,26 @@ mod tests {
         assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "three, not committed\n");
         assert!(me.join("new.tex").exists() && !me.join("old.tex").exists());
         assert!(sync(&me, "Restore").is_ok());
+    }
+
+    #[test]
+    fn restore_keeps_ignored_files_and_todays_gitignore() {
+        let (_d, me, _) = server_and_clones("restore-ignored");
+        fs::write(me.join("private.tex"), "old private, published in v1\n").unwrap();
+        g(&me, &["add", "-A"]);
+        g(&me, &["commit", "-qm", "v1"]);
+        let v1 = g(&me, &["rev-parse", "HEAD"]);
+        g(&me, &["rm", "-q", "--cached", "private.tex"]);
+        fs::write(me.join(".gitignore"), "private.tex\nnotes/\n").unwrap();
+        g(&me, &["add", "-A"]);
+        g(&me, &["commit", "-qm", "v2"]);
+        fs::write(me.join("private.tex"), "my local copy\n").unwrap();
+        fs::create_dir_all(me.join("notes")).unwrap();
+        fs::write(me.join("notes/n.tex"), "mine\n").unwrap();
+        restore(&me, &v1, None, "Before restoring v1").unwrap();
+        assert_eq!(fs::read_to_string(me.join("private.tex")).unwrap(), "my local copy\n");
+        assert!(me.join(".gitignore").exists());
+        assert!(!g(&me, &["status", "--porcelain"]).contains("notes/")); // still ignored: the next sync does not publish it
     }
 
     #[test]

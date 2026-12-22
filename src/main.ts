@@ -1409,7 +1409,9 @@ async function restoreVersion(value: string, name: string, file?: string) {
     `${file ? `${file} becomes as it was in the ${name}; your other files stay.` : `Your files become the ${name}.`} Your current text is kept in history (commit "Before restoring…"). Nothing is published until you Sync.${autoBox.checked ? " Auto-sync is on, so it is published when you next pause." : ""}`,
     { title: "Restore", kind: "warning", okLabel: "Restore", cancelLabel: "Cancel" },
   ).catch(() => false);
-  if (!ok || !isOpen(p)) return;
+  // the dialog took time: a sync (auto-sync too) or a merge may have started meanwhile
+  if (!ok || !isOpen(p) || syncing) return;
+  if (git?.merging || conflictFiles.size) return status("Finish or undo the unfinished merge first", true);
   syncing = true; // no sync, and no auto-sync, while the files are being replaced
   syncBtn.disabled = gitChip.disabled = true;
   try {
