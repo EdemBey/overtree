@@ -160,28 +160,35 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $exe = Get-ChildItem dist -Recurse -Filter *-setup.exe | Select-Object -First 1
-          Start-Process $exe.FullName -ArgumentList '/S' -Wait
-          $app = "$env:LOCALAPPDATA\overtree\overtree.exe" # NSIS installs per user
-          if (-not (Test-Path $app)) { throw "overtree.exe not installed" }
-          Start-Process $app
-          Start-Sleep 20
-          Get-Process overtree
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD\shot.png")
-          Stop-Process -Name overtree
+          function Shot($name) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD\$name")
+          }
+          # the MSI first, on a clean machine: after the NSIS install it found nothing to do
           $msi = Get-ChildItem dist -Recurse -Filter *.msi | Select-Object -First 1
           $p = Start-Process msiexec -ArgumentList '/i', $msi.FullName, '/qn', '/l*v', 'msi.log' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 40; throw "msi install failed: $($p.ExitCode)" }
-          $m = Get-ChildItem "$env:ProgramFiles", "${env:ProgramFiles(x86)}" -Recurse -Filter overtree.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $m) { Select-String msi.log -Pattern 'INSTALLDIR|Property\(S\): .*Folder' | Select-Object -Last 15; throw "the MSI put no overtree.exe under Program Files" }
+          Select-String msi.log -Pattern 'INSTALLDIR|Product: |Installation success|already installed|Return value 3' | Select-Object -First 20 | ForEach-Object Line
+          if ($p.ExitCode -ne 0) { throw "msi install failed: $($p.ExitCode)" }
+          $m = Get-ChildItem "$env:ProgramFiles", "${env:ProgramFiles(x86)}", "$env:LOCALAPPDATA" -Recurse -Filter overtree.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $m) { throw "the MSI installed no overtree.exe" }
           $m.FullName
           Start-Process $m.FullName
           Start-Sleep 20
           Get-Process overtree
+          Shot shot-msi.png
+          Stop-Process -Name overtree; Start-Sleep 2
+
+          $exe = Get-ChildItem dist -Recurse -Filter *-setup.exe | Select-Object -First 1
+          Start-Process $exe.FullName -ArgumentList '/S' -Wait
+          $app = "$env:LOCALAPPDATA\overtree\overtree.exe" # NSIS installs per user
+          if (-not (Test-Path $app)) { throw "the setup.exe installed no $app" }
+          Start-Process $app
+          Start-Sleep 20
+          Get-Process overtree
+          Shot shot.png
 
       - uses: actions/upload-artifact@v7
         if: always()
