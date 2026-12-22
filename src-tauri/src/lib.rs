@@ -917,6 +917,24 @@ fn parse_overleaf_versions(body: &str) -> Result<(Vec<OlVersion>, Option<i64>), 
     Ok((versions, v["nextBeforeTimestamp"].as_i64()))
 }
 
+/// The platform's own unzip: `ditto` on macOS, bsdtar (System32/tar.exe) on Windows, `unzip` elsewhere.
+fn unzip(zip: &Path, dir: &Path) -> Command {
+    if cfg!(target_os = "macos") {
+        let mut c = cmd("ditto");
+        c.args(["-x", "-k"]).arg(zip).arg(dir);
+        c
+    } else if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()); // Git's GNU tar can't read zips
+        let mut c = cmd(&Path::new(&root).join("System32/tar.exe").to_string_lossy());
+        c.arg("-xf").arg(zip).arg("-C").arg(dir);
+        c
+    } else {
+        let mut c = cmd("unzip");
+        c.args(["-q", "-o"]).arg(zip).arg("-d").arg(dir);
+        c
+    }
+}
+
 /// Turns Overleaf history version `v` into a local commit, so Compare, builds and SyncTeX treat it
 /// like any other: the version's zip is downloaded, committed on its own (no parent, no branch;
 /// kept alive by refs/overtree/overleaf/v<v>) with the version's time and authors. Cached.
@@ -941,7 +959,7 @@ async fn overleaf_version_commit(path: PathBuf, url: String, v: i64, time: i64, 
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             overleaf_curl(&format!("https://www.overleaf.com/project/{id}/version/{v}/zip"), &cookie, Some(&zip))?;
-            let out = cmd("ditto").args(["-x", "-k"]).arg(&zip).arg(&dir).output().map_err(|e| e.to_string())?;
+            let out = unzip(&zip, &dir).output().map_err(|e| e.to_string())?;
             if !out.status.success() {
                 return Err(format!("cannot unpack Overleaf version {v}: {}", String::from_utf8_lossy(&out.stderr)));
             }
@@ -1962,33 +1980,51 @@ fn open_release(url: String) -> Result<(), String> {
     c.arg(&url).spawn().map(drop).map_err(|e| format!("cannot open the browser: {e}"))
 }
 
+/// PATH with the places a GUI app launched from Finder doesn't see (it gets no shell PATH) in front.
+/// Linux and Windows keep the inherited PATH: TeX Live and MiKTeX installers add their bin folders to it,
+/// and `join_paths` uses the platform's own separator (`:` or `;`).
+fn tool_path() -> std::ffi::OsString {
+    let extra: &[&str] = if cfg!(target_os = "macos") { &["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"] } else { &[] };
+    std::env::join_paths(extra.iter().map(PathBuf::from).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap_or_default()
+}
+
 fn cmd(program: &str) -> Command {
     let mut c = Command::new(program);
-    // GUI apps launched from Finder don't get the shell PATH
-    c.env("PATH", format!("/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:{}", std::env::var("PATH").unwrap_or_default()));
+    c.env("PATH", tool_path());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW: no console flashes up per git or TeX call
     c
 }
 
 /// Longest a TeX run may take: a document that loops (`\def\a{\a}\a`) would lock the project for good.
 const TEX_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// Runs `c` in its own process group and kills the whole group (TERM, then KILL) after `limit`;
-/// the flag says it was killed. latexmk leaves its engine running if only latexmk is killed.
+/// Ends `pid` and everything it started: its process group on Unix (TERM, or KILL if `hard`), its process tree on Windows.
+fn kill_tree(pid: u32, hard: bool) {
+    #[cfg(unix)]
+    drop(Command::new("/bin/kill").args([if hard { "-KILL" } else { "-TERM" }, "--", &format!("-{pid}")]).status());
+    #[cfg(not(unix))]
+    drop((hard, cmd("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status())); // always forced: there is no gentler signal
+}
+
+/// Runs `c` in its own process group (Windows: its process tree is killed) and kills everything it started after
+/// `limit`; the flag says it was killed. latexmk leaves its engine running if only latexmk is killed.
 fn run_limited(mut c: Command, limit: std::time::Duration) -> std::io::Result<(std::process::Output, bool)> {
-    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     use std::sync::mpsc::RecvTimeoutError::Timeout;
-    let child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    let child = c.spawn()?;
     let pgid = child.id();
     let (done, wait) = std::sync::mpsc::channel::<()>();
     let watcher = std::thread::spawn(move || {
         if wait.recv_timeout(limit) != Err(Timeout) {
             return false; // the run ended on its own
         }
-        let kill = |sig: &str| drop(Command::new("/bin/kill").args([sig, "--", &format!("-{pgid}")]).status());
-        kill("-TERM");
+        kill_tree(pgid, false);
         if wait.recv_timeout(std::time::Duration::from_secs(5)) == Err(Timeout) {
-            kill("-KILL");
+            kill_tree(pgid, true);
         }
         true
     });
@@ -2013,13 +2049,14 @@ fn tex_home() -> PathBuf {
 /// the home folder (tokens, cloud keys, other projects) beyond what TeX itself needs: a document
 /// runs code (LuaTeX) and a fetched version is built before anyone has read it. TeX's font cache and
 /// temp files go to that app folder, so nothing a document leaves there is read by a TeX run outside.
-/// macOS `sandbox-exec`; without it TeX runs unsandboxed, said on stderr.
+/// macOS `sandbox-exec`; elsewhere (Linux, Windows, or a Mac without it) TeX runs unsandboxed, said once on stderr.
 /// shortcut: a TeX Live installed under the home folder (`~/texlive`) is unreadable, and a project may
 /// not input a file from outside its own folder; allow the folder in `readable` if that ever matters.
 fn tex_cmd(program: &str, project: &Path, outdir: &Path) -> Command {
     let sandbox = Path::new("/usr/bin/sandbox-exec");
-    if !sandbox.exists() {
-        eprintln!("sandbox-exec is missing: {program} runs without a sandbox");
+    if !cfg!(target_os = "macos") || !sandbox.exists() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| eprintln!("no sandbox on this system (macOS sandbox-exec only): TeX runs unsandboxed"));
         return cmd(program);
     }
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()); // the sandbox sees /private/var, not /var
@@ -2043,8 +2080,7 @@ fn tex_cmd(program: &str, project: &Path, outdir: &Path) -> Command {
     profile += "(deny file-read* (subpath (param \"SETTINGS\")))";
     let settings = config_path().ok().and_then(|p| p.parent().map(real)).unwrap_or_else(|| PathBuf::from("/nonexistent"));
     c.arg(format!("-DHOME={}", real(&home).display())).arg(format!("-DSETTINGS={}", settings.display())).arg("-p").arg(profile).arg(program);
-    // GUI apps launched from Finder don't get the shell PATH
-    c.env("PATH", format!("/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:{}", std::env::var("PATH").unwrap_or_default()));
+    c.env("PATH", tool_path());
     c.env("TEXMFCACHE", own.join("texmf-var")).env("VARTEXFONTS", own.join("texmf-var/fonts")).env("TMPDIR", own.join("tmp"));
     c
 }
@@ -2782,11 +2818,9 @@ async fn synctex_spans(path: PathBuf, pdf: PathBuf, want: Vec<(String, Vec<u32>)
     own_pdf(&path, &pdf)?;
     tauri::async_runtime::spawn_blocking(move || {
         let gz = if pdf.parent() == Some(path.join("builds").as_path()) { synctex_for(&pdf) } else { pdf.with_extension("synctex.gz") };
-        let out = cmd("gzip").arg("-dc").arg(&gz).output().map_err(|e| format!("cannot run gzip: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("no SyncTeX data for {}", pdf.display()));
-        }
-        Ok(spans_in(&String::from_utf8_lossy(&out.stdout), &want))
+        let mut text = Vec::new();
+        fs::File::open(&gz).and_then(|f| std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(f), &mut text)).map_err(|_| format!("no SyncTeX data for {}", pdf.display()))?;
+        Ok(spans_in(&String::from_utf8_lossy(&text), &want))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3160,6 +3194,7 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    #[cfg(unix)]
     #[test]
     fn linked_files_count_as_inputs_and_search_hits() {
         let (d, out) = (scratch("links"), scratch("links-out"));
@@ -3177,7 +3212,7 @@ mod tests {
     /// Real latexmk: one commit, three documents; `a` and `b` build, `bad` has an error.
     #[test]
     fn builds_keep_one_pdf_per_main_file() {
-        if !Path::new("/Library/TeX/texbin/latexmk").exists() {
+        if !have_latexmk() {
             return;
         }
         let d = scratch("build");
@@ -3219,8 +3254,13 @@ mod tests {
         }
     }
 
+    /// Whether `program` runs (TeX is not installed on every machine the tests run on).
+    fn have(program: &str) -> bool {
+        cmd(program).arg("--version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    }
+
     fn have_latexmk() -> bool {
-        Path::new("/Library/TeX/texbin/latexmk").exists()
+        have("latexmk")
     }
 
     /// Commits everything in `d` (a repository is made on the first call); returns the commit id.
@@ -3288,6 +3328,7 @@ mod tests {
     }
 
     /// A TeX run that never ends is killed with everything it started.
+    #[cfg(unix)]
     #[test]
     fn endless_run_is_killed_with_its_children() {
         let mut c = Command::new("sh");
@@ -3303,6 +3344,7 @@ mod tests {
     /// TeX runs in a sandbox: no network, writes only in the project (and not into any `.git`) and the
     /// app's own TeX folder, reads nothing of the home folder but TeX's own and the project, nothing of
     /// the app's settings. Shell commands first, then a LuaLaTeX document that tries the same from Lua.
+    #[cfg(target_os = "macos")]
     #[test]
     fn tex_cannot_leave_the_project() {
         if !Path::new("/usr/bin/sandbox-exec").exists() {
@@ -3352,7 +3394,7 @@ mod tests {
         assert!(!ok("curl", &["-s", "-m", "5", &url]), "reached the network");
         assert!(port.accept().is_err(), "a connection was made");
 
-        if !have_latexmk() || !Path::new("/Library/TeX/texbin/lualatex").exists() {
+        if !have_latexmk() || !have("lualatex") {
             return;
         }
         let lua = |p: &Path, mode: &str| format!("io.open('{}','{mode}')", p.display());
@@ -3385,6 +3427,7 @@ mod tests {
 
     /// Every engine still builds inside the sandbox: fonts by name, BibTeX, a PNG, an EPS (converted
     /// beside it), `\include` into a folder, a main file in a folder, and LaTeX to DVI.
+    #[cfg(target_os = "macos")]
     #[test]
     fn every_engine_builds_in_the_sandbox() {
         if !have_latexmk() || !Path::new("/usr/bin/sandbox-exec").exists() {
@@ -3418,6 +3461,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_read_only_files() {
         use std::os::unix::fs::PermissionsExt;
@@ -3832,6 +3876,7 @@ mod tests {
     /// The sync runs in three steps, and the editor is free while the first and the last wait for the server: what
     /// is typed in the fetch is committed by the merge step before it merges. A file written after even that
     /// commit (the editor's autosave, say) is never merged over; a hook that runs right after the commit plays it.
+    #[cfg(unix)] // the hook is a shell script with a mode
     #[test]
     fn sync_merges_nothing_over_a_file_saved_meanwhile() {
         let (d, me, them) = server_and_clones("autosave");
@@ -3903,6 +3948,7 @@ mod tests {
         assert_eq!(synctex_for(Path::new("/p/builds/a b · lualatex.pdf")), Path::new("/p/.cache/synctex/a b · lualatex.synctex.gz"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn saves_atomically_and_through_a_link() {
         let d = std::env::temp_dir().join(format!("overtree-atomic-{}", std::process::id()));

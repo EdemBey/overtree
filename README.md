@@ -1,6 +1,6 @@
 # overtree
 
-A Mac desktop app for working on Overleaf (and any git-hosted) LaTeX projects locally: edit, build and read the PDF side by side, compare versions, and sync with co-authors — without opening Overleaf.
+A desktop app (macOS, Linux, Windows) for working on Overleaf (and any git-hosted) LaTeX projects locally: edit, build and read the PDF side by side, compare versions, and sync with co-authors — without opening Overleaf.
 
 Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`) and a vanilla TypeScript frontend (`src/`, CodeMirror 6 and pdf.js).
 
@@ -10,13 +10,27 @@ Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`)
 - **Editor and PDF.** Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵; a full build the first time, and always for LaTeX) or a full latexmk build (⇧⌘↵). Nothing is rebuilt when no input changed. Double-click a word in the PDF to jump to its source; selecting source text marks it in the PDF. Notes and highlights on the PDF, search across the project (⇧⌘F) and in the PDF (⌘F), spell check, autosave.
 - **Compare.** Any two versions — git commits, Overleaf history versions, or your uncommitted working tree — as a word-level list of changes with the new PDF marked. Restore a whole version or a single file from there.
 - **Sync.** One button: commit (with a generated message), fetch, merge, push. Edits to different words of the same paragraph are merged automatically; real conflicts get *Keep mine / Keep theirs / Keep both* in the editor. Optional auto-sync when you pause typing. Sync refuses to publish new files that look like keys, secrets or TeX build output.
-- **Sandboxed TeX.** latexmk and the engines run under `sandbox-exec`: no network, no writes outside the project and the app's TeX cache, no reads elsewhere in your home folder (only your TeX and font folders), so no tokens or browser cookies, and a 10-minute limit.
+- **Sandboxed TeX (macOS).** latexmk and the engines run under `sandbox-exec`: no network, no writes outside the project and the app's TeX cache, no reads elsewhere in your home folder (only your TeX and font folders), so no tokens or browser cookies, and a 10-minute limit. Linux and Windows have the limit but no sandbox.
+
+## Download / Build
+
+Installers (.dmg, .deb, .AppImage, .msi, .exe) are built by GitHub Actions (`.github/workflows/build.yml`) for macOS (Apple silicon and Intel), Linux (x86-64) and Windows (x86-64). A run of that workflow, or a pull request, attaches them as artifacts; a pushed `v*` tag adds them to a draft release.
+
+Caveats:
+
+- **The builds are unsigned.** On macOS, Gatekeeper refuses the app on a double click: right-click it, choose Open, and confirm once (or `xattr -dr com.apple.quarantine /Applications/overtree.app`). On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
+- **The TeX sandbox is macOS-only.** It is built on `sandbox-exec`. On Linux and Windows, TeX runs with your user's rights (the 10-minute limit still applies), so only build projects you trust there. The Linux and Windows builds are new: they build in CI, but have not been used much yet.
 
 ## Requirements
 
-- macOS
-- [MacTeX](https://www.tug.org/mactex/) (or a TeX Live installed outside your home folder, with `latexmk` and `synctex`)
-- git
+On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` on the PATH (the app uses the PATH it is started with).
+
+- **macOS:** [MacTeX](https://www.tug.org/mactex/), or a TeX Live installed outside your home folder.
+- **Linux:** TeX Live from your distribution, with latexmk, plus `unzip` and `curl` (for Overleaf history and the update check) and webkit2gtk 4.1 (the .deb depends on it; the AppImage carries its own).
+  - Debian/Ubuntu: `sudo apt install latexmk texlive-latex-extra texlive-xetex texlive-luatex` (or `texlive-full`); webkit2gtk is `libwebkit2gtk-4.1-0`.
+  - Fedora: `sudo dnf install texlive-latexmk texlive-scheme-medium`; webkit2gtk is `webkit2gtk4.1`.
+- **Windows:** [TeX Live](https://tug.org/texlive/windows.html) or [MiKTeX](https://miktex.org/), with latexmk. MiKTeX's latexmk needs Perl, for example [Strawberry Perl](https://strawberryperl.com/). Windows 10 or later (it includes `curl` and `tar`, which the app calls).
+- The TeX sandbox is macOS-only (see above): on Linux and Windows a co-author's document builds without one, with your user's rights, so open only projects you trust.
 - For Overleaf projects: Overleaf's git integration and a git token (Overleaf → Account settings). *Connect Overleaf* signs in once in an app window, so the app can read Overleaf's history: who edited what, and older versions for Compare.
 
 ## Develop
@@ -31,7 +45,13 @@ cd src-tauri && cargo test   # backend tests; some run real latexmk and git
 npm run tauri build    # release build
 ```
 
+## Updates
+
+The ⋯ menu on the home screen has *Check for updates*; the app also checks once a day by itself. That is one request to `api.github.com` for the latest release, with no personal data in it. Nothing is installed by itself: a newer version opens its release page.
+
 ## Where things are kept
+
+macOS paths. On Linux the config is in `~/.config/overtree` and the cache in `~/.cache/overtree`; on Windows in `%APPDATA%\overtree\overtree\config` and `%LOCALAPPDATA%\overtree\overtree\cache`.
 
 | What | Where |
 |---|---|
