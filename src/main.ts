@@ -44,8 +44,17 @@ type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: str
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const dark = matchMedia("(prefers-color-scheme: dark)");
+/** A path as the Finder's title bar would say it: the home folder (this is a Mac app) is "~". */
+const tilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 let parent = localStorage.getItem("parent"); // the folder the last clone went into
-if (parent) $("parent").textContent = parent;
+/** The folder button of the clone bar names the folder itself: a long path by its last two folders, which are
+ * what tells folders apart (every iCloud Drive path starts with the same 48 characters). */
+function showParent() {
+  const t = tilde(parent ?? "");
+  $("pick").textContent = !parent ? "Choose folder…" : t.length > 34 ? `…/${t.split("/").slice(-2).join("/")}` : t;
+  $("pick").title = parent ? `New clones go into ${parent}. Click to choose another folder.` : "Choose the folder new clones go into";
+}
+showParent();
 
 function say(text: string, error = false) {
   $("msg").textContent = text;
@@ -171,7 +180,7 @@ async function refresh() {
   $("filter").hidden = !tagFilter;
   $("ftag").textContent = tagFilter ?? "";
   $("empty").hidden = shown.length > 0;
-  $("empty").textContent = tagFilter ? "No project has this tag." : "No projects yet. Paste a git URL above to clone your first one.";
+  $("empty").textContent = tagFilter ? "No project has this tag." : "No projects yet. Paste an Overleaf project link or a git URL above to clone your first one.";
   // a chip filters the list; pressing the active one clears the filter
   const filterChip = (t: string, cls: string) => {
     const on = tagFilter !== null && fold(tagFilter) === fold(t);
@@ -184,14 +193,16 @@ async function refresh() {
       const li = document.createElement("li");
       li.className = "card project";
       li.dataset.path = p.path;
-      li.innerHTML = `<span class="title"><b class="name"></b><button class="quiet rename" title="Rename (only here, not on the server)" aria-label="Rename project">✎</button></span><span class="path"></span><span class="meta"></span><span class="actions"><button class="quiet spin fetch" title="Check this project's server for new commits">Fetch</button><button class="quiet" title="Remove from this list. The files stay on disk.">Forget</button><button class="primary">Open</button></span><div class="tags"></div>`;
-      li.querySelector(".name")!.textContent = p.name;
-      li.querySelector(".path")!.textContent = p.path;
+      // two lines: what it is and what is new in it; then who wrote it, its tags and where it is on disk.
+      // The name opens it. Adding a tag, Fetch and Forget are rare: they wait for the pointer or the keyboard (styles.css)
+      li.innerHTML = `<div class="line"><span class="title"><button class="name"></button><button class="quiet rename" title="Rename (only here, not on the server)" aria-label="Rename project">✎</button></span><span class="meta"></span><span class="sp"></span><span class="when"></span></div><div class="line"><div class="tags"></div><span class="sp"></span><span class="actions"><button class="quiet spin fetch" title="Check this project's server for new commits">Fetch</button><button class="quiet" title="Remove from this list. The files stay on disk.">Forget</button></span><span class="path"></span></div>`;
+      const name = Object.assign(li.querySelector<HTMLButtonElement>(".name")!, { textContent: p.name, title: `Open ${p.name}` });
+      name.onclick = () => openProject(p).catch(oops);
+      Object.assign(li.querySelector<HTMLElement>(".path")!, { textContent: tilde(p.path), title: p.path });
       paintMeta(li, p);
       li.querySelector<HTMLButtonElement>(".rename")!.onclick = () => rename(li, p);
-      const [fetchBtn, forget, openBtn] = li.querySelectorAll<HTMLButtonElement>(".actions button");
+      const [fetchBtn, forget] = li.querySelectorAll<HTMLButtonElement>(".actions button");
       fetchBtn.onclick = () => checkOne(p).then(() => (typingInList() ? undefined : refresh())).catch(oops);
-      openBtn.onclick = () => openProject(p).catch(oops);
       forget.onclick = async () => {
         try {
           const sure = await confirm("The files stay on disk. Only its entry here and its tags are removed.", {
@@ -222,7 +233,7 @@ async function refresh() {
       input.onkeydown = (e) => {
         if (e.key === "Enter" && input.value.trim()) setTags([...p.tags, input.value.trim()]);
       };
-      tags.append(input);
+      li.querySelector(".actions")!.prepend(input); // with the other rare actions, so the tags never move under the pointer
       return li;
     }),
   );
@@ -244,14 +255,14 @@ const why = (e: string) =>
     ? e.endsWith(":rejected") ? "the server rejected the saved token" : "the server wants a token"
     : (e.split("\n").filter(Boolean).pop() ?? e).replace(/^(fatal|error): /, "").replace(/^unable to access '[^']*': /, "");
 
-/** The line under a card's name: when the project was last edited, the commits the user hasn't seen with who made
- * them, and why its last check failed, if it did. */
+/** Beside a card's name: the commits the user hasn't seen with who made them, and why its last check failed, if it
+ * did. At the line's end: when the project was last edited. */
 function paintMeta(li: HTMLElement, p: Project) {
   const o = ov[p.path];
   const c = checks.get(p.path);
   const meta = li.querySelector<HTMLElement>(".meta")!;
   meta.replaceChildren();
-  if (o?.last) meta.append(`updated ${ago(o.last)}`);
+  li.querySelector(".when")!.textContent = o?.last ? `updated ${ago(o.last)}` : "";
   if (o?.new.length) {
     const b = chip(`${o.new.length} new · ${o.who.join(", ")}`, "new", () => whatsNew(p, o).catch(oops));
     b.title = `Compare what you last saw with the newest version:\n${o.new.slice(0, 8).map((n) => `${n.author} · ${n.summary}`).join("\n")}${o.new.length > 8 ? "\n…" : ""}`;
@@ -273,7 +284,8 @@ function paintNews() {
   const changed = listed.filter((p) => ov[p.path]?.new.length);
   const failed = listed.filter((p) => checks.get(p.path)?.error);
   const out: (string | HTMLElement)[] = [];
-  if (waiting) out.push(`Checking ${waiting} project${waiting > 1 ? "s" : ""} for new commits…`);
+  // an element of its own: two bare strings side by side would run together ("…commits…New since…")
+  if (waiting) out.push(el("span", "", `Checking ${waiting} project${waiting > 1 ? "s" : ""} for new commits…`));
   if (changed.length) out.push("New since you last looked:");
   for (const p of changed) {
     const o = ov[p.path];
@@ -281,7 +293,7 @@ function paintNews() {
     b.title = `${p.name}: compare what you last saw with the newest version`;
     out.push(b);
   }
-  if (!waiting && !changed.length && checkedAt) out.push(`No new commits · checked ${new Date(checkedAt).toLocaleTimeString(undefined, { timeStyle: "short" })}`);
+  if (!waiting && !changed.length && checkedAt && listed.length) out.push(`No new commits · checked ${new Date(checkedAt).toLocaleTimeString(undefined, { timeStyle: "short" })}`);
   if (!waiting && failed.length) {
     const reason = (p: Project) => why(checks.get(p.path)!.error!);
     out.push(Object.assign(el("span", "warn", `${failed.length} not checked: ${reason(failed[0])}`), { title: failed.map((p) => `${p.name}: ${reason(p)}`).join("\n") }));
@@ -610,7 +622,7 @@ async function pickFolder() {
   if (typeof dir === "string") {
     parent = dir;
     localStorage.setItem("parent", dir);
-    $("parent").textContent = dir;
+    showParent();
   }
 }
 

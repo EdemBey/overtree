@@ -9,22 +9,11 @@
   </head>
   <body>
     <main id="app">
-      <header>
-        <h1>overtree</h1>
-        <p class="muted">Local LaTeX projects, cloned from git</p>
-      </header>
-
-      <form id="add" class="card">
-        <label for="url">Clone a project</label>
-        <div class="row">
-          <input id="url" placeholder="Overleaf project link (overleaf.com/project/…) or a git URL" spellcheck="false" autocorrect="off" required />
-          <button type="submit" id="clonebtn" class="primary spin">Clone</button>
-        </div>
-        <div class="row">
-          <span class="muted">into</span>
-          <button type="button" id="pick">Folder…</button>
-          <span id="parent" class="path">no folder chosen</span>
-        </div>
+      <form id="add" class="row">
+        <input id="url" placeholder="Clone a project: paste an Overleaf link (overleaf.com/project/…) or a git URL" aria-label="Clone a project: an Overleaf project link or a git URL" spellcheck="false" autocorrect="off" required />
+        <span class="muted">into</span>
+        <button type="button" id="pick"></button>
+        <button type="submit" id="clonebtn" class="primary spin">Clone</button>
       </form>
       <p id="msg" role="status"></p>
       <form id="token" class="card" hidden>
@@ -39,8 +28,9 @@
       <div class="row">
         <h2>Projects</h2>
         <span id="filter" hidden>Filter: <b id="ftag"></b> <button id="fclear" class="x" aria-label="Clear filter">×</button></span>
-        <button id="olbtn" title="Sign in to Overleaf once so overtree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)">Connect Overleaf</button>
+        <span class="sp"></span>
         <button id="fetchall" class="spin" title="Check every project's server for new commits now. This also happens when overtree starts.">Fetch all</button>
+        <button id="olbtn" title="Sign in to Overleaf once so overtree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)">Connect Overleaf</button>
         <select id="sort" aria-label="Sort projects" title="Sort projects">
           <option value="recent">Last edited</option>
           <option value="name">Name</option>

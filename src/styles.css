@@ -60,7 +60,6 @@
 body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p, ul { margin: 0; }
 ul { padding: 0; list-style: none; }
-h1 { font-size: 22px; letter-spacing: -0.02em; }
 h2 { font-size: 15px; font-weight: 600; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); }
@@ -116,14 +115,14 @@ select {
 }
 
 /* ---- home ---- */
-#app { display: flex; flex-direction: column; gap: var(--s3); max-width: 820px; margin: 0 auto; padding: var(--s5) var(--s4) 48px; }
+#app { display: flex; flex-direction: column; gap: var(--s3); max-width: 820px; margin: 0 auto; padding: var(--s4) var(--s4) 48px; }
 .card { display: grid; gap: var(--s2); padding: var(--s3) var(--s4); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .card > label { font-weight: 600; }
 .row { display: flex; align-items: center; gap: var(--s2); }
 .row > input { flex: 1; }
 .path { overflow: hidden; color: var(--muted); font: 11.5px var(--mono); text-overflow: ellipsis; white-space: nowrap; -webkit-user-select: text; user-select: text; }
 #msg:empty { display: none; }
-#graphbtn { margin-left: auto; }
+#pick { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; } /* it names the folder; one very long folder name is cut, its tooltip has the path whole */
 #filter { display: inline-flex; align-items: center; gap: var(--s1); height: 22px; padding: 0 2px 0 10px; border-radius: 11px; background: var(--accent-soft); color: var(--accent-fg); font-size: 12px; }
 #graph { height: min(52vh, 440px); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .hint { display: -webkit-box; height: 2.9em; overflow: hidden; font-size: 12px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } /* two lines, always: what the pointer is on must not move the list */
@@ -131,14 +130,27 @@ select {
 #list { display: grid; gap: var(--s2); }
 #empty { padding: 36px var(--s4); border: 1px dashed var(--border); border-radius: var(--radius-lg); color: var(--muted); text-align: center; }
 
-.project { grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s3); align-items: center; }
-.project .name { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
-.project .actions { display: flex; grid-area: 1 / 2 / span 2; gap: var(--s2); }
-.project .tags { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 6px; align-items: center; margin-top: var(--s2); }
+/* a project is two lines: what it is and what is new in it, then who wrote it, its tags and where it is on disk */
+.project { gap: var(--s1); padding: 10px var(--s4); }
+.project .line { display: flex; gap: var(--s2); align-items: center; min-width: 0; min-height: 24px; }
+.project .title { display: flex; flex: 0 1 auto; gap: 4px; align-items: center; min-width: 0; }
+.project .name { display: block; flex: 0 1 auto; min-width: 0; height: auto; padding: 0; border: 0; overflow: hidden; background: none; font-size: 14px; font-weight: 600; text-overflow: ellipsis; }
+.project .name:hover { box-shadow: none; text-decoration: underline; } /* the name opens the project */
+.project .meta, .project .when { display: flex; flex: none; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
+/* the tags keep the room the rare actions need beside them, so a card is as tall under the pointer as without it */
+.project .tags { display: flex; flex: none; flex-wrap: wrap; gap: 6px; align-items: center; max-width: calc(100% - 310px); }
+.project .path { flex: 0 1 auto; min-width: 10ch; } /* the one part of the line that gives way */
+/* what is rarely wanted waits for the pointer or the keyboard, and takes no room until then; a fetch that is
+   running stays in sight, alone */
+.project .actions { display: none; flex: none; gap: 2px; align-items: center; }
+.project .actions button { height: 22px; padding: 0 var(--s2); color: var(--muted); font-size: 12px; }
+.project:hover .actions, .project:focus-within .actions, .project .actions:has(:disabled) { display: flex; }
+.project:not(:hover, :focus-within) .actions > :not(:disabled) { display: none; }
 .chip, input.addtag { height: 22px; padding: 0 9px; border-radius: 11px; background: none; font-size: 12px; }
-.chip.auto { border-style: dashed; color: var(--muted); } /* authors come from git, tags from the user */
-input.addtag { width: 7em; border-style: dashed; }
-input.addtag:focus { width: 11em; border-style: solid; }
+.chip.auto { padding: 0 4px; border-color: transparent; color: var(--muted); } /* authors come from git and read as text; tags are the user's and keep their outline */
+.chip.auto:first-child { margin-left: -4px; } /* its text, not its padding, lines up with the name */
+input.addtag { width: 7em; margin-right: var(--s1); border-style: dashed; }
+input.addtag:focus { border-style: solid; }
 /* a tag and its × share one outline */
 .pill { display: inline-flex; }
 .pill .chip { padding-right: 5px; border-right: 0; border-radius: 11px 0 0 11px; }
@@ -278,11 +290,9 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .pdfcol .here { position: absolute; z-index: 2; border-radius: 2px; background: color-mix(in srgb, var(--accent) 22%, transparent); mix-blend-mode: multiply; pointer-events: none; animation: flash 1.2s ease-out; }
 
 /* home: activity and rename */
-.project .title { display: flex; gap: 4px; align-items: center; min-width: 0; }
-.project .rename { padding: 0 4px; opacity: 0; font-size: 12px; }
+.project .rename { flex: none; height: 22px; padding: 0 4px; opacity: 0; font-size: 12px; }
 .project:hover .rename, .project .rename:focus-visible { opacity: 0.7; }
 .project .renamebox { font: 600 14px -apple-system, system-ui, sans-serif; min-width: 16em; }
-.project .meta { grid-column: 1; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .chip.new { border-style: solid; border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .pill .chip.new + .x { border-color: var(--accent); color: var(--accent); } /* × marks them as seen */
 /* the check for new commits: a line over the list, and why a project could not be checked */
@@ -308,12 +318,12 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .split > .gutter:has(+ [hidden]) { display: none; }
 .pdfcol .pages { width: max-content; min-width: 100%; }
 
-#olbtn.ok { color: var(--accent); border-color: var(--accent); }
+#olbtn.ok { border-color: transparent; background: none; color: var(--muted); } /* set up once: from then on a fact, not a call to action */
 
 /* sort and drag-to-reorder */
-#sort { margin-left: auto; }
 .project { cursor: grab; }
 .project button, .project input { cursor: auto; }
+.project .name { cursor: pointer; }
 .project { transition: box-shadow 0.18s ease, scale 0.18s ease; }
 /* lifted out of the list: it grows a little (animated), casts a deep shadow and rides on the
    pointer (translate, not animated, so it doesn't lag) */
