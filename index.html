@@ -60,55 +60,53 @@
       <div class="bar">
         <button id="back" class="quiet">‹ Projects</button>
         <b id="pname"></b>
-        <div class="group edit-only">
-          <button id="setmain" title="Use this file as the root document">Set as main</button>
-          <button id="addcomment" title="Leave a comment for your co-authors above the cursor's line (⇧⌘C): a signed % line that git carries to them and the PDF does not print. ⌘/ comments the selected lines out.">Comment</button>
-          <button id="topdf" title="Show where the cursor's line is printed in the PDF (⌥⌘J). The other way: double-click a word in the PDF, or ⌘-click it.">Find in PDF</button>
-          <button id="findall" title="Search every text file of the project (⇧⌘F). To search the PDF's text, press ⌘F with the pointer on the PDF.">Find</button>
+        <div class="group edit-only" id="gitgroup">
+          <button id="gitstate" class="quiet gitstate"></button>
+          <button id="gsync" class="spin" title="Commit what changed, merge your co-authors' commits from the server, then push: one step. A conflict stops it before anything is pushed.">Sync</button>
         </div>
-        <div class="group cmp-only">
+        <form id="gtokform" class="group fill edit-only" hidden>
+          <label>New token for <b id="gtokhost"></b> <input id="gtok" type="password" required /></label>
+          <button class="primary">Save &amp; sync</button>
+          <button type="button" id="gtokcancel" class="quiet">Cancel</button>
+        </form>
+        <form id="commitform" class="group fill edit-only" hidden>
+          <input id="cmsg" placeholder="Commit message (empty: the one written for you)" aria-label="Commit message" spellcheck="true" autocomplete="off" />
+          <button class="primary">Sync</button>
+          <button type="button" id="ccancel" class="quiet">Cancel</button>
+        </form>
+        <div class="group vers cmp-only">
           <span class="mode">Compare</span>
           <label>Old <select id="va"></select></label>
           <label>New <select id="vb"></select></label>
           <button id="oldbtn" aria-pressed="false" title="Also build the old version and show its PDF beside the new one">Old PDF</button>
         </div>
-        <div class="group">
-          <select id="engine" aria-label="TeX engine" title="TeX engine">
-            <option value="pdflatex">pdfLaTeX</option><option value="latex">LaTeX</option><option value="xelatex">XeLaTeX</option><option value="lualatex">LuaLaTeX</option>
-          </select>
+        <div class="group end">
           <button id="compile" class="primary spin edit-only" title="One quick TeX pass. References and the table of contents may lag one build behind.">Compile <kbd>⌘↵</kbd></button>
           <button id="fullbuild" class="spin edit-only" title="Full build with latexmk: reruns TeX and BibTeX until references settle">Full <kbd>⇧⌘↵</kbd></button>
           <button id="runcmp" class="primary spin cmp-only" title="Compare the two versions again. An Overleaf version is fetched only when you press this.">Compare <kbd>⌘↵</kbd></button>
         </div>
-        <div class="group edit-only" id="gitgroup">
-          <button id="gitstate" class="quiet gitstate"></button>
-          <button id="gsync" class="spin" title="Commit what changed, merge your co-authors' commits from the server, then push: one step. A conflict stops it before anything is pushed.">Sync</button>
-        </div>
-        <form id="gtokform" class="group edit-only" hidden>
-          <label>New token for <b id="gtokhost"></b> <input id="gtok" type="password" required /></label>
-          <button class="primary">Save &amp; sync</button>
-          <button type="button" id="gtokcancel" class="quiet">Cancel</button>
-        </form>
-        <form id="commitform" class="group edit-only" hidden>
-          <input id="cmsg" placeholder="Commit message (empty: the one written for you)" aria-label="Commit message" spellcheck="true" autocomplete="off" />
-          <button class="primary">Sync</button>
-          <button type="button" id="ccancel" class="quiet">Cancel</button>
-        </form>
-        <div class="group end">
-          <button id="cmpbtn">Compare…</button>
+        <div class="group">
+          <button id="cmpbtn" title="See what changed between two versions, in the source and in the PDF">Compare</button>
         </div>
       </div>
 
       <div class="split" id="edit">
         <div class="pane" id="treepane">
-          <h3 class="panehead"><span class="ptitle">Files</span></h3>
+          <h3 class="panehead">
+            <span class="ptitle">Files</span><i class="sp"></i>
+            <button id="findall" class="quiet" title="Search every text file of the project (⇧⌘F). To search the PDF's text, press ⌘F with the pointer on the PDF.">Search</button>
+          </h3>
           <nav id="tree" aria-label="Project files"></nav>
         </div>
-        <div class="pane" id="editpane">
-          <h3 class="panehead"><span class="ptitle">Editor</span></h3>
+        <div class="pane" id="editpane" data-name="Editor">
+          <h3 class="panehead">
+            <span class="ptitle" id="fname">Editor</span><i class="sp"></i>
+            <button id="addcomment" class="quiet" title="Leave a comment for your co-authors above the cursor's line (⇧⌘C): a signed % line that git carries to them and the PDF does not print. ⌘/ comments the selected lines out.">Comment</button>
+            <button id="topdf" class="quiet" title="Show where the cursor's line is printed in the PDF (⌥⌘J). The other way: double-click a word in the PDF, or ⌘-click it.">Show in PDF</button>
+          </h3>
           <div id="psearch" hidden role="search">
             <div class="row">
-              <input id="psq" placeholder="Find in all files" aria-label="Find in all files" spellcheck="false" autocomplete="off" />
+              <input id="psq" placeholder="Search all files" aria-label="Search all files" spellcheck="false" autocomplete="off" />
               <span id="psn" role="status"></span>
               <button id="psx" class="quiet" aria-label="Close the search" title="Close (Esc)">×</button>
             </div>
@@ -164,7 +162,10 @@
 
       <div class="statusbar">
         <span id="status" role="status"></span>
-        <span id="mainname" title="The root document that Compile and Compare build"></span>
+        <label title="The root document that Compile and Compare build">Main file <select id="mainsel"></select></label>
+        <select id="engine" aria-label="TeX engine" title="The TeX engine that Compile and Compare build with">
+          <option value="pdflatex">pdfLaTeX</option><option value="latex">LaTeX</option><option value="xelatex">XeLaTeX</option><option value="lualatex">LuaLaTeX</option>
+        </select>
       </div>
     </section>
   </body>

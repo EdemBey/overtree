@@ -147,11 +147,16 @@ input.addtag:focus { width: 11em; border-style: solid; }
 
 /* ---- project ---- */
 #work { display: flex; flex-direction: column; height: 100vh; background: var(--surface); }
-.bar { display: flex; flex-wrap: wrap; gap: 6px var(--s2); align-items: center; min-height: 44px; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
+/* one row at any width: the project's name and Compare's two menus give way, nothing wraps */
+.bar { display: flex; flex: none; gap: var(--s2); align-items: center; height: 44px; padding: 0 var(--s3); overflow: hidden; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.bar > * { flex: none; }
 .group { display: flex; gap: var(--s2); align-items: center; min-width: 0; margin-left: var(--s1); padding-left: var(--s3); border-left: 1px solid var(--border); }
-.group.end { margin-left: auto; border-left: 0; }
+.bar > .group.fill { flex: 1 1 60ch; } /* a form that takes the place of the git controls, and room from the name */
+.bar > .group.vers { flex: 0 1 auto; }
+.bar > .group.end { margin-left: auto; border-left: 0; }
 .bar label { display: flex; gap: 6px; align-items: center; min-width: 0; color: var(--muted); }
-#pname { overflow: hidden; max-width: 26ch; text-overflow: ellipsis; white-space: nowrap; }
+.bar > #pname { flex: 0 100 auto; min-width: 8ch; overflow: hidden; text-overflow: ellipsis; } /* 100: it gives way long before a form or a menu does */
+#gtokform label, #gtok { flex: 1; }
 #va, #vb { max-width: 22vw; }
 /* compare is a mode: the toolbar is tinted and trades its file and Compile controls for the two versions */
 #work.comparing .bar { background: linear-gradient(var(--accent-soft), var(--accent-soft)); }
@@ -164,6 +169,11 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .pane { display: flex; flex-direction: column; }
 .panehead { display: flex; flex: none; gap: var(--s2); align-items: center; height: 28px; padding: 0 var(--s3); border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .panehead span { overflow: hidden; color: var(--muted); font-weight: 400; text-overflow: ellipsis; }
+/* a pane's own actions sit in its header, quieter than its title */
+.panehead button { flex: none; height: 22px; padding: 0 var(--s2); font-size: 12px; font-weight: 400; }
+.panehead button:not([aria-pressed="true"]) { color: var(--muted); }
+#fname { display: flex; }
+#fname .dir { flex: 0 1 auto; white-space: nowrap; } /* where the header is short, the folders are cut and the name stays whole */
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .dot.del { background: var(--danger); }
 /* empty panes say what belongs in them */
@@ -203,7 +213,11 @@ input.addtag:focus { width: 11em; border-style: solid; }
 #errlist span { flex: none; color: var(--muted); }
 #errlist pre { margin: 0; padding: var(--s1) var(--s3); color: var(--muted); font: inherit; white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
 
-.statusbar { display: flex; gap: var(--s4); align-items: center; height: 24px; padding: 0 var(--s3); border-top: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.statusbar { display: flex; gap: var(--s3); align-items: center; height: 24px; padding: 0 var(--s2) 0 var(--s3); border-top: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+/* what is set once per project: the main file and the engine, as menus that read like text */
+.statusbar label { display: flex; flex: none; gap: 2px; align-items: center; }
+.statusbar select { flex: none; max-width: 30ch; height: 20px; padding: 0 18px 0 var(--s1); border-color: transparent; background-color: transparent; background-position: right 5px center; }
+.statusbar select:hover { border-color: var(--border); }
 #status { flex: 1; overflow: hidden; text-overflow: ellipsis; -webkit-user-select: text; user-select: text; cursor: auto; } /* errors land here: let them be copied */
 
 /* ---- compare: the list of changes ---- */
@@ -231,7 +245,7 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .chg ins, .chg del { padding: 0 1px; border-radius: 2px; text-decoration: none; }
 .chg ins { background: var(--add); }
 .chg del { background: var(--del); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
-.panehead .sp { flex: 1; }
+.sp { flex: 1; }
 .panehead .step { flex: none; width: 22px; height: 20px; padding: 0; font-size: 14px; }
 #cpos { flex: none; min-width: 5ch; text-align: center; font-variant-numeric: tabular-nums; }
 
@@ -249,7 +263,6 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .gitstate:disabled { opacity: 1; }
 .gitstate:enabled::after { content: " ✎"; }
 .gitstate .theirs { color: var(--accent-fg); font-weight: 600; } /* co-authors' commits: the one part that is news */
-#commitform { flex: 1; }
 #cmsg { flex: 1; min-width: 14ch; }
 
 /* notes on the PDF */
@@ -258,7 +271,6 @@ input.addtag:focus { width: 11em; border-style: solid; }
 .pdfcol .notepop { position: absolute; z-index: 3; width: 320px; padding: 8px; border-radius: 8px; background: #fff8d6; color: #222; box-shadow: 0 4px 16px #0005; }
 .notepop textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 13px -apple-system, system-ui, sans-serif; background: #fffdf0; color: #222; border: 1px solid #d9c76a; border-radius: 4px; padding: 4px; }
 .notepop .row { display: flex; gap: 4px; align-items: center; margin-top: 6px; }
-.notepop .sp { flex: 1; }
 .notepop .src { font: 11px ui-monospace, monospace; color: #555; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
 .notepop button { padding: 0 8px; }
 /* "Find in PDF": where the cursor's line is printed */
@@ -370,19 +382,20 @@ input.addtag:focus { width: 11em; border-style: solid; }
 
 /* ---- collapsing a pane: its header becomes a thin strip with the title set upright-sideways; the strip opens it again ---- */
 .panehead .ptitle { color: var(--fg); font-weight: 600; }
-.panehead .fold { flex: none; width: 20px; height: 20px; margin-left: -6px; padding: 0; font-size: 14px; line-height: 1; color: var(--muted); }
+.panehead .fold { width: 20px; height: 20px; margin: 0 -6px 0 auto; padding: 0; font-size: 14px; line-height: 1; }
 .pane.folded { flex: none !important; width: 30px !important; min-width: 30px; cursor: pointer; background: var(--bg); }
 .pane.folded > :not(.panehead) { display: none !important; }
 .pane.folded .panehead { flex: 1; flex-direction: column; align-items: center; height: auto; padding: 6px 0; border-bottom: 0; }
 .pane.folded .panehead > :not(.fold):not(.ptitle) { display: none; }
 .pane.folded .ptitle { writing-mode: vertical-rl; }
+.pane.folded .fold { order: -1; margin: 0; }
+.pane.folded .ptitle .dir { display: none; }
 .split > .gutter:has(+ .folded), .split > .folded + .gutter { pointer-events: none; }
 
 /* ---- the highlights menu: a list at the top of the PDF pane ---- */
 #hlmenu b { min-width: 1.5em; padding: 0 5px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-fg); font-size: 11px; font-weight: 600; text-align: center; }
 #hlpanel { flex: none; display: flex; flex-direction: column; max-height: 45%; border-bottom: 1px solid var(--border); background: var(--surface); }
 #hlpanel .row { display: flex; flex: none; gap: var(--s2); align-items: center; padding: var(--s2) var(--s3); }
-#hlpanel .sp { flex: 1; }
 #hllist { min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
 #hllist .none { padding: var(--s3); color: var(--muted); }
 .hli { display: grid; grid-template-columns: 10px 1fr auto; gap: 2px var(--s2); align-items: start; padding: 6px var(--s3); border-bottom: 1px solid var(--border); cursor: pointer; }

@@ -677,6 +677,7 @@ let pdfRun = 0; // ignore a preview render that a newer compile replaced
 const view = new EditorView({ parent: $("editor") });
 const darkSlot = new Compartment(); // which of CodeMirror's built-in light/dark styles is on
 const engineSel = $<HTMLSelectElement>("engine");
+const mainSel = $<HTMLSelectElement>("mainsel");
 const mainKey = () => `main:${project!.path}`;
 const engineKey = () => `engine:${project!.path}`;
 const plural = (n: number) => `${n} error${n === 1 ? "" : "s"}`;
@@ -690,7 +691,12 @@ const fail = (e: unknown) => status(String(e), true);
 
 function setMain(rel: string) {
   localStorage.setItem(mainKey(), rel);
-  $("mainname").textContent = `Main file: ${rel}`;
+  if (![...mainSel.options].some((o) => o.value === rel)) mainSel.add(new Option(rel)); // a root that is no .tex file
+  mainSel.value = rel;
+  // as wide as its choice, not as its longest option: in the status bar it should read like text
+  const [ctx, cs] = [document.createElement("canvas").getContext("2d")!, getComputedStyle(mainSel)];
+  ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  mainSel.style.width = `${Math.ceil(ctx.measureText(rel).width) + 26}px`;
   markActive();
 }
 
@@ -721,6 +727,10 @@ function buildTree(files: string[]) {
     }),
   ];
   $("tree").replaceChildren(...render(root));
+  // the menu in the status bar offers the same files as roots; after a sync changed the list, it keeps its choice
+  const main = localStorage.getItem(mainKey());
+  mainSel.replaceChildren(...files.filter((f) => f.endsWith(".tex") || f === main).map((f) => new Option(f)));
+  if (main) mainSel.value = main;
 }
 
 function markActive() {
@@ -923,6 +933,10 @@ function show(rel: string, text: string) {
   file = rel;
   base = text;
   dirty = false;
+  // the editor's header names the file: its folders quietly, its name in full weight
+  const cut = rel.lastIndexOf("/") + 1;
+  $("fname").replaceChildren(el("span", "dir", rel.slice(0, cut)), rel.slice(cut) || "Editor");
+  $("fname").title = rel;
   $("tree").classList.remove("dirty");
   markActive();
   // a file with Windows line ends keeps them: the editor works in \n (so pasted text and line numbers stay right)
@@ -1064,9 +1078,9 @@ async function compile(full = false) {
 }
 
 engineSel.onchange = () => localStorage.setItem(engineKey(), engineSel.value);
-$("setmain").onclick = () => {
-  setMain(file);
-  status(`${file} is now the main file`);
+mainSel.onchange = () => {
+  setMain(mainSel.value);
+  status(`${mainSel.value} is now the main file`);
 };
 $("compile").onclick = () => compile();
 $("fullbuild").onclick = () => compile(true);
@@ -1127,7 +1141,7 @@ function showCompare(on: boolean) {
   $("work").classList.toggle("comparing", on); // styles.css swaps the toolbar's controls on this class
   $("cmp").hidden = !on;
   $("edit").hidden = on;
-  $("cmpbtn").textContent = on ? "Done" : "Compare…";
+  $("cmpbtn").textContent = on ? "Done" : "Compare";
   status(""); // the other mode's last message would read as this one's
   if (!on) view.focus();
 }
@@ -2307,6 +2321,7 @@ let psTimer = 0;
 
 function openSearch() {
   if (!project) return;
+  editSplit.reveal($("editpane")); // the search and its results live over the editor
   const { from, to } = view.state.selection.main;
   const sel = view.state.sliceDoc(from, to);
   if (sel && sel.length <= 100 && !sel.includes("\n")) psq.value = sel;
@@ -2896,7 +2911,7 @@ function splitters(container: HTMLElement) {
   const sync = () => {
     const open = panes().filter((p) => !folded(p));
     for (const [p, b] of buttons) {
-      const [on, title] = [folded(p), p.querySelector(".ptitle")?.textContent ?? "pane"];
+      const [on, title] = [folded(p), p.dataset.name ?? p.querySelector(".ptitle")?.textContent ?? "pane"]; // the editor's title is its file
       const last = !on && open.length === 1 && open[0] === p;
       b.textContent = on ? "+" : "−";
       b.disabled = last;
@@ -2917,7 +2932,7 @@ function splitters(container: HTMLElement) {
     const head = p.querySelector<HTMLElement>(":scope > .panehead");
     if (!head) continue;
     const b = Object.assign(document.createElement("button"), { className: "quiet fold", type: "button", onclick: () => toggle(p) });
-    head.prepend(b);
+    head.append(b); // at the right end, where a window's own controls for this would be
     buttons.set(p, b);
   }
   container.addEventListener("click", (e) => {
