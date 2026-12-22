@@ -286,7 +286,6 @@ input.addtag:focus { width: 11em; border-style: solid; }
 #tree.dirty .tfile.active::before { content: "● "; color: var(--accent-fg); } /* typed and not saved yet */
 
 /* draggable dividers */
-.split > * { min-width: 0; }
 .split > .gutter { flex: none; width: 5px; margin: 0 -2px; z-index: 1; cursor: col-resize; background: transparent; touch-action: none; }
 .split > .gutter:hover, .split > .gutter.drag { background: var(--accent); opacity: 0.5; }
 .split > .gutter:has(+ [hidden]) { display: none; }

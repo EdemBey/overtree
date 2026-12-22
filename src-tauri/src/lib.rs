@@ -258,6 +258,7 @@ fn clean_tex(s: &str) -> String {
 #[tauri::command]
 fn set_token(host: String, token: String) -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
+    let _lock = config_lock(); // read-modify-write of tokens.toml: two saves must not lose one
     if let Ok(s) = fs::read_to_string(tokens_path()?) {
         toml::from_str::<std::collections::BTreeMap<String, String>>(&s).map_err(|e| format!("tokens.toml is broken, fix or delete it: {e}"))?;
     }
@@ -332,6 +333,7 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
     let project = Project { name, url: url.trim().to_string(), path: dest, tags: vec![], seen: None };
     let _lock = config_lock();
     let mut cfg = load_config()?;
+    cfg.projects.retain(|p| p.path != project.path); // the folder was deleted by hand but the entry stayed
     cfg.projects.push(project.clone());
     save_config(&cfg)?;
     Ok(project)
@@ -527,7 +529,7 @@ async fn overleaf_connect(app: tauri::AppHandle) -> Result<(), String> {
             let cookies: Vec<_> = match w.cookies() {
                 Ok(c) => c
                     .into_iter()
-                    .filter(|c| c.domain().is_some_and(|d| "www.overleaf.com".ends_with(d.trim_start_matches('.'))))
+                    .filter(|c| c.domain().is_some_and(|d| matches!(d.trim_start_matches('.'), "overleaf.com" | "www.overleaf.com")))
                     .collect(),
                 Err(e) => {
                     log(format!("connect: cannot read cookies: {e}"));
@@ -541,6 +543,7 @@ async fn overleaf_connect(app: tauri::AppHandle) -> Result<(), String> {
             let header = cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; ");
             if let Err(e) = set_token(OVERLEAF_SESSION.into(), header) {
                 log(format!("connect: cannot save the session: {e}"));
+                let _ = w.close();
                 return;
             }
             log("connect: session saved".into());
@@ -568,11 +571,7 @@ fn overleaf_history_people(url: &str, cookie: &str, floor: Option<i64>, since: O
     if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(format!("odd Overleaf project id {id}"));
     }
-    let cookie = cookie.trim();
-    if cookie.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
-        return Err("the saved Overleaf cookies have odd characters; connect Overleaf again".into());
-    }
-    let get = |path: &str| overleaf_get(&format!("https://www.overleaf.com/project/{id}/{path}"), cookie);
+    let get = |path: &str| overleaf_curl(&format!("https://www.overleaf.com/project/{id}/{path}"), cookie, None);
     // everyone invited to the project, edits or not (GET /project/<id>/members, the list the
     // Share dialog shows; see Features/Collaborators in the Overleaf source)
     let mut people = parse_overleaf_members(&get("members")?)?;
@@ -604,14 +603,20 @@ fn overleaf_history_people(url: &str, cookie: &str, floor: Option<i64>, since: O
     Ok((people, last, fresh))
 }
 
-/// GET `url` on overleaf.com with the saved cookies (handed to curl on stdin, never on its
-/// command line). 401 or a login page instead of JSON mean the session has expired.
-fn overleaf_get(url: &str, cookie: &str) -> Result<String, String> {
-    overleaf_curl(url, cookie, None)
+/// curl's message for an HTTP 401 ("The requested URL returned error: 401"); a bare "401" inside a number
+/// ("after 30401 milliseconds") is no sign-in problem.
+fn is_http_401(err: &str) -> bool {
+    err.contains("error: 401")
 }
 
-/// curl to overleaf.com with the saved cookies; with `to`, the body is written to that file.
+/// curl to overleaf.com with the saved cookies (handed to curl on stdin, never on its command line); with `to`,
+/// the body is written to that file, else returned. 401 or a login page instead of JSON mean the session expired.
 fn overleaf_curl(url: &str, cookie: &str, to: Option<&Path>) -> Result<String, String> {
+    let cookie = cookie.trim();
+    // curl's config file reads quotes and backslashes as syntax, so a cookie with one could not be sent as is
+    if cookie.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
+        return Err("the saved Overleaf cookies have odd characters; connect Overleaf again".into());
+    }
     let mut c = cmd("curl");
     // a version zip is assembled on demand and can take minutes
     c.args(["-sS", "--fail", "--max-time", if to.is_some() { "420" } else { "30" }, "-K", "-"]);
@@ -631,7 +636,7 @@ fn overleaf_curl(url: &str, cookie: &str, to: Option<&Path>) -> Result<String, S
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         // only 401 (or a login page, see the parsers) means signed out; a 403 is one project we may not read
-        if err.contains("401") {
+        if is_http_401(&err) {
             return Err("OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into());
         }
         return Err(format!("Overleaf: {err}"));
@@ -707,7 +712,7 @@ async fn overleaf_versions(url: String) -> Result<Vec<OlVersion>, String> {
         // shortcut: the newest ~1000 history entries; older versions aren't listed
         for _ in 0..5 {
             let q = before.map_or("updates?min_count=200".to_string(), |b| format!("updates?min_count=200&before={b}"));
-            let body = overleaf_get(&format!("https://www.overleaf.com/project/{id}/{q}"), &cookie)?;
+            let body = overleaf_curl(&format!("https://www.overleaf.com/project/{id}/{q}"), &cookie, None)?;
             let (versions, next) = parse_overleaf_versions(&body)?;
             out.extend(versions);
             match next {
@@ -804,10 +809,11 @@ async fn overleaf_version_commit(path: PathBuf, url: String, v: i64, time: i64, 
 /// Reads one project's history on Overleaf, unless origin's tip is where it was at the last reading (or `force`).
 /// Everyone in it goes to `.cache/overleaf-authors.json`, which `overview` merges with the git authors; the newest
 /// edit to `.cache/overleaf-last`; who edited since the commit the user last saw to `.cache/overleaf-new.json`.
-/// A later reading stops where the one before it began. Returns how many people the project has.
-fn read_overleaf(p: &Project, cookie: &str, force: bool) -> Result<usize, String> {
+/// A later reading stops where the one before it began. Returns how many people the project has, and whether
+/// Overleaf was asked at all (not when the answer came from the files of the last reading).
+fn read_overleaf(p: &Project, cookie: &str, force: bool) -> Result<(usize, bool), String> {
     if !parse_url(&p.url).is_ok_and(|(host, ..)| host == "git.overleaf.com") {
-        return Ok(0);
+        return Ok((0, false));
     }
     let cache = p.path.join(".cache");
     let file = |name: &str| fs::read_to_string(cache.join(name)).ok();
@@ -816,7 +822,7 @@ fn read_overleaf(p: &Project, cookie: &str, force: bool) -> Result<usize, String
     let tip = o.tip.unwrap_or_default();
     let read: OlNew = file("overleaf-new.json").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     if !force && !tip.is_empty() && read.tip == tip {
-        return Ok(people.len());
+        return Ok((people.len(), false));
     }
     if force {
         people.clear();
@@ -842,7 +848,7 @@ fn read_overleaf(p: &Project, cookie: &str, force: bool) -> Result<usize, String
     write("overleaf-authors.json", serde_json::to_string(&people).map_err(|e| e.to_string())?)?;
     let new = OlNew { tip, seen: p.seen.clone().unwrap_or_default(), who: merge_authors(fresh) };
     write("overleaf-new.json", serde_json::to_string(&new).map_err(|e| e.to_string())?)?;
-    Ok(people.len())
+    Ok((people.len(), true))
 }
 
 /// Reads the Overleaf history of every project that changed since it was last read (with `force`, of every
@@ -854,7 +860,7 @@ async fn overleaf_people(force: bool) -> Result<usize, String> {
     let projects = load_config()?.projects;
     tauri::async_runtime::spawn_blocking(move || {
         let next = std::sync::atomic::AtomicUsize::new(0);
-        let results: Vec<Result<usize, String>> = std::thread::scope(|s| {
+        let results: Vec<Result<(usize, bool), String>> = std::thread::scope(|s| {
             let workers: Vec<_> = (0..4)
                 .map(|_| {
                     s.spawn(|| {
@@ -873,11 +879,14 @@ async fn overleaf_people(force: bool) -> Result<usize, String> {
         if let Some(Err(e)) = results.iter().find(|r| r.as_ref().is_err_and(|e| e.starts_with("OVERLEAF_LOGIN"))) {
             return Err(e.clone());
         }
-        // every project failed (offline, say): say why, rather than "0 people" as if all went well
-        if let (false, Some(Err(e))) = (results.iter().any(Result::is_ok), results.first()) {
-            return Err(e.clone());
+        // Overleaf answered for none of the projects it was asked about (offline, say): say why, rather than
+        // "0 people" as if all went well. A project answered from its files proves nothing about the connection.
+        if !results.iter().any(|r| matches!(r, Ok((_, true)))) {
+            if let Some(Err(e)) = results.iter().find(|r| r.is_err()) {
+                return Err(e.clone());
+            }
         }
-        Ok(results.into_iter().flatten().sum())
+        Ok(results.into_iter().flatten().map(|(n, _)| n).sum())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -898,7 +907,7 @@ async fn check_project(path: PathBuf) -> Result<Check, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // shortcut: a fetch that gets no bytes for five minutes is given up, so a dead connection cannot hold its
         // place in the queue forever; raise the limit if a huge project's first snapshot takes the server longer
-        let error = git_remote(&path, &["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=300", "fetch", "--prune", "--quiet"]).err();
+        let error = git_remote(&path, &["fetch", "--prune", "--quiet"]).err();
         let p = load_config()?.projects.into_iter().find(|p| p.path == path).ok_or("unknown project")?;
         if let (None, Some(cookie)) = (&error, token_for(OVERLEAF_SESSION)) {
             let _ = read_overleaf(&p, &cookie, false); // an expired session is reported by `overleaf_people`
@@ -1170,7 +1179,10 @@ fn save_atomic(file: &Path, content: &str) -> Result<(), String> {
     name.push(TMP_SUFFIX);
     let tmp = file.with_file_name(name);
     let put = || -> std::io::Result<()> {
-        fs::write(&tmp, content)?;
+        let mut f = fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, content.as_bytes())?;
+        f.sync_all()?; // else a power cut right after the rename can leave an empty file
+        drop(f);
         if let Ok(m) = fs::metadata(&file) {
             fs::set_permissions(&tmp, m.permissions())?;
         }
@@ -1210,10 +1222,11 @@ struct Build {
 fn parse_log(log: &str) -> Vec<TexError> {
     log.lines()
         .filter_map(|l| {
-            let i = l.find(".tex:")?;
-            let (num, msg) = l[i + 5..].split_once(": ")?;
+            // any file (.tex, .sty, .bbl…): up to the first colon, then a whole number and ": "
+            let (file, rest) = l.split_once(':')?;
+            let (num, msg) = rest.split_once(": ")?;
             Some(TexError {
-                file: l[..i + 4].trim_start_matches("./").to_string(),
+                file: file.trim_start_matches("./").to_string(),
                 line: num.parse().ok()?,
                 message: msg.to_string(),
             })
@@ -1249,6 +1262,7 @@ fn prepare_cache(path: &Path) -> Result<PathBuf, String> {
     git_exclude(path, "/.cache/");
     git_exclude(path, "/builds/");
     git_exclude(path, &format!("*{TMP_SUFFIX}"));
+    git_exclude(path, ".DS_Store"); // Finder's litter would otherwise be committed and make every tree look changed
     Ok(cache)
 }
 
@@ -1350,7 +1364,8 @@ fn parse_git_status(out: &str) -> GitState {
 
 fn git(path: &Path) -> Command {
     let mut c = cmd("git");
-    c.arg("-C").arg(path).env("GIT_TERMINAL_PROMPT", "0"); // never hang waiting for a password
+    // no optional locks: a background status must not collide with a fetch or pull of the same project
+    c.arg("--no-optional-locks").arg("-C").arg(path).env("GIT_TERMINAL_PROMPT", "0"); // never hang waiting for a password
     c
 }
 
@@ -1377,6 +1392,9 @@ const CRED_HELPER: &str = r#"credential.helper=!f() { test "$1" = get || return 
 /// A git command that talks to origin, with the saved token for origin's host if there is one.
 fn git_remote(path: &Path, args: &[&str]) -> Result<String, String> {
     let mut c = git(path);
+    // shortcut: a transfer that gets no bytes for five minutes is given up, so a dead connection (after sleep, say)
+    // cannot hold a project or a queue place forever; raise it if a huge project's first snapshot takes longer
+    c.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=300"]);
     let url = run_git(git(path).args(["remote", "get-url", "origin"])).unwrap_or_default();
     let host = parse_url(&url).ok().map(|(host, ..)| host);
     if let Some((host, token)) = host.as_ref().and_then(|h| Some((h, token_for(h)?))) {
@@ -1595,17 +1613,33 @@ fn commit_pdf(path: &Path, sha: &str, main: &str, engine: &str) -> PathBuf {
             Some(format!("{} {} {who}", ymd(t.seconds() + t.offset_minutes() as i64 * 60), &sha[..7]))
         })
         .unwrap_or_else(|| sha[..7].to_string());
-    // PDFs kept under the old name ("<date> <sha> <author> · <engine>.pdf", no main file in it) are never read again
-    for e in fs::read_dir(&builds).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if n.ends_with(".pdf") && n.matches(" · ").count() == 1 {
-            let _ = fs::remove_file(e.path());
-            let _ = fs::remove_file(synctex_for(&e.path()));
-        }
-    }
     let main = main.strip_suffix(".tex").unwrap_or(main);
     let name: String = format!("{} · {main}", label.trim()).chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
-    builds.join(format!("{name} · {engine}.pdf"))
+    let target = builds.join(format!("{name} · {engine}.pdf"));
+    prune_builds(path, &target, KEPT_PDFS);
+    target
+}
+
+/// How many kept PDFs `builds/` holds, newest first (about 6 MB each for a thesis).
+const KEPT_PDFS: usize = 20;
+
+/// Deletes all but the `keep` newest PDFs in `builds/` (by modification time), with their SyncTeX and error
+/// files; `spare` is the one about to be read or written and stays.
+fn prune_builds(path: &Path, spare: &Path, keep: usize) {
+    let mut pdfs: Vec<_> = fs::read_dir(path.join("builds"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "pdf") && e.path() != spare)
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    pdfs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, pdf) in pdfs.into_iter().skip(keep) {
+        let _ = fs::remove_file(&pdf);
+        let sync = synctex_for(&pdf);
+        let _ = fs::remove_file(&sync);
+        let _ = fs::remove_file(sync.with_file_name(format!("{}.errors.json", pdf.file_stem().unwrap_or_default().to_string_lossy())));
+    }
 }
 
 /// TeX names files relative to the folder it ran in, the main file's; the editor names them from the project root.
@@ -1751,6 +1785,9 @@ fn inputs_hash(root: &Path, seed: &str) -> u64 {
                 }
                 continue;
             }
+            if name == ".DS_Store" {
+                continue;
+            }
             let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "synctex", "gz", "overtree-tmp"];
             if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) {
                 continue;
@@ -1846,8 +1883,8 @@ fn list_commits(path: PathBuf) -> Result<Vec<Commit>, String> {
         let _ = walk.push(up); // co-authors' fetched commits are comparable before a pull
     }
     walk.set_sorting(git2::Sort::TIME).map_err(|e| e.to_string())?;
-    // shortcut: only the last 300 commits; add paging if projects grow past that
-    Ok(walk.take(300).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect())
+    // shortcut: only the last 5000 commits (6 ms per 300); add paging if projects grow past that
+    Ok(walk.take(5000).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect())
 }
 
 #[derive(Serialize, Default)]
@@ -1927,7 +1964,7 @@ fn commits_between(path: PathBuf, a: String, b: String) -> Result<Vec<Commit>, S
     let mut walk = repo.revwalk().map_err(|e| e.to_string())?;
     walk.push(oid(&b)?).map_err(|e| e.to_string())?;
     walk.hide(oid(&a)?).map_err(|e| e.to_string())?;
-    Ok(walk.take(300).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect())
+    Ok(walk.take(5000).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect())
 }
 
 // ---- compare: where changed lines are printed, and under which heading ----
@@ -2481,6 +2518,7 @@ mod tests {
         let h = inputs_hash(&d, "main.tex\0pdflatex");
         fs::write(d.join("main.aux"), "x").unwrap();
         fs::write(d.join("builds/old.pdf"), "x").unwrap();
+        fs::write(d.join(".DS_Store"), "x").unwrap();
         fs::write(d.join("main.tex"), "a").unwrap(); // saved again, same text
         assert_eq!(inputs_hash(&d, "main.tex\0pdflatex"), h);
         assert_ne!(inputs_hash(&d, "main.tex\0xelatex"), h);
@@ -2750,9 +2788,52 @@ mod tests {
                 TexError { file: "ch/a b.tex".into(), line: 12, message: "Missing $ inserted.".into() },
             ]
         );
+        // errors in other files count too (.bbl from a bad .bib entry, a project's own .sty); prose with colons does not
+        let log = "main.bbl:5: Misplaced alignment tab character &\n./my.sty:3: Undefined control sequence.\nLaTeX Warning: Citation `x' on page 1 undefined.\nOutput written on main.pdf: 12 pages.\n";
+        assert_eq!(
+            parse_log(log),
+            vec![
+                TexError { file: "main.bbl".into(), line: 5, message: "Misplaced alignment tab character &".into() },
+                TexError { file: "my.sty".into(), line: 3, message: "Undefined control sequence.".into() },
+            ]
+        );
         assert!(inside(Path::new("/p"), "ch/a.tex").is_ok());
         assert!(inside(Path::new("/p"), "../x.tex").is_err());
         assert!(inside(Path::new("/p"), "/etc/passwd").is_err());
+    }
+
+    #[test]
+    fn only_an_http_401_means_signed_out() {
+        assert!(is_http_401("curl: (22) The requested URL returned error: 401"));
+        assert!(!is_http_401("curl: (28) Operation timed out after 30401 milliseconds with 0 bytes received"));
+        assert!(!is_http_401("curl: (22) The requested URL returned error: 403"));
+    }
+
+    #[test]
+    fn prune_keeps_the_newest_pdfs_and_their_files() {
+        let d = scratch("prune");
+        let (b, c) = (d.join("builds"), d.join(".cache/synctex"));
+        fs::create_dir_all(&b).unwrap();
+        fs::create_dir_all(&c).unwrap();
+        let t0 = std::time::SystemTime::now() - std::time::Duration::from_secs(1000);
+        for i in 0..5u64 {
+            let pdf = b.join(format!("{i} · a · pdflatex.pdf"));
+            let f = fs::File::create(&pdf).unwrap();
+            f.set_modified(t0 + std::time::Duration::from_secs(i)).unwrap(); // 0 is the oldest
+            fs::write(synctex_for(&pdf), "").unwrap();
+            fs::write(c.join(format!("{i} · a · pdflatex.errors.json")), "[]").unwrap();
+        }
+        fs::write(b.join("notes.txt"), "not a PDF").unwrap();
+        let spare = b.join("0 · a · pdflatex.pdf"); // the oldest, but the one being read
+        prune_builds(&d, &spare, 2);
+        let mut left: Vec<_> = fs::read_dir(&b).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["0 · a · pdflatex.pdf", "3 · a · pdflatex.pdf", "4 · a · pdflatex.pdf", "notes.txt"]);
+        let mut kept: Vec<_> = fs::read_dir(&c).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        kept.sort();
+        assert_eq!(kept.len(), 6, "{kept:?}"); // 0, 3, 4 each with synctex and errors
+        assert!(!kept.iter().any(|n| n.starts_with('1') || n.starts_with('2')));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
