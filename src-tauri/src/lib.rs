@@ -717,10 +717,15 @@ async fn overleaf_connect(app: tauri::AppHandle) -> Result<(), String> {
 async fn overleaf_signout(app: tauri::AppHandle) -> Result<String, String> {
     use tauri::Manager;
     drop_tokens(&tokens_path()?, |k| k == OVERLEAF_SESSION)?;
-    let w = app.get_webview_window("overleaf");
-    let _ = w.as_ref().map(|w| w.close()); // a sign-in still open would save the session again
-    let Some(w) = w.or_else(|| app.get_webview_window("main")) else { return Ok(String::new()) };
-    let cookies = w.cookies().map_err(|e| format!("Signed out, but the sign-in window's cookies could not be read: {e}"))?;
+    if let Some(w) = app.get_webview_window("overleaf") {
+        let _ = w.close(); // a sign-in still open would save the session again
+    }
+    let Some(w) = app.get_webview_window("main") else { return Ok(String::new()) };
+    // the session is gone already: a cookie failure is a warning, so the UI still shows "signed out"
+    let cookies = match w.cookies() {
+        Ok(c) => c,
+        Err(e) => return Ok(format!("Signed out, but the sign-in window's cookies could not be read: {e}")),
+    };
     let overleaf = |c: &tauri::webview::Cookie| c.domain().is_some_and(|d| matches!(d.trim_start_matches('.'), "overleaf.com" | "www.overleaf.com"));
     let failed = cookies.into_iter().filter(overleaf).filter(|c| w.delete_cookie(c.clone()).is_err()).count();
     Ok(if failed > 0 { format!("Signed out, but {failed} cookies of the sign-in window stayed") } else { String::new() })
@@ -1943,6 +1948,7 @@ fn open_release(url: String) -> Result<(), String> {
     if !release_url_ok(&url) {
         return Err("only overtree's release pages can be opened from here".into());
     }
+    let url = url::Url::parse(&url).map_err(|e| e.to_string())?.to_string(); // the form that was checked, not the raw text
     #[cfg(target_os = "macos")]
     let mut c = Command::new("open");
     #[cfg(all(unix, not(target_os = "macos")))]
