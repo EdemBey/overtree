@@ -1,10 +1,10 @@
-# Tests on every push and pull request. Tests that need TeX (latexmk) or macOS's sandbox skip themselves
+# Tests every pull request and every push to master. Tests that need TeX (latexmk) or macOS's sandbox skip themselves
 # where those are missing, so this checks the Rust, the git handling and the frontend, not TeX.
 name: ci
 
 on:
   push:
-    branches: ["**"]
+    branches: [master] # branches with a PR are tested by pull_request; testing both ran everything twice
   pull_request:
   workflow_dispatch:
 
