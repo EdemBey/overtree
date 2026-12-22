@@ -169,7 +169,10 @@ jobs:
           $msi = Get-ChildItem dist -Recurse -Filter *.msi | Select-Object -First 1
           $p = Start-Process msiexec -ArgumentList '/i', $msi.FullName, '/qn', '/l*v', 'msi.log' -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 40; throw "msi install failed: $($p.ExitCode)" }
-          Start-Process "$env:ProgramFiles\overtree\overtree.exe" # the MSI installs per machine
+          $m = Get-ChildItem "$env:ProgramFiles", "${env:ProgramFiles(x86)}" -Recurse -Filter overtree.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $m) { Select-String msi.log -Pattern 'INSTALLDIR|Property\(S\): .*Folder' | Select-Object -Last 15; throw "the MSI put no overtree.exe under Program Files" }
+          $m.FullName
+          Start-Process $m.FullName
           Start-Sleep 20
           Get-Process overtree
 
