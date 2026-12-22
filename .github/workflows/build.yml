@@ -32,7 +32,7 @@ jobs:
             args: --target aarch64-apple-darwin
             rust-target: aarch64-apple-darwin
           - name: macos-x64
-            os: macos-latest
+            os: macos-15-intel # a native Intel build: cross-compiling from Apple silicon can't find OpenSSL for libssh2
             args: --target x86_64-apple-darwin
             rust-target: x86_64-apple-darwin
           - name: linux-x64
