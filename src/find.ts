@@ -119,8 +119,9 @@ export function locate(pages: PageText[], text: string, page: number, y: number,
   if (!ws.length) return null;
   const esc = (c: string) => c.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
   // inside a word: a stray space where pdf.js split a run, or a hyphen where TeX broke the line ("condi- tions");
-  // between words: any punctuation, which the source writes otherwise (``quotes'', --, ~), and footnote marks ("tor 1 was")
-  const pattern = (w: string[]) => new RegExp(w.map((x) => [...x].map(esc).join("-? ?")).join("[^\\p{L}]*?"), "gu");
+  // between words: any punctuation, which the source writes otherwise (``quotes'', --, ~), and at most one footnote
+  // mark ("tor 1 was"); one, not any digits, or a run of numbers in a table makes a failing search try every split
+  const pattern = (w: string[]) => new RegExp(w.map((x) => [...x].map(esc).join("-? ?")).join("[^\\p{L}\\p{N}]*(?:\\p{N}{1,3}[^\\p{L}\\p{N}]+)??"), "gu");
   const spots: { n: number; a: number; z: number }[] = [];
   const full = pattern(ws);
   pages.forEach((p, n) => {

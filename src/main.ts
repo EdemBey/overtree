@@ -397,6 +397,7 @@ async function toCommit(value: string) {
 async function whatsNew(p: Project, o: Overview) {
   if (!o.tip || !p.seen) return;
   await openProject(p);
+  if (project !== p) return; // it did not open (no .tex file)
   if (!(await enterCompare(p.seen, o.tip))) return; // which compares them at once
   await invoke("set_seen", { path: p.path, sha: o.tip });
 }
@@ -2255,7 +2256,6 @@ function printedParts(before: string, sel: string): string[] {
     let { note, depth } = from;
     let cur = "";
     for (let i = 0; i < t.length; i++) {
-      const esc = t[i - 1] === "\\";
       if (!note) {
         NOTE.lastIndex = i;
         const m = NOTE.exec(t);
@@ -2264,8 +2264,10 @@ function printedParts(before: string, sel: string): string[] {
           continue;
         }
         main.push(t[i]);
-      } else if (t[i] === "{" && !esc) (depth++, (cur += t[i]));
-      else if (t[i] === "}" && !esc && --depth === 0) (notes.push(cur), (cur = ""), (note = false));
+      } else if (t[i] === "\\") (cur += t[i] + (t[i + 1] ?? ""), i++); // \} and \\ are text, not a brace
+      else if (t[i] === "%") for (; i < t.length && t[i] !== "\n"; i++); // a comment's braces don't count
+      else if (t[i] === "{") (depth++, (cur += t[i]));
+      else if (t[i] === "}" && --depth === 0) (notes.push(cur), (cur = ""), (note = false));
       else cur += t[i];
     }
     if (cur) notes.push(cur);
@@ -2403,7 +2405,7 @@ async function reanchor(p: Project, run: number, pdf: string) {
   const live = () => p === project && run === pdfRun;
   await reanchorNotes(pdf, live).catch(() => {}); // keep notes where they were if SyncTeX fails
   await reanchorHighlights(live).catch(() => {});
-  if (live()) drawNotes();
+  if (live() && !document.querySelector(".notepop")) drawNotes(); // a note being typed would be closed unsaved
 }
 
 // ---- git: fetch / pull / commit / push ----

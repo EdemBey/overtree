@@ -1519,6 +1519,12 @@ fn tex_cmd(program: &str, project: &Path, outdir: &Path) -> Command {
         c.arg(format!("-DW{i}={}", w.display()));
     }
     profile += "(deny file-write* (subpath (param \"GIT\")))(deny file-read* (subpath (param \"SETTINGS\")))";
+    // web sessions (the Overleaf cookies live in ~/Library/HTTPStorages), browser cookies and SSH keys: TeX needs none
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    for (i, dir) in ["Library/HTTPStorages", "Library/WebKit", "Library/Cookies", ".ssh"].iter().enumerate() {
+        profile += &format!("(deny file-read* (subpath (param \"R{i}\")))");
+        c.arg(format!("-DR{i}={}", real(&home.join(dir)).display()));
+    }
     c.arg(format!("-DGIT={}", real(project).join(".git").display()));
     let settings = config_path().ok().and_then(|p| p.parent().map(real)).unwrap_or_else(|| PathBuf::from("/nonexistent"));
     c.arg(format!("-DSETTINGS={}", settings.display())).arg("-p").arg(profile).arg(program);
@@ -1699,8 +1705,11 @@ fn ymd(secs: i64) -> String {
 
 fn cached(k: &Path, main: &str) -> Option<Build> {
     // a kept PDF of a failed version comes with its errors; one kept before they were stored shows none
-    let mut errors: Vec<TexError> = fs::read_to_string(errors_for(k)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    // no errors file: kept before PDFs kept their errors and named the main file "./main.tex" for SyncTeX, so built again
+    let mut errors: Vec<TexError> = serde_json::from_str(&fs::read_to_string(errors_for(k)).ok()?).ok()?;
     under_main(&mut errors, main);
+    // used now: pruning drops the least recently used, not one Compare is about to show
+    let _ = fs::File::options().write(true).open(k).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     k.exists().then(|| Build { pdf: Some(k.to_path_buf()), errors, cached: true, log: String::new(), quick: false })
 }
 
@@ -1846,12 +1855,14 @@ async fn build_version(path: PathBuf, sha: String, main: String, engine: String)
         for ext in ["aux", "bbl", "toc", "out", "lof", "lot"] {
             let _ = fs::copy(cache.join("build").join(format!("{stem}.{ext}")), out.join(format!("{stem}.{ext}")));
         }
-        match latexmk(path.clone(), src.clone(), out.clone(), flag, Some(keep.clone()), false).await {
+        // the sandbox's project is the throwaway worktree: a version not yet read may write only there
+        match latexmk(wt.clone(), src.clone(), out.clone(), flag, Some(keep.clone()), false).await {
             Ok(b) if b.pdf.as_ref().is_some_and(|p| *p == keep) => Ok(b),
+            Err(e) => Err(e), // could not start, ran out of time, could not copy: a second run does no better
             // errors: first make sure the seed isn't the cause, then keep the version as it was
             _ => {
                 let _ = fs::remove_dir_all(&out);
-                latexmk(path.clone(), src, out, flag, Some(keep), true).await
+                latexmk(wt.clone(), src, out, flag, Some(keep), true).await
             }
         }
     } else {
