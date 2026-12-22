@@ -1553,6 +1553,12 @@ fn commit(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), Stri
     run_git(git(path).args(["symbolic-ref", "-q", "HEAD"])).map_err(|_| "no branch is checked out (check one out in a terminal first)")?;
     // -z: git prints a name with a non-ASCII letter or a quote inside quotes and escapes, which no ending would match
     let new = run_git(git(path).args(["ls-files", "--others", "--exclude-standard", "-z"]))?;
+    // a folder with a .git of its own is listed as "folder/": `add -A` would commit it as a pointer to that repository
+    // (one line, its files left out), and its settings could name a program for git to run
+    let nested: Vec<&str> = new.split('\0').filter(|f| f.ends_with('/')).collect();
+    if !nested.is_empty() {
+        return Err(format!("these folders hold a git repository of their own, which a sync would publish as an empty pointer: {} (move them out of the project, or list them in .gitignore)", nested.join(", ")));
+    }
     let risky: Vec<&str> = new.split('\0').filter(|f| !f.is_empty() && not_to_publish(path, f)).collect();
     if !risky.is_empty() {
         return Err(format!("these new files look private or built, so nothing was published: {} (delete them, or list them in .gitignore)", risky.join(", ")));
@@ -3173,6 +3179,26 @@ mod tests {
         assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
         assert_eq!(g(&me, &["log", "-1", "--format=%B"]), "Merge remote-tracking branch 'origin/main'");
         assert_eq!(g(&me, &["log", "-1", "--format=%s", "HEAD^1"]), "mine");
+    }
+
+    /// A folder with a `.git` of its own (a template cloned into the project, or one a TeX run made) would be committed
+    /// as a pointer and its files skipped, and git would run what its settings name: nothing is added, the folder is named.
+    #[test]
+    fn sync_refuses_a_folder_that_is_a_repository_of_its_own() {
+        let (d, me, _them) = server_and_clones("nested");
+        let server = || g(&d.0.join("server"), &["rev-parse", "main"]);
+        let before = server();
+        fs::create_dir_all(me.join("figs")).unwrap();
+        g(&me.join("figs"), &["init", "-q"]);
+        fs::write(me.join("figs/a.tex"), "x\n").unwrap();
+        fs::write(me.join("main.tex"), "typed\n").unwrap();
+        let e = sync(&me, "x").unwrap_err();
+        assert!(e.starts_with("Not synced: these folders hold a git repository of their own") && e.contains(": figs/ ("), "{e}");
+        assert_eq!(server(), before);
+        assert_eq!(g(&me, &["ls-files", "--stage", "figs"]), ""); // nothing was added, not even as a pointer
+        fs::remove_dir_all(me.join("figs/.git")).unwrap(); // once it is a plain folder, its files go with the next Sync
+        assert_eq!(sync(&me, "x").unwrap(), "Committed “x” · pushed");
+        assert_eq!(g(&me, &["ls-files", "figs"]), "figs/a.tex");
     }
 
     /// Conflicts with nothing to edit: a file I deleted and they changed, a picture both of us replaced. The stop
