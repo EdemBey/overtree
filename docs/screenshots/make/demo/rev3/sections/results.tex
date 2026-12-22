@@ -1,0 +1,33 @@
+\section{Results}\label{sec:results}
+
+We compare against three baselines: the conventional Capon beamformer, diagonal loading, and the worst-case design of \citet{vorobyov2003robust}, which assumes errors in the steering vector rather than in the positions.
+
+\subsection{Setup}
+The sources are three uncorrelated narrowband signals at $-12^\circ$, $5^\circ$ and $31^\circ$. Each experiment averages 500 Monte Carlo runs of 400 snapshots at an input SNR of 5\,dB, with offsets drawn uniformly from $[-\epsilon,\epsilon]$ and $\epsilon=0.1\lambda$.
+
+\subsection{Output SINR}
+Table~\ref{tab:sinr} lists the output SINR relative to the optimum for a perfectly known array.
+
+\begin{table}[ht]
+  \centering
+  \caption{Output SINR in dB relative to the known-position optimum (higher is better).}
+  \label{tab:sinr}
+  \begin{tabular}{lrrr}
+    \toprule
+    Method & 8 elements & 16 elements & 24 elements \\
+    \midrule
+    Capon                 & $-6.1$ & $-9.4$ & $-11.8$ \\
+    Diagonal loading      & $-3.9$ & $-5.2$ &  $-6.3$ \\
+    Worst-case steering   & $-3.7$ & $-4.9$ &  $-6.0$ \\
+    Proposed              & $-1.8$ & $-2.3$ &  $-2.9$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The proposed design loses under three decibels at every size, while the others fall further behind as the array grows: a longer aperture makes the co-array more fragile.\footnote{Capon fails fastest because it has no mechanism for uncertainty at all.}
+
+\subsection{Sensitivity to the offset bound}
+The loss of the proposed design grows roughly linearly in $\epsilon$ up to $0.15\lambda$, where the co-array starts to lose lags. The conventional beamformer collapses already at $0.08\lambda$. We therefore recommend setting the bound to the mounting tolerance of the array plus half the expected sway.
+
+\subsection{Run time}
+One block takes 2.4\,ms for 16 elements on a laptop, which leaves room for tracking at several hundred blocks per second.

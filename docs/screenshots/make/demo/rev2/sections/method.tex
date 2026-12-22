@@ -1,0 +1,44 @@
+\section{Method}\label{sec:method}
+
+\subsection{Signal model}
+Consider $N$ sensors at nominal positions $d_n\lambda$ along a line, with $\lambda$ the wavelength. A narrowband source from direction $\theta$ produces the steering vector
+\begin{equation}\label{eq:steer}
+  \mathbf{a}(\theta) = \bigl[\, e^{\,j2\pi d_1\sin\theta},\ \dots,\ e^{\,j2\pi d_N\sin\theta} \,\bigr]^{\mathsf T}.
+\end{equation}
+The true positions are $d_n+\delta_n$ with $|\delta_n|\le\epsilon$. The array output for weights $\mathbf{w}$ is $y=\mathbf{w}^{\mathsf H}\mathbf{x}$, and the beam pattern is $B(\theta)=|\mathbf{w}^{\mathsf H}\mathbf{a}(\theta)|^2$.
+
+\subsection{Robust weight design}
+We minimise the output power subject to a distortionless response in the look direction $\theta_0$ for every admissible offset:
+\begin{equation}\label{eq:design}
+  \min_{\mathbf{w}}\ \mathbf{w}^{\mathsf H}\mathbf{R}\,\mathbf{w}
+  \quad\text{s.t.}\quad
+  \bigl|\mathbf{w}^{\mathsf H}\mathbf{a}_{\delta}(\theta_0)\bigr|\ge 1\ \ \forall\,\|\delta\|_\infty\le\epsilon,
+\end{equation}
+where $\mathbf{R}$ is the sample covariance. The constraint set is not convex, but its worst case is attained at a vertex of the offset box, which we exploit in Section~\ref{sec:method:solve}.\footnote{A proof sketch is given in the supplementary material.}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[x=0.98cm,y=0.78cm,>=stealth]
+    \draw[->,gray] (-0.2,0) -- (13.2,0) node[right,font=\footnotesize] {$x/\lambda$};
+    \foreach \i in {0,1,2,4,7,10,13} {
+      \fill[blue!60!black] (\i,0) circle (0.13);
+    }
+    \foreach \i in {3,5,6,8,9,11,12} {
+      \draw[gray!60] (\i,0) circle (0.13);
+    }
+    \draw[<->,red!70!black] (4,0.55) -- node[above,font=\scriptsize] {$\pm\epsilon$} (4.6,0.55);
+    \begin{scope}[shift={(0,-3.2)}]
+      \draw[->,gray] (0,0) -- (13.2,0) node[right,font=\footnotesize] {$\sin\theta$};
+      \draw[gray!50] (0,0) -- (0,2.2);
+      \draw[thick,blue!60!black,domain=0.1:13,samples=140,smooth]
+        plot (\x,{1.9*abs(sin(deg(pi*(\x-6.5)*0.9))/(pi*(\x-6.5)*0.9+0.001))*(1+0.25*cos(deg(2.1*\x)))});
+      \draw[thick,dashed,red!70!black,domain=0.1:13,samples=140,smooth]
+        plot (\x,{1.9*abs(sin(deg(pi*(\x-6.5)*0.9))/(pi*(\x-6.5)*0.9+0.001))*(1+0.55*cos(deg(2.1*\x+25)))});
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Top: a coprime layout with seven of fourteen grid positions occupied; the red mark is the offset bound. Bottom: the beam pattern with exact positions (solid) and with offsets (dashed).}
+  \label{fig:array}
+\end{figure}
+
+\subsection{Solving it}\label{sec:method:solve}
+Replacing the continuum of offsets by the $2^{N}$ vertices of the box is exact but too large. A second-order cone relaxation keeps one constraint per element and loses little in practice. We solve it with an interior-point method and warm-start each block from the previous one.

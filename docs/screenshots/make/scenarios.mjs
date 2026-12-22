@@ -1,0 +1,278 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openFile, openPaper, selectInPdf, textBox } from "./helpers.mjs";
+
+/** Changes the demo paper's files on disk, as if typed and saved: `edits` is [file, [[from, to], ...]]. */
+function edit({ be }, ...edits) {
+  for (const [rel, pairs] of edits) {
+    const f = join(be.real(be.paperPath), rel);
+    let t = readFileSync(f, "utf8");
+    for (const [a, b] of pairs) {
+      if (!t.includes(a)) throw new Error(`${rel} has no "${a}"`);
+      t = t.replace(a, b);
+    }
+    writeFileSync(f, t);
+  }
+}
+
+const P = "/Users/demo/Documents/overleaf/";
+// the list is a column in the middle of a wide window: pictures of it show the column
+const COLUMN = { x: 290, y: 0, width: 860, height: 1190 };
+const GRAPH_PLACE = {
+  [P + "Reviewer-response"]: { x: 70, y: 83 }, "@priya raman": { x: 170, y: 177 }, [P + "Sparse-arrays"]: { x: 290, y: 254 },
+  "@tomas ibarra": { x: 215, y: 389 }, [P + "EUSIPCO-poster"]: { x: 370, y: 448 }, "@marcus lindqvist": { x: 450, y: 189 },
+  [P + "Coprime-journal"]: { x: 540, y: 301 }, "@hana sato": { x: 565, y: 431 }, [P + "PhD-thesis"]: { x: 610, y: 88 },
+  "@anneke de vries": { x: 745, y: 171 }, [P + "Defence-slides"]: { x: 815, y: 71 }, [P + "ERC-grant"]: { x: 835, y: 289 },
+  "@jonas weber": { x: 880, y: 195 }, "@lena fischer": { x: 745, y: 419 }, [P + "Lecture-notes"]: { x: 660, y: 484 }, [P + "Exam-2026"]: { x: 860, y: 484 },
+};
+const ZOOM = 0.82;
+export const SHOTS = [
+  {
+    name: "groups",
+    open: { viewport: { width: 1440, height: 1200 } },
+    async run({ page, file }) {
+      await page.waitForFunction(() => document.querySelectorAll(".chip.new").length > 0);
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("groups"), clip: COLUMN });
+    },
+  },
+  {
+    name: "graph",
+    // where the nodes stand is kept in localStorage; seeding it makes the picture the same on every run
+    open: { storage: { "graph-place": JSON.stringify({ pos: GRAPH_PLACE, zoom: ZOOM, pan: { x: 8, y: -14 } }) } },
+    async run({ page, file }) {
+      await page.waitForFunction(() => document.querySelectorAll(".chip.new").length > 0);
+      await page.click("#graphbtn");
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: file("graph") });
+    },
+  },
+  {
+    name: "highlights",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/intro.tex" });
+      await page.waitForSelector("#pdf .textLayer span");
+      const highlight = async (from, to, note) => {
+        await selectInPdf(page, from, to);
+        await page.click("#hlbtn");
+        if (!note) return;
+        const mark = await page.locator("#pdf .hl").last().boundingBox();
+        await page.mouse.click(mark.x + 12, mark.y + mark.height / 2);
+        await page.click(".notepop .add");
+        await page.fill(".notepop textarea", note);
+        await page.click(".notepop .ok");
+      };
+      await highlight("difference co-array that gives", "assumed element", "Cite the co-array paper here too. Marcus knows the exact reference.");
+      await highlight("Calibration with a known source", "stays put afterwards.", "This is the motivation for the whole paper: keep it.");
+      await highlight("stays within two decibels", "calibrated array.", "Re-check this claim after Priya's new simulations.");
+      // a note of one's own, anywhere on the page: ⌥-double-click
+      const box = await textBox(page, "#pdf .textLayer", "nuisance parameters");
+      const sheet = await page.locator('#pdf .page[data-page="1"]').boundingBox();
+      await page.keyboard.down("Alt");
+      await page.mouse.dblclick(sheet.x + sheet.width - 26, box.y + box.h / 2); // in the margin, clear of the text
+      await page.keyboard.up("Alt");
+      await page.fill(".notepop textarea", "Shorten this paragraph before the deadline.");
+      await page.click(".notepop .ok");
+      await page.click("#hlmenu");
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("highlights") });
+    },
+  },
+  {
+    name: "compare-fetch",
+    async run({ page, file }) {
+      await page.locator(".project", { hasText: "Adaptive beamforming" }).locator(".chip.new").first().click();
+      await page.waitForSelector("#pb .marks .cbar", { timeout: 120000 });
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("compare-fetch") });
+    },
+  },
+  {
+    // the home screen as a flat list, in the light theme: what the last fetch found, in a line over the list and on each card
+    name: "news",
+    open: { scheme: "light", groups: [], viewport: { width: 1440, height: 900 } },
+    async run({ page, file }) {
+      await page.waitForFunction(() => document.querySelectorAll(".chip.new").length > 0);
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("news") });
+    },
+  },
+  {
+    // a card dragged from one group to another, held halfway; and the same drag as frames for a GIF
+    name: "group-drag",
+    open: { viewport: { width: 1440, height: 1200 } },
+    async run({ page, file, scratch }) {
+      await page.waitForFunction(() => document.querySelectorAll(".chip.new").length > 0);
+      await page.waitForTimeout(600);
+      // the pointer is not in a screenshot: a cursor arrow of our own follows it
+      await page.evaluate(() => {
+        const c = document.createElement("div");
+        c.style.cssText = "position:fixed;z-index:99999;pointer-events:none;width:22px;height:22px;left:-50px;top:-50px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))";
+        c.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2l15 9-6.5 1.5L9 19z" fill="#fff" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+        document.body.append(c);
+        addEventListener("pointermove", (e) => ((c.style.left = `${e.clientX - 3}px`), (c.style.top = `${e.clientY - 2}px`)), true);
+      });
+      const frames = join(scratch, "drag-frames");
+      mkdirSync(frames, { recursive: true });
+      const clip = { x: 290, y: 188, width: 860, height: 712 };
+      let n = 0;
+      const frame = () => page.screenshot({ path: join(frames, `f${String(n++).padStart(3, "0")}.png`), clip });
+      const card = await page.locator(".project", { hasText: "Coprime sampling" }).boundingBox();
+      const target = await page.locator('.grouphead[data-group="Grants"]').boundingBox();
+      const x = card.x + 560;
+      await page.mouse.move(x, card.y + 14);
+      for (let i = 0; i < 6; i++) await frame();
+      await page.mouse.down();
+      const y1 = target.y + target.height + 40;
+      const steps = 24;
+      for (let i = 1; i <= steps; i++) {
+        await page.mouse.move(x, card.y + 14 + ((y1 - card.y - 14) * i) / steps);
+        await page.waitForTimeout(40);
+        await frame();
+        if (i === 15) await page.screenshot({ path: file("group-drag"), clip });
+      }
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+      for (let i = 0; i < 12; i++) await frame();
+      const gif = join(file("group-drag").replace(/\.png$/, ".gif"));
+      const r = spawnSync("ffmpeg", ["-y", "-loglevel", "error", "-framerate", "12", "-i", join(frames, "f%03d.png"), "-vf", "scale=760:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4", gif]);
+      if (r.status !== 0) console.log("no GIF:", String(r.stderr || r.error));
+    },
+  },
+  {
+    // light theme, the Files pane folded away
+    name: "light",
+    open: { scheme: "light" },
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/method.tex" });
+      await page.waitForSelector('#pdf .page[data-page="2"] .textLayer span');
+      await page.click("#treepane .panehead button:last-child");
+      await page.waitForTimeout(900);
+      await page.evaluate(() => document.querySelector('#pdf .page[data-page="2"]').scrollIntoView());
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: file("light") });
+    },
+  },
+  {
+    name: "conflict",
+    async run(w) {
+      const { page, file } = w;
+      // the same paragraph, edited at the same time by two people: different words merge by themselves, the same words are left to the user
+      edit(
+        w,
+        ["sections/results.tex", [["three uncorrelated narrowband signals", "three uncorrelated narrowband Gaussian signals"], ["SNR of 10\\,dB", "SNR of 8\\,dB"]]],
+        ["sections/conclusion.tex", [["cheap enough to run online", "cheap enough to run in real time"], ["is left for future work.", "is left for a later paper."]]],
+      );
+      await openPaper(page);
+      await page.click("#gsync");
+      await page.waitForFunction(() => document.querySelector("#status")?.textContent?.includes("Conflict"), null, { timeout: 60000 });
+      await page.waitForSelector(".cm-cf-bar");
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("conflict") });
+    },
+  },
+  {
+    name: "compare",
+    open: { scheme: "light" },
+    async run(w) {
+      const { page, file } = w;
+      // what has been typed since the last commit
+      edit(
+        w,
+        ["main.tex", [["of a perfectly calibrated array.", "of a perfectly calibrated array and runs in real time."]]],
+        ["sections/intro.tex", [["tolerate errors in the steering vector, which is not the same thing as errors in the positions.", "tolerate errors in the steering vector, not in the positions."]]],
+        ["sections/method.tex", [["is exact but too large.", "is exact but far too large for more than a handful of elements."]]],
+        ["sections/results.tex", [["a longer aperture makes the co-array more fragile.", "a longer aperture makes the co-array more fragile, and every extra element is one more position to get wrong."], ["$-6.1$", "$-6.4$"]]],
+      );
+      await openPaper(page);
+      await page.click("#cmpbtn");
+      await page.waitForSelector("#pb .marks .cbar", { timeout: 120000 });
+      await page.click("#oldbtn");
+      await page.waitForSelector("#pa .marks .cbar", { timeout: 120000 });
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("compare") });
+    },
+  },
+  {
+    name: "selection",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/intro.tex" });
+      await page.waitForSelector('#pdf .page[data-page="1"] .textLayer span');
+      const phrase = "Calibration with a known source \\citep{friedlander1991eigenstructure} removes most of the error, but it needs the source, the time and an array that stays put afterwards.";
+      const box = await textBox(page, ".cm-content", "Calibration with");
+      await page.mouse.click(box.x + 0.5, box.y + box.h / 2);
+      await page.mouse.click(box.x + 0.5, box.y + box.h / 2);
+      for (let i = 0; i < phrase.length; i++) await page.keyboard.press("Shift+ArrowRight");
+      await page.waitForSelector("#pdf .srcmark, #pdf [class*='mark']", { timeout: 20000 }).catch(() => {});
+      await page.waitForTimeout(1200);
+      await page.screenshot({ path: file("selection") });
+    },
+  },
+  {
+    name: "sync",
+    open: { storage: { "autosync:/Users/demo/Documents/overleaf/Sparse-arrays": "1" } },
+    async run(w) {
+      const { page, file } = w;
+      // two files changed here; the co-authors changed other lines of the same files, so the merge needs no help
+      edit(w, ["sections/method.tex", [["its worst case is attained", "its worst case is always attained"]]], ["sections/results.tex", [["$-6.1$", "$-6.4$"]]]);
+      await openPaper(page, { file: "sections/results.tex" });
+      await page.click("#gsync");
+      await page.waitForFunction(() => /pushed/.test(document.querySelector("#status")?.textContent ?? "") && /Compiled|Nothing changed/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 120000 });
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("sync") });
+    },
+  },
+  {
+    name: "editor",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/method.tex" });
+      await page.waitForSelector('#pdf .page[data-page="2"] .textLayer span');
+      await page.evaluate(() => document.querySelector('#pdf .page[data-page="2"]').scrollIntoView());
+      await page.waitForTimeout(800);
+      await selectInPdf(page, "worst case is attained", "which we exploit in Section");
+      await page.click("#hlbtn");
+      const mark = await page.locator("#pdf .hl").last().boundingBox();
+      await page.mouse.click(mark.x + 12, mark.y + mark.height / 2);
+      await page.click(".notepop .add");
+      await page.fill(".notepop textarea", "Vertex argument: ask Marcus whether the proof sketch is enough.");
+      await page.click(".notepop .ok");
+      const fig = await page.locator('#pdf .page[data-page="2"]').boundingBox();
+      await page.keyboard.down("Alt");
+      await page.mouse.dblclick(fig.x + fig.width * 0.86, fig.y + fig.height * 0.5);
+      await page.keyboard.up("Alt");
+      await page.fill(".notepop textarea", "Make the dashed curve easier to tell apart in greyscale.");
+      await page.click(".notepop .ok");
+      const phrase = "The constraint set is not convex";
+      const box = await textBox(page, ".cm-content", phrase);
+      await page.mouse.click(box.x + 0.5, box.y + box.h / 2);
+      for (let i = 0; i < phrase.length; i++) await page.keyboard.press("Shift+ArrowRight");
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("editor") });
+    },
+  },
+  {
+    name: "search",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/method.tex" });
+      await page.keyboard.press("Meta+Shift+F");
+      await page.keyboard.type("offset");
+      await page.waitForSelector("#psl .hit");
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: file("search") });
+    },
+  },
+  {
+    name: "find-pdf",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/results.tex" });
+      await page.waitForSelector('#pdf .page[data-page="1"] .textLayer span');
+      const pdf = await page.locator("#pdf").boundingBox();
+      await page.mouse.click(pdf.x + 14, pdf.y + 300); // the page's margin: the focus leaves the editor, so ⌘F is the PDF's
+      await page.keyboard.press("Meta+f");
+      await page.keyboard.type("offset");
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("find-pdf") });
+    },
+  },
+];
