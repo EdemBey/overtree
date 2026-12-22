@@ -1340,6 +1340,8 @@ struct GitState {
     ahead: u32,
     behind: u32,
     changed: u32,
+    /// A merge with the co-authors' commits stopped at a conflict and waits to be finished.
+    merging: bool,
 }
 
 fn parse_git_status(out: &str) -> GitState {
@@ -1369,14 +1371,19 @@ fn git(path: &Path) -> Command {
     c
 }
 
-/// Branch, ahead/behind of upstream (as of the last fetch) and number of changed files.
+/// Branch, ahead/behind of upstream (as of the last fetch), number of changed files, and whether a merge waits.
 #[tauri::command]
 fn git_state(path: PathBuf) -> Result<GitState, String> {
     let out = git(&path).args(["status", "--porcelain=v2", "--branch"]).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
-    Ok(parse_git_status(&String::from_utf8_lossy(&out.stdout)))
+    Ok(GitState { merging: merging(&path), ..parse_git_status(&String::from_utf8_lossy(&out.stdout)) })
+}
+
+/// Whether a merge stopped half-way, at a conflict.
+fn merging(path: &Path) -> bool {
+    run_git(git(path).args(["rev-parse", "-q", "--verify", "MERGE_HEAD"])).is_ok()
 }
 
 fn run_git(c: &mut Command) -> Result<String, String> {
@@ -1417,23 +1424,127 @@ fn git_remote(path: &Path, args: &[&str]) -> Result<String, String> {
     })
 }
 
-/// Runs fetch / pull / push (with the saved token for origin's host) or commit (`git add -A`
-/// then commit with `message`). Returns git's output; a failure is an Err with it.
+/// The one line of git's complaint `e` that says why: what the server said, else git's first `fatal:` or `error:`.
+fn brief(e: &str) -> String {
+    let lines: Vec<&str> = e.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let bare = |l: &str| ["fatal: ", "error: ", "hint: "].iter().fold(l.trim(), |l, p| l.strip_prefix(p).unwrap_or(l)).to_string();
+    let said: Vec<String> = lines.iter().filter_map(|l| l.strip_prefix("remote:")).map(bare).filter(|l| !l.is_empty()).collect();
+    if !said.is_empty() {
+        return said.join("; ");
+    }
+    let why = lines.iter().find_map(|l| l.strip_prefix("fatal: ").or_else(|| l.strip_prefix("error: "))).or(lines.last().copied()).unwrap_or("git gave no reason");
+    // "unable to access 'https://host/project/': Could not resolve host: host" keeps the reason, not the address
+    why.strip_prefix("unable to access '").and_then(|r| r.split_once("': ")).map_or(why, |(_, r)| r).to_string()
+}
+
+/// Why a push failed, for the status line. A plain `[rejected]` is git's own check: the server has commits
+/// this copy lacks, which after a fresh merge means somebody pushed in the seconds between.
+fn push_refused(e: &str) -> String {
+    if ["[rejected]", "fetch first", "non-fast-forward"].iter().any(|m| e.contains(m)) {
+        "the server got new commits in the meantime: Sync again".into()
+    } else {
+        format!("the server refused the push ({})", brief(e))
+    }
+}
+
+/// How many commits `range` holds. An answer git did not give is an error, never a zero.
+fn count(path: &Path, range: &str) -> Result<u32, String> {
+    let out = run_git(git(path).args(["rev-list", "--count", range]))?;
+    out.parse().map_err(|_| format!("git rev-list --count {range}: {out}"))
+}
+
+/// The files a stopped merge left in conflict.
+fn unmerged(path: &Path) -> Result<Vec<String>, String> {
+    let out = run_git(git(path).args(["diff", "--name-only", "--diff-filter=U", "-z"]))?;
+    Ok(out.split('\0').filter(|f| !f.is_empty()).map(String::from).collect())
+}
+
+/// Whether `rel` still holds the marks git writes around the two versions of a conflict.
+fn has_marks(path: &Path, rel: &str) -> bool {
+    fs::read(path.join(rel)).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")))
+}
+
+/// What a sync did, as a sentence: "Committed “Results” · got 2 commits from the server · pushed".
+fn sentence(done: &[String]) -> String {
+    let all = done.join(" · ");
+    let mut c = all.chars();
+    c.next().map_or_else(String::new, |first| first.to_uppercase().chain(c).collect())
+}
+
+/// Makes this copy and the server agree: commits what changed (with `message`), fetches, merges, pushes.
+/// The commit comes first, so the merge is between two commits and cannot lose typed text. The merge comes
+/// before the push, because the server (Overleaf's bridge above all) refuses a push while it has commits
+/// this copy lacks.
+/// Ok says what was done. Of the errors, the UI acts on two by their prefix: `AUTH_REQUIRED:` (ask for a
+/// token, sync again) and `CONFLICT:` with the files in conflict, one per line (the merge stays open, and
+/// nothing is pushed until their marks are gone and Sync runs again). Any other is a sentence for the
+/// status line: what was done, then why the rest was not.
+fn sync(path: &Path, message: &str) -> Result<String, String> {
+    let mut done: Vec<String> = Vec::new();
+    match sync_steps(path, message, &mut done) {
+        Ok(()) if done.is_empty() => Ok("Up to date with the server".into()),
+        Ok(()) => Ok(sentence(&done)),
+        Err(e) if e.starts_with("AUTH_REQUIRED:") || e.starts_with("CONFLICT:") => Err(e),
+        Err(e) if done.is_empty() => Err(format!("Not synced: {}", brief(&e))),
+        Err(e) => Err(format!("{}. Not synced: {}", sentence(&done), brief(&e))),
+    }
+}
+
+/// The steps of `sync`, each noted in `done` as it succeeds. An Err is git's own complaint or one line of ours.
+fn sync_steps(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), String> {
+    run_git(git(path).args(["symbolic-ref", "-q", "HEAD"])).map_err(|_| "no branch is checked out (check one out in a terminal first)")?;
+    if merging(path) {
+        let marked: Vec<String> = unmerged(path)?.into_iter().filter(|f| has_marks(path, f)).collect();
+        if !marked.is_empty() {
+            return Err(format!("CONFLICT:{}", marked.join("\n")));
+        }
+        // shortcut: a conflict without marks (a picture, a file one side deleted) is settled as the file is on
+        // disk now, which is this copy's side; ask which side to keep once co-authors really collide on pictures
+        run_git(git(path).args(["add", "-A"]))?;
+        // strip: the message git prepared ends in "# Conflicts:" lines, which are notes and not history
+        run_git(git(path).args(["commit", "--no-edit", "--cleanup=strip"]))?;
+        done.push("finished the merge".into());
+    } else {
+        run_git(git(path).args(["add", "-A"]))?;
+        if run_git(git(path).args(["diff", "--cached", "--quiet"])).is_err() {
+            let message = if message.trim().is_empty() { "Update" } else { message.trim() };
+            run_git(git(path).args(["commit", "-m", message]))?;
+            done.push(format!("committed “{}”", message.lines().next().unwrap_or_default()));
+        }
+    }
+    // by name ("origin/main"), so that the marks of a conflict name the server's side readably
+    let theirs = run_git(git(path).args(["rev-parse", "--abbrev-ref", "@{u}"])).map_err(|_| "this branch has no branch on the server")?;
+    git_remote(path, &["fetch", "--prune"])?;
+    let behind = count(path, &format!("HEAD..{theirs}"))?;
+    if behind > 0 {
+        // --ff also where the user's git is set to refuse fast-forwards or to allow nothing else
+        if let Err(e) = run_git(git(path).args(["merge", "--no-edit", "--ff", &theirs])) {
+            let files = unmerged(path)?;
+            if !files.is_empty() {
+                return Err(format!("CONFLICT:{}", files.join("\n")));
+            }
+            // the editor's autosave wrote a file between the commit and the merge, and the merge needs that
+            // file: git leaves everything as it was, and the next Sync commits what was typed first
+            return Err(if e.contains("would be overwritten by merge") { "a file was saved while syncing: Sync again".into() } else { e });
+        }
+        done.push(format!("got {behind} commit{} from the server", if behind == 1 { "" } else { "s" }));
+    }
+    if count(path, &format!("{theirs}..HEAD"))? > 0 {
+        // shortcut: a push that loses a race is reported, not retried; loop fetch-merge-push if co-authors
+        // push so often that "Sync again" becomes a habit
+        git_remote(path, &["push"]).map_err(|e| if e.starts_with("AUTH_REQUIRED:") { e } else { push_refused(&e) })?;
+        done.push("pushed".into());
+    }
+    Ok(())
+}
+
+/// Runs a fetch (with the saved token for origin's host), or the whole `sync` with `message` for its commit.
 #[tauri::command]
 async fn git_run(path: PathBuf, action: String, message: Option<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let remote = |args: &[&str]| git_remote(&path, args);
-        match action.as_str() {
-            "fetch" => remote(&["fetch", "--prune"]),
-            "pull" => remote(&["pull", "--no-rebase", "--no-edit"]),
-            "push" => remote(&["push"]),
-            "commit" => {
-                let msg = message.as_deref().map(str::trim).filter(|m| !m.is_empty()).ok_or("empty commit message")?;
-                run_git(git(&path).args(["add", "-A"]))?;
-                run_git(git(&path).args(["commit", "-m", msg]))
-            }
-            _ => Err(format!("unknown git action {action}")),
-        }
+    tauri::async_runtime::spawn_blocking(move || match action.as_str() {
+        "fetch" => git_remote(&path, &["fetch", "--prune"]),
+        "sync" => sync(&path, message.as_deref().unwrap_or_default()),
+        _ => Err(format!("unknown git action {action}")),
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2870,11 +2981,136 @@ mod tests {
     #[test]
     fn parses_git_status_and_synctex_edit() {
         let st = parse_git_status("# branch.oid abc\n# branch.head master\n# branch.upstream origin/master\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b main.tex\n? new.tex\n");
-        assert_eq!(st, GitState { branch: "master".into(), head: "abc".into(), upstream: true, ahead: 2, behind: 1, changed: 2 });
+        assert_eq!(st, GitState { branch: "master".into(), head: "abc".into(), upstream: true, ahead: 2, behind: 1, changed: 2, merging: false });
         let out = "SyncTeX result begin\nOutput:/p/.cache/build/main.pdf\nInput:/p/./sections/a.tex\nLine:42\nColumn:-1\nSyncTeX result end\n";
         assert_eq!(parse_synctex_edit(out, Path::new("/p")), Some(("sections/a.tex".into(), 42)));
         let wt = "Input:/p/.cache/wt/abc/./main.tex\nLine:3\n";
         assert_eq!(parse_synctex_edit(wt, Path::new("/p")), Some(("main.tex".into(), 3)));
+    }
+
+    fn g(dir: &Path, args: &[&str]) -> String {
+        run_git(git(dir).args(args)).unwrap_or_else(|e| panic!("git {args:?} in {}: {e}", dir.display()))
+    }
+
+    /// A bare "server" that holds one commit of main.tex, and two clones of it: mine and a co-author's.
+    fn server_and_clones(name: &str) -> (Tmp, PathBuf, PathBuf) {
+        let d = Tmp::new(name);
+        let (me, them) = (d.0.join("me"), d.0.join("them"));
+        g(&d.0, &["init", "-q", "--bare", "-b", "main", "server"]);
+        for (who, at) in [("me", &me), ("them", &them)] {
+            g(&d.0, &["clone", "-q", "server", who]);
+            for (key, value) in [("user.name", who), ("user.email", "x@example.org"), ("commit.gpgsign", "false")] {
+                g(at, &["config", key, value]);
+            }
+            if who == "me" {
+                g(at, &["symbolic-ref", "HEAD", "refs/heads/main"]); // whatever a clone of an empty server calls it
+                fs::write(at.join("main.tex"), "one\ntwo\nthree\n").unwrap();
+                g(at, &["add", "-A"]);
+                g(at, &["commit", "-q", "-m", "first"]);
+                g(at, &["push", "-q", "-u", "origin", "main"]);
+            }
+        }
+        (d, me, them)
+    }
+
+    #[test]
+    fn sync_commits_merges_and_pushes() {
+        let (d, me, them) = server_and_clones("sync");
+        let server = || g(&d.0.join("server"), &["rev-parse", "main"]);
+        assert_eq!(sync(&me, "").unwrap(), "Up to date with the server");
+        // a co-author pushed one file; I changed another and committed nothing
+        fs::write(them.join("refs.bib"), "@book{a}\n").unwrap();
+        assert_eq!(sync(&them, "Add refs").unwrap(), "Committed “Add refs” · pushed");
+        fs::write(me.join("main.tex"), "one\ntwo\nthree, by me\n").unwrap();
+        let message = "Results\n\nmain.tex: Results (+2 −0 words)";
+        assert_eq!(sync(&me, message).unwrap(), "Committed “Results” · got 1 commit from the server · pushed");
+        assert!(me.join("refs.bib").exists());
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
+        assert_eq!(g(&me, &["log", "-1", "--format=%B", "HEAD^1"]), message); // my commit is the merge's first parent
+        let st = git_state(me.clone()).unwrap();
+        assert_eq!((st.ahead, st.behind, st.changed, st.merging), (0, 0, 0, false));
+        // nothing of mine to push: their commits simply arrive, and an empty message still commits
+        assert_eq!(sync(&them, "").unwrap(), "Got 2 commits from the server");
+        fs::write(them.join("main.tex"), "one\ntwo\n").unwrap();
+        assert_eq!(sync(&them, " ").unwrap(), "Committed “Update” · pushed");
+    }
+
+    #[test]
+    fn sync_stops_at_a_conflict_and_never_pushes_its_marks() {
+        let (d, me, them) = server_and_clones("conflict");
+        let server = || g(&d.0.join("server"), &["rev-parse", "main"]);
+        fs::write(them.join("main.tex"), "one\ntwo, theirs\nthree\n").unwrap();
+        sync(&them, "theirs").unwrap();
+        let theirs = server();
+        fs::write(me.join("main.tex"), "one\ntwo, mine\nthree\n").unwrap();
+        assert_eq!(sync(&me, "mine").unwrap_err(), "CONFLICT:main.tex");
+        assert!(git_state(me.clone()).unwrap().merging);
+        let text = fs::read_to_string(me.join("main.tex")).unwrap();
+        assert!(text.contains("<<<<<<< HEAD\ntwo, mine\n") && text.contains("two, theirs\n>>>>>>> origin/main\n"), "{text}");
+        // typing on, and syncing again, publishes nothing while the marks are there
+        assert_eq!(sync(&me, "").unwrap_err(), "CONFLICT:main.tex");
+        assert_eq!(server(), theirs);
+        fs::write(me.join("main.tex"), "one\ntwo, ours\nthree\n").unwrap();
+        assert_eq!(sync(&me, "").unwrap(), "Finished the merge · pushed");
+        assert!(!git_state(me.clone()).unwrap().merging);
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
+        assert_eq!(g(&me, &["log", "-1", "--format=%B"]), "Merge remote-tracking branch 'origin/main'");
+        assert_eq!(g(&me, &["log", "-1", "--format=%s", "HEAD^1"]), "mine");
+    }
+
+    #[test]
+    fn sync_keeps_the_commit_when_it_cannot_reach_or_has_no_server() {
+        let (d, me, _them) = server_and_clones("offline");
+        fs::rename(d.0.join("server"), d.0.join("away")).unwrap();
+        fs::write(me.join("main.tex"), "typed offline\n").unwrap();
+        let e = sync(&me, "Offline work").unwrap_err();
+        assert!(e.starts_with("Committed “Offline work”. Not synced: ") && e.ends_with("does not appear to be a git repository"), "{e}");
+        let st = git_state(me.clone()).unwrap();
+        assert_eq!((st.changed, st.ahead), (0, 1));
+        fs::rename(d.0.join("away"), d.0.join("server")).unwrap();
+        assert_eq!(sync(&me, "").unwrap(), "Pushed");
+        // a branch the server does not have, then no branch at all
+        g(&me, &["checkout", "-q", "-b", "side"]);
+        fs::write(me.join("main.tex"), "on a side branch\n").unwrap();
+        assert_eq!(sync(&me, "Side").unwrap_err(), "Committed “Side”. Not synced: this branch has no branch on the server");
+        g(&me, &["checkout", "-q", "--detach"]);
+        assert_eq!(sync(&me, "").unwrap_err(), "Not synced: no branch is checked out (check one out in a terminal first)");
+    }
+
+    /// The editor's autosave can write between the sync's commit and its merge (the fetch takes a second or two).
+    /// A hook that runs right after the commit plays the autosave here.
+    #[test]
+    fn sync_merges_nothing_over_a_file_saved_meanwhile() {
+        let (d, me, them) = server_and_clones("autosave");
+        fs::write(them.join("main.tex"), "ONE\ntwo\nthree\n").unwrap();
+        sync(&them, "theirs").unwrap();
+        let hook = me.join(".git/hooks/post-commit");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, "#!/bin/sh\nprintf 'typed during the sync\\n' >> main.tex\nrm -- \"$0\"\n").unwrap();
+        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        fs::write(me.join("main.tex"), "one\ntwo\nthree, by me\n").unwrap();
+        assert_eq!(sync(&me, "mine").unwrap_err(), "Committed “mine”. Not synced: a file was saved while syncing: Sync again");
+        let st = git_state(me.clone()).unwrap();
+        assert_eq!((st.merging, st.changed, st.ahead, st.behind), (false, 1, 1, 1)); // nothing merged, nothing lost
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one\ntwo\nthree, by me\ntyped during the sync\n");
+        assert_eq!(sync(&me, "").unwrap(), "Committed “Update” · got 1 commit from the server · pushed");
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "ONE\ntwo\nthree, by me\ntyped during the sync\n");
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), g(&d.0.join("server"), &["rev-parse", "main"]));
+    }
+
+    /// The texts are git 2.54's own, taken from a push that lost a race, a server hook that said no, and a dead address.
+    #[test]
+    fn says_briefly_why_git_failed() {
+        let raced = "To /srv/project\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to '/srv/project'\nhint: Updates were rejected because the remote contains work that you do not\n";
+        assert_eq!(push_refused(raced), "the server got new commits in the meantime: Sync again");
+        let declined = "remote: error: invalid files        \nremote: hint: figure.exe (invalid file extension)        \nTo /srv/project\n ! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs to '/srv/project'\n";
+        assert_eq!(push_refused(declined), "the server refused the push (invalid files; figure.exe (invalid file extension))");
+        assert_eq!(
+            brief("fatal: unable to access 'https://127.0.0.1:1/x.git/': Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server"),
+            "Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server"
+        );
+        assert_eq!(brief("fatal: '/srv/p' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\n"), "'/srv/p' does not appear to be a git repository");
+        assert_eq!(brief(""), "git gave no reason");
     }
 
     #[test]

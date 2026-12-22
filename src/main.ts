@@ -13,7 +13,7 @@ import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { foldQuery, indexPage, lines, locate, nearScore, search, words as pdfWords, type Hit as PdfHit, type PageText } from "./find";
-import { barsOf, changesOf, pageWords, textOf, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
+import { barsOf, changesOf, commitMessage, pageWords, textOf, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 
 type Project = { name: string; url: string; path: string; tags: string[]; seen?: string };
 type Overview = { authors: string[]; last: number; tip: string | null; new: Commit[]; who: string[] };
@@ -39,7 +39,7 @@ type Note = {
 /** Text kept marked in the PDF: where (points from the page's top-left), what it says, an optional note of the reader's.
  * Stored beside the notes in notes.json, told apart by `kind`. */
 type Highlight = { kind: "highlight"; id: string; page: number; rects: Box[]; text: string; color: string; note?: string; created: number; main?: string };
-type GitState = { branch: string; head: string; upstream: boolean; ahead: number; behind: number; changed: number };
+type GitState = { branch: string; head: string; upstream: boolean; ahead: number; behind: number; changed: number; merging: boolean };
 type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: string; quick: boolean };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -781,6 +781,7 @@ const save = () =>
       if (mine) base = content;
       else await reload();
       index = null; // a label or a key may be new
+      refreshGit(); // the chip beside Sync counts changed files
     } catch (e) {
       dirty = true;
       throw e;
@@ -997,6 +998,7 @@ async function openProject(p: Project) {
   psRun++;
   $("commitform").hidden = true;
   $("gitgroup").hidden = false;
+  git = null;
   refreshGit(true);
   texFiles = files;
   index = null;
@@ -2408,30 +2410,55 @@ async function reanchor(p: Project, run: number, pdf: string) {
   if (live() && !document.querySelector(".notepop")) drawNotes(); // a note being typed would be closed unsaved
 }
 
-// ---- git: fetch / pull / commit / push ----
-const gitButtons = ["gfetch", "gpull", "gcommit", "gpush"].map((id) => $<HTMLButtonElement>(id));
+// ---- git: one Sync commits what changed, merges the co-authors' commits and pushes ----
+const gitChip = $<HTMLButtonElement>("gitstate");
+const syncBtn = $<HTMLButtonElement>("gsync");
+let git: GitState | null = null; // as last read; null until then, and where the folder is no repository
+let syncing = false;
+let fetching: Promise<unknown> = Promise.resolve(); // the fetch in the background; a sync waits for it, two would fight over the same refs
+let fetchedAt = 0;
+const FETCH_EVERY = 5 * 60_000; // back in the window after this long, the server is asked again: there is no Fetch button
+
+/** The chip beside Sync: the branch, then what a sync would do. Nothing to do is not spelled out in zeros. */
+function paintGit(s: GitState) {
+  git = s;
+  const arrows = el("span");
+  if (s.ahead) arrows.append(`↑${s.ahead}`);
+  if (s.behind) arrows.append(s.ahead ? " " : "", el("span", "theirs", `↓${s.behind}`)); // the one part that is news
+  const bits = s.merging
+    ? [el("span", "error", "unfinished merge")]
+    : [s.upstream ? "" : "local only", arrows.textContent ? arrows : "", s.changed ? `${s.changed} changed` : ""].filter(Boolean);
+  gitChip.replaceChildren(s.branch, ...(bits.length ? bits : ["up to date"]).flatMap((b) => [" · ", b]));
+  gitChip.disabled = syncing || s.merging || !s.changed; // it opens the commit message, and only changes get one
+  syncBtn.disabled = syncing;
+  gitChip.title = s.merging
+    ? "The merge with your co-authors' commits stopped at a conflict. Edit the text between the <<<<<<< and >>>>>>> lines, delete those lines, then Sync."
+    : s.changed
+      ? "Read or edit the message your changes are committed with. Sync writes one by itself."
+      : "Branch · ↑ your commits the server lacks · ↓ co-authors' commits you lack, as of the last check";
+}
 
 async function refreshGit(fetchFirst = false) {
   const p = project;
   if (!p) return;
   try {
-    if (fetchFirst) {
-      $("gitstate").textContent = "fetching…";
-      await invoke("git_run", { path: p.path, action: "fetch" }).catch(() => {}); // offline is fine
+    if (fetchFirst && !syncing) {
+      fetchedAt = Date.now();
+      if (!git) gitChip.textContent = "checking…";
+      await (fetching = invoke("git_run", { path: p.path, action: "fetch" }).catch(() => {})); // offline is fine
     }
     const s = await invoke<GitState>("git_state", { path: p.path });
-    if (p !== project) return;
-    const sync = s.upstream ? `↑${s.ahead} ↓${s.behind}` : "no upstream";
-    $("gitstate").textContent = `${s.branch} · ${sync}${s.changed ? ` · ${s.changed} changed` : ""}`;
-    $("gpull").classList.toggle("primary", s.behind > 0);
-    $("gpush").classList.toggle("primary", s.ahead > 0);
+    if (p === project) paintGit(s);
   } catch (e) {
-    $("gitstate").textContent = "not a git repo?";
-    $("gitstate").title = String(e);
+    if (p !== project) return;
+    git = null;
+    gitChip.textContent = "not a git repo?";
+    gitChip.title = String(e);
+    gitChip.disabled = syncBtn.disabled = true;
   }
 }
 
-/** A pull can delete the open file. Left in the editor, the next keystroke would save it back: show the main file instead (or nothing). */
+/** A sync can delete the open file. Left in the editor, the next keystroke would save it back: show the main file instead (or nothing). */
 async function closeIfGone(files: string[]) {
   const gone = file;
   if (!gone || files.includes(gone) || (await invoke("read_file", { path: project!.path, rel: gone }).then(() => true, () => false))) return;
@@ -2442,47 +2469,80 @@ async function closeIfGone(files: string[]) {
   if (next !== null) show(main!, next);
   else show("", "");
   showDiagnostics();
-  status(`The pull deleted ${gone}${next !== null ? `; showing ${main}` : ""}`, true);
+  status(`The sync deleted ${gone}${next !== null ? `; showing ${main}` : ""}`, true);
 }
 
-async function gitDo(action: "fetch" | "pull" | "commit" | "push", message?: string) {
+/** The message a sync commits with when the user wrote none: made from what changed since the commit `head`. */
+async function autoMessage(p: Project, head: string) {
+  try {
+    const [files, outline] = await Promise.all([
+      invoke<FileDiff[]>("diff_tex", { path: p.path, a: head, b: "work" }),
+      invoke<Heading[]>("outline", { path: p.path, rev: "work", main: localStorage.getItem(`main:${p.path}`) }).catch(() => [] as Heading[]), // without it the message goes by file
+    ]);
+    return commitMessage(files, outline);
+  } catch {
+    return "Update"; // a project without a first commit, say: the sync matters more than its message
+  }
+}
+
+/** Sync: saves, commits what changed (with `message`, or one made from the changes), merges what the co-authors
+ * pushed, pushes. The backend runs the git steps in one go; here are the save before and the reload after. */
+// shortcut: the autosave is not held back while git merges. A save that lands before the merge makes git refuse
+// it ("Sync again"), one that lands after it meets the disk guard; hold saves for the merge itself if the gap
+// between that guard's check and its write ever bites
+async function sync(message?: string) {
   const p = project;
-  if (!p) return;
-  gitButtons.forEach((b) => (b.disabled = true));
-  status(`git ${action}…`);
-  let ran = false; // the pull reached git, so files on disk may have changed
+  if (!p || syncing) return;
+  syncing = true;
+  syncBtn.disabled = gitChip.disabled = true;
+  status("Syncing…");
+  let ran = false; // git was reached, so files on disk may have changed
+  let conflict: string[] = [];
   try {
     await save();
+    await fetching;
+    const s = await invoke<GitState>("git_state", { path: p.path });
+    if (!message?.trim() && s.changed && !s.merging) message = await autoMessage(p, s.head);
     ran = true;
-    const out = await invoke<string>("git_run", { path: p.path, action, message });
-    status(out.split("\n").filter(Boolean).slice(-1)[0] || `${action}: done`);
+    status(await invoke<string>("git_run", { path: p.path, action: "sync", message }));
   } catch (e) {
     const err = String(e);
     if (err.startsWith("AUTH_REQUIRED:")) {
       const [host, why] = err.slice("AUTH_REQUIRED:".length).split(":");
       $("gtokhost").textContent = host;
-      retryAction = [action, message];
       $("gitgroup").hidden = true;
       $("gtokform").hidden = false;
       $("gtok").focus();
-      status(why === "rejected" ? `${action}: the server rejected the saved token` : `${action}: the server wants a token`, true);
-    } else status(`${action} failed: ${err.split("\n").filter(Boolean).slice(-2).join(" ")}`, true);
+      status(why === "rejected" ? "Not synced: the server rejected the saved token" : "Not synced: the server wants a token", true);
+    } else if (err.startsWith("CONFLICT:")) conflict = err.slice("CONFLICT:".length).split("\n");
+    else status(err, true);
   } finally {
-    if (ran && action === "pull" && p === project) {
-      // pull rewrote files on disk (maybe with conflict markers): show what is there now, and the files it
+    if (ran && p === project) {
+      // the merge rewrote files on disk (maybe with conflict marks): show what is there now, and the files it
       // brought. If the user typed meanwhile, the next save asks which version of the open file to keep.
       await fromDisk();
       const now = await invoke<{ files: string[] }>("list_tex", { path: p.path }).catch(() => null);
       if (now && p === project && String(now.files) !== String(texFiles)) (buildTree((texFiles = now.files)), markActive());
       index = null; // their labels and keys
       if (now && p === project) await closeIfGone(now.files);
+      if (conflict.length && p === project) await showConflict(conflict).catch(fail);
     }
-    gitButtons.forEach((b) => (b.disabled = false));
+    syncing = false;
+    syncBtn.disabled = false;
     refreshGit();
   }
 }
 
-let retryAction: [Parameters<typeof gitDo>[0], string | undefined] | null = null;
+/** A merge stopped at `files`: says so, and puts the cursor on the first of git's marks in the first file the editor can open. */
+async function showConflict(files: string[]) {
+  status(`Conflict in ${files.join(", ")}: a co-author changed the same lines. Edit the text between <<<<<<< and >>>>>>>, delete those lines, then Sync again. Nothing was pushed.`, true);
+  const rel = files.find((f) => texFiles.includes(f));
+  if (!rel) return;
+  await openFile(rel);
+  const doc = view.state.doc;
+  for (let n = 1; n <= doc.lines; n++) if (doc.line(n).text.startsWith("<<<<<<< ")) return jump(n);
+}
+
 const closeTok = () => {
   $("gtokform").hidden = true;
   $("gitgroup").hidden = false;
@@ -2497,31 +2557,43 @@ $("gtokform").onsubmit = async (e) => {
     return fail(err); // e.g. a broken tokens.toml: retrying would only hide this message
   }
   closeTok();
-  if (retryAction) await gitDo(...retryAction);
+  await sync(); // what there was to commit is committed by now: this fetches, merges and pushes
 };
-$("gfetch").onclick = () => gitDo("fetch");
-$("gpull").onclick = () => gitDo("pull");
-$("gpush").onclick = () => gitDo("push");
-$("gcommit").onclick = () => {
+syncBtn.onclick = () => sync();
+// the chip opens the message the changes would be committed with, to read or to rewrite; Sync alone never asks
+let autoBody = ""; // the lines under the subject: one per file, kept whatever the subject becomes
+const cmsg = $<HTMLInputElement>("cmsg");
+gitChip.onclick = async () => {
+  const p = project;
+  if (!p || !git) return;
+  gitChip.disabled = true; // until the next state is painted
+  await save().catch(fail);
+  const [subject, ...rest] = (await autoMessage(p, git.head)).split("\n");
+  if (p !== project) return;
+  autoBody = rest.length ? `\n${rest.join("\n")}` : "";
+  cmsg.value = subject;
   $("gitgroup").hidden = true;
   $("commitform").hidden = false;
-  $("cmsg").focus();
+  cmsg.focus();
+  cmsg.select(); // typing replaces it, Enter takes it as it is
 };
 const closeCommit = () => {
   $("commitform").hidden = true;
   $("gitgroup").hidden = false;
+  refreshGit();
 };
 $("ccancel").onclick = closeCommit;
+cmsg.onkeydown = (e) => {
+  if (e.key === "Escape") closeCommit(); // a block, not an expression: a handler that returns false swallows the key
+};
 $("commitform").onsubmit = async (e) => {
   e.preventDefault();
-  const m = $<HTMLInputElement>("cmsg");
   closeCommit();
-  await gitDo("commit", m.value);
-  m.value = "";
+  await sync(cmsg.value.trim() && `${cmsg.value.trim()}${autoBody}`);
 };
-// coming back to the window: a project shows its git state and the open file as they are now; the list is
-// checked again if its last round is old
-window.addEventListener("focus", () => (project ? (refreshGit(), fromDisk()) : checkedAt && Date.now() - checkedAt > HALF_HOUR && checkAll()));
+// coming back to the window: a project shows its git state and the open file as they are now, and asks the
+// server again if the last time is a while ago; the list is checked again if its last round is old
+window.addEventListener("focus", () => (project ? (refreshGit(Date.now() - fetchedAt > FETCH_EVERY), fromDisk()) : checkedAt && Date.now() - checkedAt > HALF_HOUR && checkAll()));
 window.addEventListener("blur", () => save().catch(fail)); // leaving the window saves at once
 
 // ---- zoom any PDF column with ⌘/Ctrl + wheel or a trackpad pinch (WebKit sends pinch as ctrl+wheel) ----

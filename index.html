@@ -81,20 +81,17 @@
           <button id="runcmp" class="primary spin cmp-only" title="Compare the two versions again. An Overleaf version is fetched only when you press this.">Compare <kbd>⌘↵</kbd></button>
         </div>
         <div class="group edit-only" id="gitgroup">
-          <span id="gitstate" class="gitstate" title="Branch · commits to push ↑ / to pull ↓ (as of the last fetch) · changed files"></span>
-          <button id="gfetch" title="Check the server for co-authors' commits">Fetch</button>
-          <button id="gpull" title="Merge co-authors' commits into your files">Pull</button>
-          <button id="gcommit" title="Commit all changed files">Commit…</button>
-          <button id="gpush" title="Send your commits to the server">Push</button>
+          <button id="gitstate" class="quiet gitstate"></button>
+          <button id="gsync" class="spin" title="Commit what changed, merge your co-authors' commits from the server, then push: one step. A conflict stops it before anything is pushed.">Sync</button>
         </div>
         <form id="gtokform" class="group edit-only" hidden>
           <label>New token for <b id="gtokhost"></b> <input id="gtok" type="password" required /></label>
-          <button class="primary">Save &amp; retry</button>
+          <button class="primary">Save &amp; sync</button>
           <button type="button" id="gtokcancel" class="quiet">Cancel</button>
         </form>
         <form id="commitform" class="group edit-only" hidden>
-          <input id="cmsg" placeholder="What changed?" aria-label="Commit message" required />
-          <button class="primary">Commit</button>
+          <input id="cmsg" placeholder="Commit message (empty: the one written for you)" aria-label="Commit message" spellcheck="true" autocomplete="off" />
+          <button class="primary">Sync</button>
           <button type="button" id="ccancel" class="quiet">Cancel</button>
         </form>
         <div class="group end">
