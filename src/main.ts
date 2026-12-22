@@ -3430,3 +3430,74 @@ function olConnected(on: boolean) {
 }
 $("olbtn").onclick = () => (olOn ? readOverleafHistory(true) : invoke("overleaf_connect").catch(oops));
 listen("overleaf-connected", () => readOverleafHistory(true));
+
+// ---- the ⋯ menu: updates, and signing out of Overleaf and git ----
+let releaseUrl = "";
+const MS_DAY = 86_400_000;
+/** Asks GitHub for the newest release. `loud` (the menu item) says what it found; the daily check says something only when there is news. */
+async function checkUpdate(loud: boolean) {
+  try {
+    if (loud) say("Checking for updates…");
+    const u = await invoke<{ current: string; latest: string; newer: boolean; url: string }>("check_update");
+    try {
+      localStorage.setItem("update-checked", String(Date.now()));
+    } catch {
+      // not remembered: it asks again next start
+    }
+    if (u.newer) {
+      releaseUrl = u.url;
+      $("updtext").textContent = `overtree ${u.latest} is available (this is ${u.current}).`;
+      $("upd").hidden = false;
+      if (loud) say("");
+    } else if (loud) say(`You're up to date (overtree ${u.current}).`);
+  } catch {
+    if (loud) say("Couldn't reach GitHub to check for updates. Are you offline?");
+  }
+}
+$("updopen").onclick = () => invoke("open_release", { url: releaseUrl }).catch(oops);
+$("updx").onclick = () => ($("upd").hidden = true);
+try {
+  if (Date.now() - Number(localStorage.getItem("update-checked") ?? 0) > MS_DAY) checkUpdate(false);
+} catch {
+  // storage off: no daily check, the menu still works
+}
+
+$("acctbtn").onclick = async () => {
+  const r = $("acctbtn").getBoundingClientRect();
+  const hosts = await invoke<string[]>("git_token_hosts").catch(() => [] as string[]);
+  const forget = (host: string | null) => async () => {
+    const what = host ?? "every host";
+    const sure = await confirm(
+      `The saved token for ${what} is removed from this computer. The next Sync or Fetch to ${host ?? "any of them"} asks for a token again. The token itself stays valid on the server until you revoke it there.`,
+      { title: host ? `Forget the token for ${host}?` : "Forget all git tokens?", kind: "warning", okLabel: "Forget", cancelLabel: "Keep" },
+    ).catch(() => false);
+    if (!sure) return;
+    const n = await invoke<number>("forget_git_tokens", { host }).catch(oops);
+    if (n !== undefined) say(n ? `Forgot ${n === 1 ? "1 git token" : `${n} git tokens`}. The next Sync or Fetch asks again.` : "No such token was saved.");
+  };
+  popup(r.right - 190, r.bottom + 4, [
+    { label: "Check for updates", run: () => checkUpdate(true) },
+    "-",
+    {
+      label: "Sign out of Overleaf…",
+      disabled: !olOn,
+      run: async () => {
+        const sure = await confirm(
+          "overtree forgets your Overleaf sign-in, including the cookies of its sign-in window. Authors and versions from Overleaf's history stop updating until you press Connect Overleaf and sign in again. Git tokens are kept.",
+          { title: "Sign out of Overleaf?", kind: "warning", okLabel: "Sign out", cancelLabel: "Stay signed in" },
+        ).catch(() => false);
+        if (!sure) return;
+        try {
+          const warn = await invoke<string>("overleaf_signout");
+          olConnected(false);
+          say(warn || "Signed out of Overleaf.", !!warn);
+        } catch (e) {
+          oops(e);
+        }
+      },
+    },
+    "-",
+    ...(hosts.length ? hosts.map((h) => ({ label: `Forget git token: ${h}…`, run: forget(h) })) : [{ label: "No saved git tokens", disabled: true }]),
+    ...(hosts.length > 1 ? [{ label: "Forget all git tokens…", run: forget(null) }] : []),
+  ]);
+};

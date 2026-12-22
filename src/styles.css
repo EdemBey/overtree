@@ -316,6 +316,7 @@ input.addtag:focus { border-style: solid; }
 /* the check for new commits: a line over the list, and why a project could not be checked */
 #news { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
 #news:empty { display: none; }
+#upd { display: flex; gap: 6px; align-items: center; margin: 0; color: var(--muted); font-size: 12px; } /* a new release: said once, quietly */
 .warn { overflow: hidden; max-width: 46ch; color: var(--danger); text-overflow: ellipsis; white-space: nowrap; }
 
 /* file tree */

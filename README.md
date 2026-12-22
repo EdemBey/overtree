@@ -45,6 +45,10 @@ cd src-tauri && cargo test   # backend tests; some run real latexmk and git
 npm run tauri build    # release build
 ```
 
+## Updates
+
+The ⋯ menu on the home screen has *Check for updates*; the app also checks once a day by itself. That is one request to `api.github.com` for the latest release, with no personal data in it. Nothing is installed by itself: a newer version opens its release page.
+
 ## Where things are kept
 
 macOS paths. On Linux the config is in `~/.config/overtree` and the cache in `~/.cache/overtree`; on Windows in `%APPDATA%\overtree\overtree\config` and `%LOCALAPPDATA%\overtree\overtree\cache`.
