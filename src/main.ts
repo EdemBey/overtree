@@ -2533,6 +2533,7 @@ async function sync(message?: string) {
   status("Syncing…");
   let ran = false; // git was reached, so files on disk may have changed
   let conflict = ""; // the files of a merge that stopped, as the backend lists them
+  let said = ""; // what the sync did, shown again when the build after it has nothing to say
   try {
     await save();
     view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(true)) }); // until the merged files are read back
@@ -2540,7 +2541,7 @@ async function sync(message?: string) {
     const s = await invoke<GitState>("git_state", { path: p.path });
     if (!message?.trim() && s.changed && !s.merging) message = await autoMessage(p, s.head);
     ran = true;
-    status(await invoke<string>("git_run", { path: p.path, action: "sync", message }));
+    status((said = await invoke<string>("git_run", { path: p.path, action: "sync", message })));
   } catch (e) {
     const err = String(e);
     if (err.startsWith("AUTH_REQUIRED:")) {
@@ -2568,6 +2569,11 @@ async function sync(message?: string) {
     view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(false)) });
     syncBtn.disabled = false;
     refreshGit();
+    // what the sync brought in is in the PDF at once; when nothing came, the build cache answers without TeX
+    if (said && p === project) // a sync that failed keeps its message on screen; a conflict is not built
+      compile().then(() => {
+        if (p === project && $("status").textContent?.startsWith("Nothing changed")) status(said);
+      }, () => {});
   }
 }
 
