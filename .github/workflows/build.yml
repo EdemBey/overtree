@@ -100,6 +100,7 @@ jobs:
   # A screenshot of the window is kept as an artifact (overtree-smoke-*) to see that the UI drew.
   smoke:
     needs: [plan, build]
+    if: ${{ !cancelled() }} # one platform's build failing (or never getting a runner) must not skip the others' check
     strategy:
       fail-fast: false
       matrix:
