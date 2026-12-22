@@ -142,26 +142,30 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -x
+          export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
-          sudo apt-get install -y xvfb x11-utils imagemagick "./$(find dist -name '*.deb' | head -1)"
+          sudo apt-get install -y xvfb x11-utils xdotool openbox imagemagick "./$(find dist -name '*.deb' | head -1)"
           export DISPLAY=:99
           Xvfb :99 -screen 0 1400x900x24 &
           sleep 2
-          overtree & sleep 20
-          pgrep -x overtree
-          xwininfo -root -tree | grep -i overtree || true
-          import -window root shot.png
-          pkill -x overtree; sleep 2
-          # Xvfb has no GPU: the same start without WebKit's GL compositing, to tell a CI-only black window from a real one
-          WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 overtree & sleep 20
-          pgrep -x overtree
-          import -window root shot-nocompositing.png
-          pkill -x overtree; sleep 2
+          # A desktop has a session bus; without one GTK waits 25 s for it before it shows any window.
+          # Openbox is the window manager, as a desktop has one.
           appimage=$(find dist -name '*.AppImage' | head -1)
           chmod +x "$appimage"
-          APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" & sleep 20
-          pgrep -x overtree
-          import -window root shot-appimage.png
+          cat > start.sh <<'SH'
+          set -ex
+          openbox & sleep 2
+          check() { # the app is running and its window is on screen
+            sleep 20
+            import -window root "$1" # first, so a failed check still leaves its picture
+            pgrep -x overtree
+            xdotool search --onlyvisible --name '^overtree$' | head -1 | xargs xwininfo -id | grep -E 'Width|Height|Map State'
+            pkill -x overtree; sleep 2
+          }
+          overtree & check shot.png
+          APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE_PATH" & check shot-appimage.png
+          SH
+          APPIMAGE_PATH="$PWD/$appimage" dbus-run-session -- sh start.sh
 
       - name: Windows - installers, start
         if: runner.os == 'Windows'
