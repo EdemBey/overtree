@@ -6,7 +6,7 @@ import { foldQuery, indexPage, search, type Hit as PdfHit, type PageText } from 
 import type { Box } from "./compare";
 import { $, el, status } from "./util";
 import { openSearch, project } from "./editor";
-import { highlightSelection, pdfSelection } from "./main";
+import { highlightSelection, pdfSelection } from "./preview";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 const glyphs = new Map<string, number>();
