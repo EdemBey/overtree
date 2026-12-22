@@ -356,7 +356,7 @@ $("newgroup").onclick = () => askGroupName((name) => invoke("create_group", { na
 $("list").addEventListener("contextmenu", (e) => {
   const t = e.target as HTMLElement;
   const p = listed.find((x) => x.path === t.closest<HTMLElement>(".project")?.dataset.path);
-  if (!p || t.closest("input")) return;
+  if (!p || t.closest("input") || getSelection()?.toString()) return; // selected text keeps the system menu (Copy)
   e.preventDefault();
   moveMenu(p, e.clientX, e.clientY);
 });
@@ -440,7 +440,7 @@ async function refresh() {
   // headers and cards are siblings: dragging a card past a header moves it into that group
   $("list").replaceChildren(
     ...sections(shown, groups, !!tagFilter).flatMap((s) => {
-      const closed = collapsed.has(s.name ?? "");
+      const closed = groups.length > 0 && collapsed.has(s.name ?? ""); // with no groups there is no header to unfold it
       return [...(groups.length ? [groupHead(s.name, s.items.length, closed)] : []), ...(closed ? [] : s.items.map(card))];
     }),
   );
