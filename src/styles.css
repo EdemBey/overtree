@@ -239,6 +239,7 @@ input.addtag:focus { border-style: solid; }
 #diff { flex: 1; overflow: auto; }
 #diff h4 { position: sticky; top: 0; z-index: 1; margin: var(--s2) 0 0; padding: 5px var(--s3); border-block: 1px solid var(--border); background: var(--surface); font: 600 12px var(--font); }
 #diff h4 span { margin-left: var(--s2); color: var(--muted); font: 400 11px var(--mono); }
+#diff .restore { float: right; padding: 0 var(--s2); font-size: 11px; }
 .who, .other { margin: 0; padding: var(--s1) var(--s3); color: var(--muted); font-size: 12px; -webkit-user-select: text; user-select: text; }
 .sum { display: grid; padding: var(--s1) var(--s2); border-block: 1px solid var(--border); }
 .srow { justify-content: space-between; gap: var(--s3); height: 22px; padding: 0 var(--s1); font-size: 12px; }

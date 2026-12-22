@@ -17,7 +17,7 @@ import { bareWord, chooseSource, dropNotes, pickInLine, printedParts, rankSource
 import { conflictCount, conflictField } from "./conflictView";
 import { autoResolve, findConflicts } from "./conflicts";
 import { autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
-import { barsOf, changesOf, commitMessage, pageWords, textOf, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
+import { barsOf, changesOf, commitMessage, pageWords, textOf, versionName, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 
 type Project = { name: string; url: string; path: string; tags: string[]; seen?: string };
 type Overview = { authors: string[]; last: number; tip: string | null; new: Commit[]; who: string[] };
@@ -1174,7 +1174,7 @@ let headSha = ""; // the checked-out commit, as of entering Compare
 
 /** The comparison on screen: the changes in reading order, each with its card in the list; `cur`
  * is the change being read (-1: none yet), `built` says which PDFs (old, new) are shown. */
-type Shown = { run: number; path: string; a: string; b: string; changes: Change[]; cards: HTMLElement[]; cur: number; built: [boolean, boolean] };
+type Shown = { run: number; path: string; a: string; oldName: string; b: string; changes: Change[]; cards: HTMLElement[]; cur: number; built: [boolean, boolean] };
 let shown: Shown | null = null;
 
 function showCompare(on: boolean) {
@@ -1216,8 +1216,8 @@ async function enterCompare(a?: string, b?: string) {
       }),
       ...versions.map((v) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` })),
     ].sort((x, y) => y.time - x.time);
-    const menus = (timeline: { label: string; value: string }[]) => {
-      const opts = () => timeline.map((t) => new Option(t.label, t.value));
+    const menus = (timeline: { time: number; label: string; value: string }[]) => {
+      const opts = () => timeline.map((t) => Object.assign(new Option(t.label, t.value), { title: String(t.time) })); // the time, for "Restore this version"
       va.replaceChildren(...opts());
       vb.replaceChildren(...(dirty ? [new Option(`Working tree · ${git.changed} file${git.changed > 1 ? "s" : ""} not committed`, "work")] : []), ...opts());
     };
@@ -1310,7 +1310,7 @@ const compare = () =>
     const { changes, reflowed } = changesOf(files.filter((f) => f.lines.length), outline);
     // the same two versions again: stay at the change being read
     const cur = shown && shown.path === p.path && shown.a === a && shown.b === b ? Math.min(shown.cur, changes.length - 1) : -1;
-    const s: Shown = (shown = { run, path: p.path, a, b, changes, cards: [], cur, built: [false, false] });
+    const s: Shown = (shown = { run, path: p.path, a, oldName: oldName(), b, changes, cards: [], cur, built: [false, false] });
     listChanges(s, files.filter((f) => !f.lines.length), reflowed, who);
     if (!oldOn) $("pa").replaceChildren(); // the old PDF of the comparison before this one
     status(`${changes.length} change${changes.length === 1 ? "" : "s"} · building…`);
@@ -1384,12 +1384,63 @@ function changeCard(c: Change, n: number) {
   return card;
 }
 
+/** The old version as the commit messages name it: "version of Dec 3, 2026 (ab12cd3)" or "(Overleaf v5)". */
+function oldName() {
+  const ol = olVersions.get(va.value);
+  const time = Number(va.selectedOptions[0]?.title); // the menu keeps each version's time there
+  return versionName(time ? new Date(time * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "", ol ? `Overleaf v${ol.v}` : va.value.slice(0, 7));
+}
+
+const restoreBtn = (s: Shown, file: string) => {
+  const b = el("button", "quiet restore", "Restore this file");
+  b.title = `Make ${file} as it was in the old version. Only this file changes, in your working copy; Sync publishes it.`;
+  b.onclick = () => restoreVersion(s.a, s.oldName, file);
+  return b;
+};
+
+/** Compare's way back: the project (or just `file`) becomes what version `value` (a commit, or "ol:<v>") had, in the
+ * working copy only: no history is rewritten and nothing is pushed; the next Sync commits and publishes it. What is
+ * there now is first committed locally by the backend, so a restore can itself be restored. */
+async function restoreVersion(value: string, name: string, file?: string) {
+  const p = project;
+  if (!p || syncing) return;
+  if (git?.merging || conflictFiles.size) return status("Finish or undo the unfinished merge first", true);
+  const ok = await confirm(
+    `${file ? `${file} becomes as it was in the ${name}; your other files stay.` : `Your files become the ${name}.`} Your current text is kept in history (commit "Before restoring…"). Nothing is published until you Sync.${autoBox.checked ? " Auto-sync is on, so it is published when you next pause." : ""}`,
+    { title: "Restore", kind: "warning", okLabel: "Restore", cancelLabel: "Cancel" },
+  ).catch(() => false);
+  if (!ok || !isOpen(p)) return;
+  syncing = true; // no sync, and no auto-sync, while the files are being replaced
+  syncBtn.disabled = gitChip.disabled = true;
+  try {
+    await save();
+    const rev = await toCommit(value);
+    const of = file ? `${file} from ${name}` : name;
+    await invoke("restore_version", { path: p.path, rev, file: file ?? null, before: `Before restoring ${of}` });
+    restored = { path: p.path, message: `Restore ${of}` };
+    if (!isOpen(p)) return;
+    showCompare(false);
+    const note = await afterGit(p);
+    const said = `Restored ${file ?? "all files"} to the ${name}. Sync publishes it${note ? `. ${note}` : ""}`;
+    status(said, !!note);
+    compile(false, said).catch(() => {});
+  } catch (e) {
+    fail(e);
+  } finally {
+    syncing = false;
+    syncBtn.disabled = false;
+    refreshGit();
+  }
+}
+$("restorebtn").onclick = () => va.value && restoreVersion(va.value, oldName());
+
 /** Fills the Changes pane: who worked between the versions, what each part of the document
  * gained and lost, then every change under its heading. */
 function listChanges(s: Shown, others: FileDiff[], reflowed: number, who: string) {
   const out: HTMLElement[] = [];
   const parts = new Map<string, { add: number; del: number; first: number }>();
   let [adds, dels, group] = [0, 0, ""];
+  const restorable = new Set<string>(); // the files that got their button: the first heading of each
   s.changes.forEach((c, n) => {
     const [add, del] = counts(c);
     [adds, dels] = [adds + add, dels + del];
@@ -1403,6 +1454,7 @@ function listChanges(s: Shown, others: FileDiff[], reflowed: number, who: string
       group = key;
       const h = el("h4", "", c.section.join(" › "));
       h.append(el("span", "", where));
+      if (c.oldFile && !restorable.has(c.oldFile)) (restorable.add(c.oldFile), h.append(restoreBtn(s, c.oldFile)));
       out.push(h);
     }
     out.push((s.cards[n] = changeCard(c, n)));
@@ -1424,7 +1476,11 @@ function listChanges(s: Shown, others: FileDiff[], reflowed: number, who: string
   if (!s.changes.length) top.push(el("p", "who", others.length || reflowed ? "No words changed in the text." : "The text of these two versions is the same."));
   if (others.length) out.push(el("h4", "", "Other files"));
   // shortcut: the first 200 other files; a list that long is a moved folder, not something to read
-  for (const f of others.slice(0, 200)) out.push(el("p", "other", !f.old_path ? `${f.new_path} · new` : !f.new_path ? `${f.old_path} · removed` : f.old_path === f.new_path ? `${f.new_path} · changed` : `${f.old_path} → ${f.new_path}`));
+  for (const f of others.slice(0, 200)) {
+    const row = el("p", "other", !f.old_path ? `${f.new_path} · new` : !f.new_path ? `${f.old_path} · removed` : f.old_path === f.new_path ? `${f.new_path} · changed` : `${f.old_path} → ${f.new_path}`);
+    if (f.old_path) row.append(restoreBtn(s, f.old_path));
+    out.push(row);
+  }
   $("diff").replaceChildren(...top, ...out);
   $("diff").scrollTop = 0;
   $("dstat").replaceChildren(`${s.changes.length} · `, plusMinus(adds, dels));
@@ -2460,8 +2516,11 @@ async function afterGit(p: Project) {
   return closeIfGone(now.files);
 }
 
+let restored: { path: string; message: string } | null = null; // set by a restore, until the next sync has committed it
+
 /** The message a sync commits with when the user wrote none: made from what changed since the commit `head`. */
 async function autoMessage(p: Project, head: string) {
+  if (restored?.path === p.path) return restored.message; // the sync that commits a restore says so
   try {
     const [files, outline] = await Promise.all([
       invoke<FileDiff[]>("diff_tex", { path: p.path, a: head, b: "work" }),
@@ -2540,6 +2599,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
     } else status(err, true);
   } finally {
     syncing = false;
+    restored = null; // its commit was made by the first step
     syncBtn.disabled = false;
     refreshGit();
     // what the sync brought in is in the PDF at once; when nothing came, the build cache answers without TeX

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { barsOf, changesOf, commitMessage, diffWords, pageWords, sourceWords, textOf, wordMarks, wordsIn, type FileDiff, type Span, type Tok } from "./compare.ts";
+import { barsOf, changesOf, commitMessage, diffWords, pageWords, sourceWords, textOf, versionName, wordMarks, wordsIn, type FileDiff, type Span, type Tok } from "./compare.ts";
 
 /** Tokens of a line of source, split on blanks (enough for plain words). */
 const toks = (text: string, line = 1): Tok[] => text.split(" ").map((t, i) => ({ t, sp: i > 0, line }));
@@ -163,4 +163,9 @@ test("barsOf: lines close together are one bar, a far one starts another, a colu
   const bars = barsOf([span({ y: 10, bx: 5 }), span({ y: 24, bx: 5 }), span({ y: 300, bx: 5 }), span({ y: 10, bx: 400 })]);
   assert.deepEqual(bars, [{ x: 5, y: 10, h: 26 }, { x: 5, y: 300, h: 12 }, { x: 400, y: 10, h: 12 }]);
   assert.deepEqual(barsOf([]), []);
+});
+
+test("versionName: with the date when it is known, without it otherwise", () => {
+  assert.equal(`Restore ${versionName("Dec 3, 2026", "ab12cd3")}`, "Restore version of Dec 3, 2026 (ab12cd3)");
+  assert.equal(versionName("", "Overleaf v5"), "version (Overleaf v5)");
 });

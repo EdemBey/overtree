@@ -453,3 +453,7 @@ export function barsOf(spans: Span[]) {
   flush();
   return out;
 }
+
+/** How a restored version is named in a commit message: "version of Dec 3, 2026 (ab12cd3)", or without the date
+ * where the menu did not know the version's time. `ref` is the short commit id or "Overleaf v5". */
+export const versionName = (date: string, ref: string) => `version ${date ? `of ${date} ` : ""}(${ref})`;
