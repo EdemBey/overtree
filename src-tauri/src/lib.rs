@@ -1464,6 +1464,15 @@ fn has_marks(path: &Path, rel: &str) -> bool {
     fs::read(path.join(rel)).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")))
 }
 
+/// The error of a merge that stopped: `CONFLICT:`, then the files that hold git's marks, one per line (the user
+/// has to edit those), and after an empty line the files that hold none: a picture both sides changed, a file
+/// one side deleted. Those stay as git left them on disk: this copy's picture, the edited side of a deletion.
+fn conflict(path: &Path, files: &[String]) -> String {
+    let (marked, plain): (Vec<&str>, Vec<&str>) = files.iter().map(String::as_str).partition(|f| has_marks(path, f));
+    let plain = if plain.is_empty() { String::new() } else { format!("\n\n{}", plain.join("\n")) };
+    format!("CONFLICT:{}{plain}", marked.join("\n"))
+}
+
 /// What a sync did, as a sentence: "Committed “Results” · got 2 commits from the server · pushed".
 fn sentence(done: &[String]) -> String {
     let all = done.join(" · ");
@@ -1476,7 +1485,7 @@ fn sentence(done: &[String]) -> String {
 /// before the push, because the server (Overleaf's bridge above all) refuses a push while it has commits
 /// this copy lacks.
 /// Ok says what was done. Of the errors, the UI acts on two by their prefix: `AUTH_REQUIRED:` (ask for a
-/// token, sync again) and `CONFLICT:` with the files in conflict, one per line (the merge stays open, and
+/// token, sync again) and `CONFLICT:` with the files in conflict, see `conflict` (the merge stays open, and
 /// nothing is pushed until their marks are gone and Sync runs again). Any other is a sentence for the
 /// status line: what was done, then why the rest was not.
 fn sync(path: &Path, message: &str) -> Result<String, String> {
@@ -1494,12 +1503,12 @@ fn sync(path: &Path, message: &str) -> Result<String, String> {
 fn sync_steps(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), String> {
     run_git(git(path).args(["symbolic-ref", "-q", "HEAD"])).map_err(|_| "no branch is checked out (check one out in a terminal first)")?;
     if merging(path) {
-        let marked: Vec<String> = unmerged(path)?.into_iter().filter(|f| has_marks(path, f)).collect();
-        if !marked.is_empty() {
-            return Err(format!("CONFLICT:{}", marked.join("\n")));
+        let files = unmerged(path)?;
+        if files.iter().any(|f| has_marks(path, f)) {
+            return Err(conflict(path, &files));
         }
-        // shortcut: a conflict without marks (a picture, a file one side deleted) is settled as the file is on
-        // disk now, which is this copy's side; ask which side to keep once co-authors really collide on pictures
+        // shortcut: a conflict without marks is settled as the file is on disk now, as the stop before said it
+        // would be; offer "keep theirs" once co-authors really collide on pictures
         run_git(git(path).args(["add", "-A"]))?;
         // strip: the message git prepared ends in "# Conflicts:" lines, which are notes and not history
         run_git(git(path).args(["commit", "--no-edit", "--cleanup=strip"]))?;
@@ -1521,7 +1530,7 @@ fn sync_steps(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), 
         if let Err(e) = run_git(git(path).args(["merge", "--no-edit", "--ff", &theirs])) {
             let files = unmerged(path)?;
             if !files.is_empty() {
-                return Err(format!("CONFLICT:{}", files.join("\n")));
+                return Err(conflict(path, &files));
             }
             // the editor's autosave wrote a file between the commit and the merge, and the merge needs that
             // file: git leaves everything as it was, and the next Sync commits what was typed first
@@ -3056,6 +3065,26 @@ mod tests {
         assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
         assert_eq!(g(&me, &["log", "-1", "--format=%B"]), "Merge remote-tracking branch 'origin/main'");
         assert_eq!(g(&me, &["log", "-1", "--format=%s", "HEAD^1"]), "mine");
+    }
+
+    /// Conflicts with nothing to edit: a file I deleted and they changed, a picture both of us replaced. The stop
+    /// names them apart from the files with marks; the next Sync keeps what git left on disk.
+    #[test]
+    fn sync_names_conflicts_without_marks_and_keeps_what_is_on_disk() {
+        let (d, me, them) = server_and_clones("plain");
+        fs::write(me.join("fig.png"), b"\x89PNG\0first").unwrap();
+        sync(&me, "figure").unwrap();
+        sync(&them, "").unwrap();
+        fs::write(them.join("main.tex"), "one\ntwo, theirs\nthree\n").unwrap();
+        fs::write(them.join("fig.png"), b"\x89PNG\0theirs").unwrap();
+        sync(&them, "theirs").unwrap();
+        fs::remove_file(me.join("main.tex")).unwrap();
+        fs::write(me.join("fig.png"), b"\x89PNG\0mine").unwrap();
+        assert_eq!(sync(&me, "mine").unwrap_err(), "CONFLICT:\n\nfig.png\nmain.tex");
+        assert_eq!(sync(&me, "").unwrap(), "Finished the merge · pushed");
+        assert_eq!(fs::read(me.join("fig.png")).unwrap(), b"\x89PNG\0mine");
+        assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one\ntwo, theirs\nthree\n"); // the edit outlives the deletion
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), g(&d.0.join("server"), &["rev-parse", "main"]));
     }
 
     #[test]

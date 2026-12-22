@@ -2530,7 +2530,7 @@ async function sync(message?: string) {
   syncBtn.disabled = gitChip.disabled = true;
   status("Syncing…");
   let ran = false; // git was reached, so files on disk may have changed
-  let conflict: string[] = [];
+  let conflict = ""; // the files of a merge that stopped, as the backend lists them
   try {
     await save();
     await fetching;
@@ -2547,7 +2547,7 @@ async function sync(message?: string) {
       $("gtokform").hidden = false;
       $("gtok").focus();
       status(why === "rejected" ? "Not synced: the server rejected the saved token" : "Not synced: the server wants a token", true);
-    } else if (err.startsWith("CONFLICT:")) conflict = err.slice("CONFLICT:".length).split("\n");
+    } else if (err.startsWith("CONFLICT:")) conflict = err.slice("CONFLICT:".length);
     else status(err, true);
   } finally {
     if (ran && p === project) {
@@ -2558,7 +2558,7 @@ async function sync(message?: string) {
       if (now && p === project && String(now.files) !== String(texFiles)) (buildTree((texFiles = now.files)), markActive());
       index = null; // their labels and keys
       if (now && p === project) await closeIfGone(now.files);
-      if (conflict.length && p === project) await showConflict(conflict).catch(fail);
+      if (conflict && p === project) await showConflict(conflict).catch(fail);
     }
     syncing = false;
     syncBtn.disabled = false;
@@ -2566,10 +2566,17 @@ async function sync(message?: string) {
   }
 }
 
-/** A merge stopped at `files`: says so, and puts the cursor on the first of git's marks in the first file the editor can open. */
-async function showConflict(files: string[]) {
-  status(`Conflict in ${files.join(", ")}: a co-author changed the same lines. Edit the text between <<<<<<< and >>>>>>>, delete those lines, then Sync again. Nothing was pushed.`, true);
-  const rel = files.find((f) => texFiles.includes(f));
+/** A merge stopped. `report` lists the files that hold git's marks, one per line, and after an empty line those
+ * that hold none (a picture both sides changed, a file one side deleted). Says what to do, in the order that
+ * survives a short status line: nothing is pushed, the instruction, then the files. Puts the cursor on the first
+ * mark in the first file the editor can open. */
+async function showConflict(report: string) {
+  const [marked, plain = []] = report.split("\n\n").map((l) => l.split("\n").filter(Boolean));
+  const parts = ["Conflict, nothing was pushed."];
+  if (marked.length) parts.push(`Edit between <<<<<<< and >>>>>>>, delete those lines, then Sync: ${marked.join(", ")}.`);
+  if (plain.length) parts.push(`Both sides changed ${plain.join(", ")}: Sync ${marked.length ? "" : "again "}keeps what is on your disk now.`);
+  status(parts.join(" "), true);
+  const rel = marked.find((f) => texFiles.includes(f));
   if (!rel) return;
   await openFile(rel);
   const doc = view.state.doc;
