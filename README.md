@@ -1,12 +1,39 @@
-# overtree
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="112" alt="">
+</p>
 
-[![Website](https://img.shields.io/badge/website-edembey.github.io%2Fovertree-4a55a2?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij48ZyBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iOSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBmaWxsPSJub25lIj48cGF0aCBkPSJNNjQgMTEyVjMyIi8%2BPHBhdGggZD0iTTY0IDg4YzAtMTQtMjgtMTQtMjgtMzIiLz48cGF0aCBkPSJNNjQgNzBjMC0xMiAyOC0xMiAyOC0yOCIvPjwvZz48ZyBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iOCI%2BPGNpcmNsZSBjeD0iNjQiIGN5PSIyNCIgcj0iMTEiLz48Y2lyY2xlIGN4PSIzNCIgY3k9IjQ4IiByPSIxMSIvPjxjaXJjbGUgY3g9Ijk0IiBjeT0iMzYiIHI9IjExIi8%2BPC9nPjxjaXJjbGUgY3g9IjY0IiBjeT0iMTEyIiByPSIxMSIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg%3D%3D)](https://edembey.github.io/overtree/) [![Download](https://img.shields.io/github/v/release/EdemBey/overtree?style=for-the-badge&label=download&color=4a55a2&logo=github&logoColor=white)](https://github.com/EdemBey/overtree/releases/latest) [![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-f5a524?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTQgMjF2LTJoMTZ2MnptNC00cS0xLjY1IDAtMi44Mi0xLjE3VDQgMTNWM2gxNnEuODMgMCAxLjQxLjU5VDIyIDV2M3EwIC44My0uNTkgMS40MVQyMCAxMGgtMnYzcTAgMS42NS0xLjE3IDIuODNUMTQgMTd6bTEwLTloMlY1aC0yeiIvPjwvc3ZnPg%3D%3D&logoColor=white)](https://revolut.me/banan)
+<h1 align="center">overtree</h1>
+
+<p align="center">
+  <b>Your Overleaf projects, on your desktop.</b><br>
+  Edit LaTeX locally with the PDF beside the source, compare any two versions word by word,<br>
+  and sync with co-authors in one button, without opening Overleaf.
+</p>
+
+<p align="center">
+  <a href="https://edembey.github.io/overtree/"><img alt="Website" src="https://img.shields.io/badge/website-edembey.github.io%2Fovertree-4a55a2?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij48ZyBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iOSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBmaWxsPSJub25lIj48cGF0aCBkPSJNNjQgMTEyVjMyIi8%2BPHBhdGggZD0iTTY0IDg4YzAtMTQtMjgtMTQtMjgtMzIiLz48cGF0aCBkPSJNNjQgNzBjMC0xMiAyOC0xMiAyOC0yOCIvPjwvZz48ZyBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iOCI%2BPGNpcmNsZSBjeD0iNjQiIGN5PSIyNCIgcj0iMTEiLz48Y2lyY2xlIGN4PSIzNCIgY3k9IjQ4IiByPSIxMSIvPjxjaXJjbGUgY3g9Ijk0IiBjeT0iMzYiIHI9IjExIi8%2BPC9nPjxjaXJjbGUgY3g9IjY0IiBjeT0iMTEyIiByPSIxMSIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg%3D%3D"></a>
+  <a href="https://github.com/EdemBey/overtree/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/EdemBey/overtree?style=for-the-badge&label=download&color=4a55a2&logo=github&logoColor=white"></a>
+  <a href="https://github.com/EdemBey/overtree/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/EdemBey/overtree/total?style=for-the-badge&label=downloads&color=4a55a2&logo=github&logoColor=white"></a>
+  <a href="https://edembey.github.io/overtree/#download"><img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-4a55a2?style=for-the-badge&label=runs%20on"></a>
+  <a href="https://revolut.me/banan"><img alt="Buy me a coffee" src="https://img.shields.io/badge/buy%20me%20a%20coffee-f5a524?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTQgMjF2LTJoMTZ2MnptNC00cS0xLjY1IDAtMi44Mi0xLjE3VDQgMTNWM2gxNnEuODMgMCAxLjQxLjU5VDIyIDV2M3EwIC44My0uNTkgMS40MVQyMCAxMGgtMnYzcTAgMS42NS0xLjE3IDIuODNUMTQgMTd6bTEwLTloMlY1aC0yeiIvPjwvc3ZnPg%3D%3D&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="https://edembey.github.io/overtree/">Website</a> ·
+  <a href="#download--build">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="https://github.com/EdemBey/overtree/releases">Releases</a> ·
+  <a href="#support">Support</a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/editor.png">
+  <img alt="overtree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note" src="site/shots/light/editor.png">
+</picture>
 
 A desktop app (macOS, Linux, Windows) for working on Overleaf (and any git-hosted) LaTeX projects locally: edit, build and read the PDF side by side, compare versions, and sync with co-authors — without opening Overleaf.
 
 Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`) and a vanilla TypeScript frontend (`src/`, CodeMirror 6 and pdf.js).
-
-![overtree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note](docs/screenshots/editor.png)
 
 ## What it does
 
