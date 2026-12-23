@@ -2,6 +2,7 @@
 // backend (backend.mjs) that works on a demo paper with real git and real pdfLaTeX. See the README.
 //
 //   node docs/screenshots/make/shots.mjs [name ...]      # all shots, or only those named
+//   SHOTS_SCHEME=light SHOTS_OUT=site/shots/light node docs/screenshots/make/shots.mjs editor compare-fetch news   # the site's copies
 //
 // Needs: node, git, latexmk + synctex (MacTeX), rustc (for the SyncTeX marks) and playwright-core
 // with a Chromium (PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core if it is not found).
@@ -17,7 +18,7 @@ import { SHOTS } from "./scenarios.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../..");
-const out = resolve(here, "..");
+const out = resolve(process.env.SHOTS_OUT ?? resolve(here, "..")); // SHOTS_OUT, SHOTS_SCHEME: the site makes its light and dark copies this way
 const PORT = 5189; // not Tauri's 1420: a running `tauri dev` is left alone
 const scratch = process.env.SHOTS_TMP ?? mkdtempSync(join(tmpdir(), "overtree-shots-"));
 mkdirSync(scratch, { recursive: true });
@@ -103,7 +104,7 @@ async function open(opts = {}) {
     groups: opts.groups ?? [...GROUPS],
     fake: [paperRecord(paper.path.replace(join(root, "overleaf"), "/Users/demo/Documents/overleaf"), paper.commits.c3), ...fakeProjects(now)].map((p) => (opts.ungrouped ? { ...p, group: undefined } : p)),
   });
-  const context = await browser.newContext({ viewport: opts.viewport ?? { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: opts.scheme ?? "dark", locale: "en-GB" });
+  const context = await browser.newContext({ viewport: opts.viewport ?? { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: process.env.SHOTS_SCHEME ?? opts.scheme ?? "dark", locale: "en-GB" });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
