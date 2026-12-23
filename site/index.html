@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>overtree — your Overleaf projects, on your desktop</title>
+<meta name="description" content="A desktop app for Overleaf and git LaTeX projects: edit, build, compare versions and sync with co-authors, locally.">
+<script>
+  // before first paint, so a dark page never flashes light
+  // localStorage throws where storage is blocked (cookies off): then only the system's theme counts
+  window.saved = { get: () => { try { return localStorage.getItem('theme'); } catch { return null; } },
+    set: t => { try { t ? localStorage.setItem('theme', t) : localStorage.removeItem('theme'); } catch {} } };
+  document.documentElement.dataset.theme = saved.get() || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --primary: #4a55a2; --on-primary: #fff; --primary-container: #dfe0ff; --on-primary-container: #00105b;
+    --secondary-container: #e0e1f9; --on-secondary-container: #191a2c;
+    --surface: #fbf8ff; --surface-1: #f4f2fb; --surface-2: #efedf6; --surface-3: #e9e7f0;
+    --on-surface: #1b1b21; --on-surface-variant: #46464f; --outline: #767680; --outline-variant: #c7c5d0;
+    --code-bg: #1d1f33; --code-fg: #dfe0ff;
+    --shadow: 0 1px 3px rgb(0 0 0 / .12), 0 4px 12px rgb(0 0 0 / .06);
+    color-scheme: light;
+  }
+  /* data-theme is set before first paint by the script in <head>: the saved choice, else the system's */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --primary: #bac3ff; --on-primary: #1a2570; --primary-container: #323c88; --on-primary-container: #dfe0ff;
+    --secondary-container: #444559; --on-secondary-container: #e0e1f9;
+    --surface: #121318; --surface-1: #1b1b21; --surface-2: #1f1f25; --surface-3: #292930;
+    --on-surface: #e4e1e9; --on-surface-variant: #c7c5d0; --outline: #90909a; --outline-variant: #46464f;
+    --code-bg: #0c0d14; --shadow: 0 1px 3px rgb(0 0 0 / .5), 0 8px 24px rgb(0 0 0 / .35);
+  }
+  * { box-sizing: border-box; }
+  /* each screenshot comes in both themes; the hidden one is lazy, so it is never downloaded */
+  :root[data-theme="dark"] .shot-light, :root:not([data-theme="dark"]) .shot-dark { display: none !important; }
+  .theme { width: 40px; padding: 0; }
+  :root[data-theme="dark"] .theme .moon, :root:not([data-theme="dark"]) .theme .sun { display: none; }
+  body {
+    margin: 0; background: var(--surface); color: var(--on-surface);
+    font: 16px/1.55 "Google Sans Text", "Google Sans", Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--primary); }
+  main { overflow-x: clip; } /* the glow behind each screenshot may reach past the edge; never a sideways scroll */
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  h1, h2, h3 { font-family: "Google Sans Display", "Google Sans", Roboto, system-ui, sans-serif; font-weight: 500; letter-spacing: -.01em; }
+
+  /* top app bar */
+  header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--surface) 85%, transparent); backdrop-filter: blur(12px); }
+  header .wrap { display: flex; align-items: center; gap: 12px; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 500; color: var(--on-surface); text-decoration: none; }
+  .brand img { width: 32px; height: 32px; border-radius: 8px; }
+  header nav { margin-left: auto; display: flex; gap: 4px; }
+
+  /* buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 24px;
+    border-radius: 100px; border: 0; font: inherit; font-size: 14px; font-weight: 500; letter-spacing: .01em;
+    text-decoration: none; cursor: pointer; position: relative; overflow: hidden; white-space: nowrap;
+    transition: box-shadow .2s;
+  }
+  .btn::after { content: ""; position: absolute; inset: 0; background: currentColor; opacity: 0; transition: opacity .15s; }
+  .btn:hover::after { opacity: .08; } .btn:active::after { opacity: .12; }
+  .btn:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+  .btn svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
+  .filled { background: var(--primary); color: var(--on-primary); }
+  .filled:hover { box-shadow: var(--shadow); }
+  .tonal { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .text { background: none; color: var(--primary); padding: 0 12px; }
+  .outlined { background: none; color: var(--primary); border: 1px solid var(--outline); }
+  .big { height: 56px; padding: 0 28px; font-size: 16px; border-radius: 16px; }
+  .big svg { width: 22px; height: 22px; }
+
+  /* hero */
+  .hero { padding: 72px 0 40px; text-align: center; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--outline-variant); font-size: 14px; color: var(--on-surface-variant); text-decoration: none; }
+  .hero h1 { font-size: clamp(40px, 7vw, 64px); line-height: 1.08; margin: 20px auto 16px; max-width: 17ch; }
+  .hero h1 em { font-style: normal; color: var(--primary); }
+  .hero p.lead { font-size: 19px; color: var(--on-surface-variant); max-width: 640px; margin: 0 auto 32px; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .hint { margin-top: 14px; font-size: 13px; color: var(--on-surface-variant); }
+  .shot { margin: 48px auto 0; border-radius: 28px; padding: 10px; background: var(--surface-2); box-shadow: var(--shadow); max-width: 1080px; }
+  .shot img { display: block; width: 100%; height: auto; border-radius: 20px; }
+
+  /* sections */
+  section { padding: 56px 0; }
+  section > .wrap > h2 { font-size: 36px; margin: 0 0 8px; text-align: center; }
+  section > .wrap > p.sub { text-align: center; color: var(--on-surface-variant); margin: 0 0 36px; }
+
+  /* install card */
+  .card { background: var(--surface-1); border-radius: 28px; padding: 28px; }
+  .segmented { display: flex; max-width: 520px; margin: 0 auto 28px; border: 1px solid var(--outline); border-radius: 100px; overflow: hidden; }
+  .segmented button {
+    flex: 1; height: 44px; border: 0; background: none; color: var(--on-surface); font: inherit; font-size: 14px; font-weight: 500;
+    display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; transition: background .2s;
+  }
+  .segmented button + button { border-left: 1px solid var(--outline); }
+  .segmented button:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+  .segmented button[aria-selected="true"] { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .segmented button svg { width: 18px; height: 18px; fill: currentColor; }
+  .segmented .check { display: none; }
+  .segmented button[aria-selected="true"] .check { display: block; }
+  .segmented button[aria-selected="true"] .os-icon { display: none; }
+
+  .panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+  .panel[hidden] { display: none; }
+  .pane { background: var(--surface); border-radius: 20px; padding: 24px; }
+  .pane h3 { margin: 0 0 4px; font-size: 20px; display: flex; align-items: center; gap: 10px; }
+  .pane h3 svg { width: 22px; height: 22px; fill: var(--primary); }
+  .pane > p { margin: 0 0 18px; color: var(--on-surface-variant); font-size: 14px; }
+  .files { display: flex; flex-direction: column; gap: 10px; }
+  .file { justify-content: flex-start; height: auto; min-height: 56px; padding: 10px 18px; border-radius: 16px; text-align: left; white-space: normal; }
+  .file small { display: block; font-weight: 400; opacity: .8; font-size: 12px; }
+  .file .size { white-space: nowrap; margin-left: auto; font-weight: 400; font-size: 12px; opacity: .8; }
+
+  .term { background: var(--code-bg); color: var(--code-fg); border-radius: 16px; overflow: hidden; color-scheme: dark; }
+  .term .bar { display: flex; gap: 6px; padding: 10px 14px; }
+  .term .bar i { width: 10px; height: 10px; border-radius: 50%; background: #ff5f57; } .term .bar i:nth-child(2) { background: #febc2e; } .term .bar i:nth-child(3) { background: #28c840; }
+  .term .line { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px 16px; }
+  .term code { flex: 1; min-width: 0; font: 13px/1.5 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; overflow-wrap: break-word; padding: 6px 0; } /* the whole command always shows: wrapped at its spaces, mid-word only on a narrow phone */
+  .term code::before { content: "$ "; color: #b4bdf0; }
+  .term code.ps::before { content: "PS> "; }
+  .nowrap { white-space: nowrap; }
+  .copy { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgb(255 255 255 / .08); color: inherit; cursor: pointer; display: grid; place-items: center; }
+  .copy:hover { background: rgb(255 255 255 / .16); }
+  .copy svg { width: 18px; height: 18px; fill: currentColor; }
+  .notes { margin: 18px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--on-surface-variant); display: grid; gap: 10px; }
+  .notes li { display: flex; gap: 10px; }
+  .notes li svg { flex: none; width: 18px; height: 18px; fill: var(--primary); margin-top: 2px; }
+  .notes code, .pane > p code { font: 13px ui-monospace, Menlo, Consolas, monospace; background: var(--surface-3); padding: 1px 6px; border-radius: 6px; }
+
+  /* features: one row per feature, text beside a window of the app; rows alternate sides */
+  .rows { display: grid; gap: 96px; }
+  .row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 56px; align-items: center; }
+  .row.flip { grid-template-columns: minmax(0, 8fr) minmax(0, 5fr); }
+  .row.flip .copy-col { order: 2; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 8px; background: var(--primary-container); color: var(--on-primary-container); font-size: 13px; font-weight: 500; }
+  .eyebrow svg { width: 16px; height: 16px; fill: currentColor; }
+  .copy-col h3 { font-size: clamp(28px, 3.4vw, 40px); line-height: 1.12; margin: 16px 0 12px; }
+  .copy-col > p { color: var(--on-surface-variant); margin: 0 0 20px; font-size: 17px; }
+  .points { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .points li { display: flex; gap: 12px; font-size: 15px; }
+  .points li svg { flex: none; width: 20px; height: 20px; fill: var(--primary); margin-top: 2px; }
+  .points kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--surface-3); border-radius: 6px; padding: 1px 6px; }
+
+  .stage { position: relative; }
+  .stage::before { /* a soft tinted glow behind the window */
+    content: ""; position: absolute; inset: 8% -4% -6% 6%; border-radius: 40px; z-index: -1;
+    background: radial-gradient(60% 60% at 50% 50%, color-mix(in srgb, var(--primary) 28%, transparent), transparent 70%); filter: blur(30px);
+  }
+  .window { border-radius: 18px; overflow: hidden; background: var(--surface-2); box-shadow: var(--shadow), 0 24px 60px -20px rgb(0 0 0 / .35); border: 1px solid var(--outline-variant); }
+  .window .chrome { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; background: var(--surface-3); }
+  .window .chrome i { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; } .window .chrome i:nth-child(2) { background: #febc2e; } .window .chrome i:nth-child(3) { background: #28c840; }
+  .window .chrome span { margin: 0 auto; padding-right: 50px; font-size: 12px; color: var(--on-surface-variant); }
+  /* one frame size for every shot (groups is a tall one), so switching never moves the chips below */
+  .window .slide { aspect-ratio: 16 / 10; }
+  .window img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .window img[src$="/groups.png"] { object-position: 0 26.8%; } /* a tall shot: show its groups, not the news line above them */
+  .slide[hidden] { display: none; }
+  /* spotlight: the rest of the shot dims, each spot keeps its light and gets a ring and a label */
+  .slide { position: relative; }
+  .slide .dim { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .spot { position: absolute; border: 2.5px solid #f5a524; border-radius: 10px; box-shadow: 0 0 0 4px rgb(245 165 36 / .25), 0 0 24px rgb(245 165 36 / .45); pointer-events: none; animation: pop .5s cubic-bezier(.2, 0, 0, 1.3) both; }
+  .spot b { position: absolute; left: -2px; top: calc(100% + 8px); white-space: nowrap; background: #f5a524; color: #231a05; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 100px; box-shadow: 0 4px 12px rgb(0 0 0 / .3); }
+  .spot.up b { top: auto; bottom: calc(100% + 8px); }
+  .spot.right b { left: auto; right: -2px; }
+  .spot:nth-of-type(2) { animation-delay: .15s; } .spot:nth-of-type(3) { animation-delay: .3s; }
+  @keyframes pop { from { opacity: 0; transform: scale(1.08); } }
+  .slide { animation: fade .35s ease; }
+  @keyframes fade { from { opacity: 0; } }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; justify-content: center; }
+  .chips button {
+    height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--outline-variant); background: none; color: var(--on-surface-variant);
+    font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .15s;
+  }
+  .chips button:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+  .chips button[aria-pressed="true"] { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
+  .chips button svg { width: 16px; height: 16px; fill: currentColor; display: none; }
+  .chips button[aria-pressed="true"] svg { display: block; }
+  .caption { text-align: center; font-size: 14px; color: var(--on-surface-variant); margin-top: 10px; min-height: 1.5em; }
+
+  /* rows rise into place as they scroll in */
+  .reveal { opacity: 0; transform: translateY(28px); transition: opacity .7s ease, transform .7s cubic-bezier(.2, 0, 0, 1); }
+  .reveal.in { opacity: 1; transform: none; }
+  footer { padding: 40px 0 56px; color: var(--on-surface-variant); font-size: 14px; }
+  footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--outline-variant); padding-top: 24px; }
+  footer nav { margin-left: auto; display: flex; gap: 4px; }
+  footer nav a { padding: 10px 8px; }
+
+  .snack {
+    position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 120px); background: var(--on-surface); color: var(--surface);
+    padding: 14px 20px; border-radius: 8px; font-size: 14px; box-shadow: var(--shadow); transition: transform .25s cubic-bezier(.2, 0, 0, 1);
+  }
+  .snack:not(.show) { visibility: hidden; } /* empty and below the edge until shown; a mobile toolbar could still reveal it */
+  .snack.show { transform: translate(-50%, 0); }
+
+  @media (max-width: 860px) {
+    .spot b { font-size: 10px; padding: 2px 7px; }
+    .row, .row.flip { grid-template-columns: minmax(0, 1fr); gap: 28px; } .row.flip .copy-col { order: 0; } .rows { gap: 72px; }
+    .panel { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 560px) {
+    .segmented button svg { display: none !important; }
+    .card { padding: 14px; } .pane { padding: 18px; }
+    .chip { font-size: 12px; }
+    header nav .text:not(.gh, .theme) { display: none; }
+    .chip { height: auto; min-height: 32px; padding: 6px 12px; max-width: 100%; text-align: center; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .reveal { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-apple" viewBox="0 0 24 24"><path d="M16.4 12.7c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.2-.1 1.7-.8 3.2-.8s1.9.8 3.2.8c1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.3-2.8 0 0-2.5-1-2.6-4.3zM14 5.1c.7-.8 1.1-1.9 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24"><path d="M3 5.5 10.4 4.5v7.1H3zm0 13 7.4 1v-7H3zm8.3 1.1L21 21v-8.5h-9.7zm0-15.2v7.2H21V3z"/></symbol>
+  <symbol id="i-linux" viewBox="0 0 24 24"><path d="M12 2c-2.3 0-3.6 1.8-3.6 4.3 0 1.4.4 2.4-.4 3.7-.9 1.4-2.8 3.6-2.8 6.4 0 .6.1 1.1.3 1.6-.7.4-1.6.7-1.6 1.6 0 1 1.6 1.2 3 1.6 1 .3 1.6.8 2.3.8.8 0 1.2-.6 1.6-.9.4-.1.9-.2 1.4-.2s1 .1 1.4.2c.4.3.8.9 1.6.9.7 0 1.3-.5 2.3-.8 1.4-.4 3-.6 3-1.6 0-.9-.9-1.2-1.6-1.6.2-.5.3-1 .3-1.6 0-2.8-1.9-5-2.8-6.4-.8-1.3-.4-2.3-.4-3.7C15.6 3.8 14.3 2 12 2zm-1.4 3.7c.4 0 .7.5.7 1.1 0 .3-.1.5-.2.7l-.6-.2c.1-.1.1-.3.1-.5 0-.3-.1-.5-.3-.5s-.3.3-.3.6v.1l-.5-.2v-.1c0-.6.4-1 .9-1zm2.9 0c.5 0 .9.5.9 1.1 0 .2 0 .3-.1.5l-.5.1v-.4c0-.4-.2-.7-.4-.7s-.4.3-.4.7v.2l-.6.1c-.1-.2-.1-.4-.1-.6.2-.6.7-1 1.2-1zM12 8.1c.7 0 1.9.5 2.2.7.2.1.3.3.2.5-.1.3-.4.4-.6.5-.5.3-1.1.7-1.8.7s-1.2-.3-1.6-.6c-.2-.2-.4-.3-.5-.4-.2-.2-.3-.4-.2-.6.2-.2.6-.4.9-.5.4-.2.9-.3 1.4-.3zm-2.8 3.4c.6.4 1.6 1 2.8 1s2-.6 2.6-1c.6 1.3 1.6 3 1.6 5 0 .6-.1 1.1-.4 1.5-.3-.2-.7-.3-1-.3-.6 0-1.2.6-1.2 1.7 0 .3 0 .5.1.7H10.4c0-.2.1-.4.1-.7 0-1.1-.6-1.7-1.2-1.7-.3 0-.7.1-1 .3-.2-.4-.4-.9-.4-1.5 0-2 1-3.7 1.3-5z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 16 6.5 10.5l1.4-1.45 3.1 3.1V3h2v9.15l3.1-3.1 1.4 1.45zm-6 4q-.8 0-1.4-.6T4 18v-3h2v3h12v-3h2v3q0 .8-.6 1.4T18 20z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 18q-.8 0-1.4-.6T7 16V4q0-.8.6-1.4T9 2h9q.8 0 1.4.6T20 4v12q0 .8-.6 1.4T18 18zm0-2h9V4H9zm-4 6q-.8 0-1.4-.6T3 20V6h2v14h11v2zm4-6V4z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M9.55 18 3.85 12.3l1.43-1.43 4.27 4.28 9.18-9.18 1.42 1.43z"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="M4 20q-.8 0-1.4-.6T2 18V6q0-.8.6-1.4T4 4h16q.8 0 1.4.6T22 6v12q0 .8-.6 1.4T20 20zm0-2h16V8H4zm3.5-1-1.4-1.4L8.7 13l-2.6-2.6L7.5 9l4 4zm4.5 0v-2h6v2z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M11 17h2v-6h-2zm1-8q.4 0 .7-.3T13 8t-.3-.7T12 7t-.7.3T11 8t.3.7.7.3zm0 13q-2.1 0-3.9-.8t-3.2-2.1-2.1-3.2T2 12t.8-3.9 2.1-3.2 3.2-2.1T12 2t3.9.8 3.2 2.1 2.1 3.2T22 12t-.8 3.9-2.1 3.2-3.2 2.1T12 22z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 21q-3.75 0-6.37-2.63T3 12t2.63-6.37T12 3q.35 0 .69.03t.66.07q-1.02.73-1.63 1.89T11.1 7.5q0 2.25 1.58 3.82t3.82 1.58q1.38 0 2.53-.61t1.87-1.64q.05.33.07.66T21 12q0 3.75-2.63 6.38T12 21z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 17q-2.08 0-3.54-1.46T7 12t1.46-3.54T12 7t3.54 1.46T17 12t-1.46 3.54T12 17zM11 5V1h2v4zm0 18v-4h2v4zm8-10v-2h4v2zM1 13v-2h4v2zm16.66-5.24-1.42-1.42 2.83-2.83 1.42 1.42zM4.93 20.49l-1.42-1.42 2.83-2.83 1.42 1.42zm14.14 0-2.83-2.83 1.42-1.42 2.83 2.83zM6.34 7.76 3.51 4.93l1.42-1.42 2.83 2.83z"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.3 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+</svg>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="icon.svg" alt="">overtree</a>
+    <nav>
+      <a class="btn text" href="#features">Features</a>
+      <a class="btn text" href="#download">Download</a>
+      <button class="btn text theme" aria-label="Switch light or dark theme" title="Light or dark theme"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
+      <a class="btn text gh" href="https://github.com/EdemBey/overtree" aria-label="GitHub"><svg><use href="#i-gh"/></svg>GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="hero wrap">
+    <a class="chip" id="ver" href="https://github.com/EdemBey/overtree/releases/latest">Free and open source · macOS, Windows, Linux</a>
+    <h1>Your Overleaf projects, <em>on your desktop</em></h1>
+    <p class="lead">Edit LaTeX locally with the PDF beside the source, compare any two versions word by word, and sync with co-authors in one button — without opening Overleaf.</p>
+    <div class="cta">
+      <a class="btn filled big" id="hero-dl" href="#download"><svg><use href="#i-down"/></svg><span>Download</span></a>
+      <a class="btn outlined big" href="https://github.com/EdemBey/overtree"><svg><use href="#i-gh"/></svg>Source</a>
+    </div>
+    <div class="hint" id="hero-hint">&nbsp;</div>
+    <div class="shot"><img loading="lazy" class="shot-light" src="shots/light/editor.png" alt="overtree: the LaTeX source on the left, the PDF it builds on the right" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/editor.png" alt="overtree: the LaTeX source on the left, the PDF it builds on the right" width="2880" height="1800"></div>
+  </div>
+
+  <section id="download">
+    <div class="wrap">
+      <h2>Install</h2>
+      <p class="sub">Pick your system: download the installer, or paste one line into a terminal.</p>
+      <div class="card">
+        <div class="segmented" role="tablist" aria-label="Operating system">
+          <button role="tab" data-os="mac" aria-selected="true"><svg class="check"><use href="#i-check"/></svg><svg class="os-icon"><use href="#i-apple"/></svg><span>macOS</span></button>
+          <button role="tab" data-os="win" aria-selected="false"><svg class="check"><use href="#i-check"/></svg><svg class="os-icon"><use href="#i-windows"/></svg><span>Windows</span></button>
+          <button role="tab" data-os="linux" aria-selected="false"><svg class="check"><use href="#i-check"/></svg><svg class="os-icon"><use href="#i-linux"/></svg><span>Linux</span></button>
+        </div>
+
+        <div class="panel" data-panel="mac">
+          <div class="pane">
+            <h3><svg><use href="#i-down"/></svg>Download</h3>
+            <p>Open the .dmg and drag overtree to Applications.</p>
+            <div class="files">
+              <a class="btn filled file" data-asset="aarch64\.dmg$"><svg><use href="#i-apple"/></svg><span>Apple silicon<small>M-series chips · .dmg</small></span><span class="size"></span></a>
+              <a class="btn tonal file" data-asset="x64\.dmg$"><svg><use href="#i-apple"/></svg><span>Intel<small>.dmg</small></span><span class="size"></span></a>
+            </div>
+            <ul class="notes">
+              <li><svg><use href="#i-info"/></svg><span>The app is not notarized. The first time, open it, then System Settings → Privacy &amp; Security → <b>Open Anyway</b>. Or run <code>xattr -dr com.apple.quarantine /Applications/overtree.app</code>.</span></li>
+            </ul>
+          </div>
+          <div class="pane">
+            <h3><svg><use href="#i-term"/></svg>Terminal</h3>
+            <p>Picks the right build for your Mac and puts it in Applications. No Gatekeeper prompt.</p>
+            <div class="term"><div class="bar"><i></i><i></i><i></i></div><div class="line"><code>curl -fsSL https://edembey.github.io/overtree/install.sh <span class="nowrap">| sh</span></code><button class="copy" aria-label="Copy command"><svg><use href="#i-copy"/></svg></button></div></div>
+            <ul class="notes">
+              <li><svg><use href="#i-info"/></svg><span>Needs git and <a href="https://www.tug.org/mactex/">MacTeX</a> (latexmk and synctex on the PATH). TeX runs in a sandbox on macOS.</span></li>
+              <li><svg><use href="#i-info"/></svg><span><a href="https://edembey.github.io/overtree/install.sh">Read the script</a> before you run it.</span></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="panel" data-panel="win" hidden>
+          <div class="pane">
+            <h3><svg><use href="#i-down"/></svg>Download</h3>
+            <p>Windows 10 or later, x86-64.</p>
+            <div class="files">
+              <a class="btn filled file" data-asset="-setup\.exe$"><svg><use href="#i-windows"/></svg><span>Installer<small>.exe · installs for your user, no admin</small></span><span class="size"></span></a>
+              <a class="btn tonal file" data-asset="\.msi$"><svg><use href="#i-windows"/></svg><span>MSI package<small>.msi · for the whole machine</small></span><span class="size"></span></a>
+            </div>
+            <ul class="notes">
+              <li><svg><use href="#i-info"/></svg><span>SmartScreen warns about an unknown publisher: <b>More info</b> → <b>Run anyway</b>.</span></li>
+            </ul>
+          </div>
+          <div class="pane">
+            <h3><svg><use href="#i-term"/></svg>PowerShell</h3>
+            <p>Downloads the installer and runs it silently.</p>
+            <div class="term"><div class="bar"><i></i><i></i><i></i></div><div class="line"><code class="ps">irm https://edembey.github.io/overtree/install.ps1 <span class="nowrap">| iex</span></code><button class="copy" aria-label="Copy command"><svg><use href="#i-copy"/></svg></button></div></div>
+            <ul class="notes">
+              <li><svg><use href="#i-info"/></svg><span>Needs git and <a href="https://tug.org/texlive/windows.html">TeX Live</a> or <a href="https://miktex.org/">MiKTeX</a> with latexmk (MiKTeX's latexmk needs <a href="https://strawberryperl.com/">Perl</a>).</span></li>
+              <li><svg><use href="#i-info"/></svg><span><a href="https://edembey.github.io/overtree/install.ps1">Read the script</a> before you run it.</span></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="panel" data-panel="linux" hidden>
+          <div class="pane">
+            <h3><svg><use href="#i-down"/></svg>Download</h3>
+            <p>x86-64. The AppImage runs on any distribution: Arch and others.</p>
+            <div class="files">
+              <a class="btn filled file" data-asset="\.AppImage$"><svg><use href="#i-linux"/></svg><span>AppImage<small>any distribution · chmod +x and run</small></span><span class="size"></span></a>
+              <a class="btn tonal file" data-asset="\.deb$"><svg><use href="#i-linux"/></svg><span>Debian / Ubuntu<small>.deb</small></span><span class="size"></span></a>
+              <a class="btn tonal file" data-asset="\.rpm$"><svg><use href="#i-linux"/></svg><span>Fedora / openSUSE<small>.rpm</small></span><span class="size"></span></a>
+            </div>
+          </div>
+          <div class="pane">
+            <h3><svg><use href="#i-term"/></svg>Terminal</h3>
+            <p>Uses apt or dnf when there is one, the AppImage in <code>~/.local/bin</code> otherwise.</p>
+            <div class="term"><div class="bar"><i></i><i></i><i></i></div><div class="line"><code>curl -fsSL https://edembey.github.io/overtree/install.sh <span class="nowrap">| sh</span></code><button class="copy" aria-label="Copy command"><svg><use href="#i-copy"/></svg></button></div></div>
+            <ul class="notes">
+              <li><svg><use href="#i-info"/></svg><span>Needs git and TeX Live with latexmk. Ubuntu: <code>sudo apt install latexmk texlive-latex-extra</code>; Fedora: <code>sudo dnf install texlive-latexmk texlive-scheme-medium</code>; Arch: <code>sudo pacman -S texlive-latexextra texlive-binextra</code>.</span></li>
+              <li><svg><use href="#i-info"/></svg><span>The AppImage needs FUSE 2 (Arch: <code>sudo pacman -S fuse2</code>), or start it with <code>APPIMAGE_EXTRACT_AND_RUN=1</code>.</span></li>
+              <li><svg><use href="#i-info"/></svg><span>TeX is not sandboxed on Linux: build only projects you trust.</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>What it does</h2>
+      <p class="sub">Everything Overleaf does for your paper, plus the parts it doesn't, in a native window.</p>
+      <div class="rows">
+      <div class="row reveal">
+        <div class="copy-col">
+          <span class="eyebrow"><svg viewBox="0 0 24 24"><path d="M4 20q-.8 0-1.4-.6T2 18V6q0-.8.6-1.4T4 4h6l2 2h8q.8 0 1.4.6T22 8v10q0 .8-.6 1.4T20 20z"/></svg>Projects</span>
+          <h3>Every paper in one list</h3>
+          <p>Overleaf projects and any git-hosted ones, fetched in the background at start-up.</p>
+          <ul class="points">
+            <li><svg><use href="#i-check"/></svg><span>Who changed what since you last looked, on each card and over the list</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Your own groups: fold one, or drag a card past a header to move it</span></li>
+            <li><svg><use href="#i-check"/></svg><span>A graph of projects and co-authors: a shared person pulls projects together</span></li>
+          </ul>
+        </div>
+        <div class="stage">
+          <div class="window">
+            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+              <div class="slide" data-spots='[[22, 10, 48, 9.5, "New since you last looked", "up"], [38.5, 21, 19.5, 4, "Unseen commits, and by whom"]]' data-caption="Co-authors whose commits you haven’t seen yet"><img loading="lazy" class="shot-light" src="shots/light/news.png" alt="Co-authors whose commits you haven’t seen yet" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/news.png" alt="Co-authors whose commits you haven’t seen yet" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[4.3, 1, 11, 7.5, "Your own groups"], [4.3, 39.5, 11, 8, "Fold one, or drag a card past a header"]]' data-caption="The list in your own groups" hidden><img loading="lazy" class="shot-light" src="shots/light/groups.png" alt="The list in your own groups" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/groups.png" alt="The list in your own groups" width="2880" height="1800"></div>
+              <div class="slide" data-caption="Projects (squares) and their co-authors (circles)" hidden><img loading="lazy" class="shot-light" src="shots/light/graph.png" alt="Projects (squares) and their co-authors (circles)" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/graph.png" alt="Projects (squares) and their co-authors (circles)" width="2880" height="1800"></div>
+          </div>
+          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>What is new</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Groups</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Co-author graph</button></div>
+          <div class="caption">Co-authors whose commits you haven’t seen yet</div>
+        </div>
+      </div>
+      <div class="row reveal flip">
+        <div class="copy-col">
+          <span class="eyebrow"><svg viewBox="0 0 24 24"><path d="M3 21v-4.25L16.2 3.58q.3-.28.66-.43t.77-.15.78.15.65.45L20.4 5q.3.28.44.65T21 6.4q0 .4-.15.77t-.43.66L7.25 21z"/></svg>Editor and PDF</span>
+          <h3>Edit and build, with the PDF beside you</h3>
+          <p>pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX. Nothing is rebuilt when no input changed.</p>
+          <ul class="points">
+            <li><svg><use href="#i-check"/></svg><span>Select text in the source and it is marked in the PDF; double-click the PDF to land in the source</span></li>
+            <li><svg><use href="#i-check"/></svg><span>A quick pass with <kbd>⌘↵</kbd>, a full latexmk build with <kbd>⇧⌘↵</kbd></span></li>
+            <li><svg><use href="#i-check"/></svg><span>Search every file with <kbd>⇧⌘F</kbd>, the PDF with <kbd>⌘F</kbd>; spell check and autosave</span></li>
+          </ul>
+        </div>
+        <div class="stage">
+          <div class="window">
+            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+              <div class="slide" data-spots='[[18.3, 33.8, 39.2, 6.3, "Selected in the source"], [62.8, 53.6, 32, 3.8, "…marked in the PDF"]]' data-caption="A sentence selected in the source, marked in the PDF"><img loading="lazy" class="shot-light" src="shots/light/selection.png" alt="A sentence selected in the source, marked in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/selection.png" alt="A sentence selected in the source, marked in the PDF" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[15, 9, 42.8, 28.6, "9 lines in 5 files, matches lit"]]' data-caption="Every match across the project’s files" hidden><img loading="lazy" class="shot-light" src="shots/light/search.png" alt="Every match across the project’s files" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/search.png" alt="Every match across the project’s files" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[78.3, 8.7, 20.8, 4.2, "Find in the PDF"], [69.4, 38.4, 4.8, 3, "Current match"]]' data-caption="Every match marked, the current one in orange" hidden><img loading="lazy" class="shot-light" src="shots/light/find-pdf.png" alt="Every match marked, the current one in orange" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/find-pdf.png" alt="Every match marked, the current one in orange" width="2880" height="1800"></div>
+          </div>
+          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Source ↔ PDF</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Project search</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Find in PDF</button></div>
+          <div class="caption">A sentence selected in the source, marked in the PDF</div>
+        </div>
+      </div>
+      <div class="row reveal">
+        <div class="copy-col">
+          <span class="eyebrow"><svg viewBox="0 0 24 24"><path d="M7 21v-2H5q-.8 0-1.4-.6T3 17V5q0-.8.6-1.4T5 3h2V1h2v22H7zm4-18h8q.8 0 1.4.6T21 5v12q0 .8-.6 1.4T19 19h-8v-2h8V5h-8z"/></svg>Compare</span>
+          <h3>Any two versions, word by word</h3>
+          <p>Git commits, Overleaf history versions, or your uncommitted work, with the changes marked in the new PDF.</p>
+          <ul class="points">
+            <li><svg><use href="#i-check"/></svg><span>Each change listed under its section, words added and removed</span></li>
+            <li><svg><use href="#i-check"/></svg><span>The old PDF beside the new one</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Restore a whole version, or a single file</span></li>
+          </ul>
+        </div>
+        <div class="stage">
+          <div class="window">
+            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+              <div class="slide" data-spots='[[20.8, 0.4, 46.8, 4, "Any two versions"], [0.3, 32.3, 49.5, 8.6, "Each change, word by word"], [55.8, 70.2, 38.5, 4.8, "Marked in the new PDF"]]' data-caption="A co-author’s changes, word by word, marked in the new PDF"><img loading="lazy" class="shot-light" src="shots/light/compare-fetch.png" alt="A co-author’s changes, word by word, marked in the new PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/compare-fetch.png" alt="A co-author’s changes, word by word, marked in the new PDF" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[33.6, 5, 32.6, 70, "Old PDF"], [67, 5, 32.6, 70, "New PDF"]]' data-caption="Your edits against the last commit, old PDF beside the new" hidden><img loading="lazy" class="shot-light" src="shots/light/compare.png" alt="Your edits against the last commit, old PDF beside the new" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/compare.png" alt="Your edits against the last commit, old PDF beside the new" width="2880" height="1800"></div>
+          </div>
+          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>What a fetch brought</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Old and new PDF</button></div>
+          <div class="caption">A co-author’s changes, word by word, marked in the new PDF</div>
+        </div>
+      </div>
+      <div class="row reveal flip">
+        <div class="copy-col">
+          <span class="eyebrow"><svg viewBox="0 0 24 24"><path d="M4 20v-2h2.75l-.4-.35q-1.3-1.15-1.82-2.62T4 12.05q0-2.77 1.66-4.93T10 4.25v2.1Q8.2 7 7.1 8.56T6 12.05q0 1.13.43 2.2t1.32 1.97l.25.25V14h2v6zm10-.25v-2.1q1.8-.65 2.9-2.2T18 11.95q0-1.13-.43-2.2t-1.32-1.97L16 7.53V10h-2V4h6v2h-2.75l.4.35q1.23 1.22 1.79 2.66T20 11.95q0 2.77-1.66 4.93T14 19.75z"/></svg>Sync</span>
+          <h3>Sync with co-authors in one button</h3>
+          <p>Commit with a message written from the changes, fetch, merge, push. Or turn on auto-sync for when you pause typing.</p>
+          <ul class="points">
+            <li><svg><use href="#i-check"/></svg><span>Edits to different words of one paragraph merge by themselves</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Real conflicts are settled in the editor: keep mine, keep theirs or keep both</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Refuses to publish files that look like keys, secrets or TeX build output</span></li>
+          </ul>
+        </div>
+        <div class="stage">
+          <div class="window">
+            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+              <div class="slide" data-spots='[[36, 0.8, 7.6, 4.4, "Sync, auto-sync on"], [0.4, 97, 48.8, 3, "Committed · got 2 commits · pushed"]]' data-caption="Committed, got 2 commits from the server, pushed"><img loading="lazy" class="shot-light" src="shots/light/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[18, 13.8, 39.4, 40.5, "Keep mine, keep theirs, or keep both"]]' data-caption="Only the words that differ are lit" hidden><img loading="lazy" class="shot-light" src="shots/light/conflict.png" alt="Only the words that differ are lit" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/conflict.png" alt="Only the words that differ are lit" width="2880" height="1800"></div>
+          </div>
+          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Sync</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Conflicts</button></div>
+          <div class="caption">Committed, got 2 commits from the server, pushed</div>
+        </div>
+      </div>
+      <div class="row reveal">
+        <div class="copy-col">
+          <span class="eyebrow"><svg viewBox="0 0 24 24"><path d="M5 21q-.8 0-1.4-.6T3 19V5q0-.8.6-1.4T5 3h14q.8 0 1.4.6T21 5v14q0 .8-.6 1.4T19 21zm2-4h10v-2H7zm0-4h10v-2H7zm0-4h10V7H7z"/></svg>Highlights and notes</span>
+          <h3>Read the PDF like paper</h3>
+          <p>Select text in the PDF to highlight it or leave a note. They stay with the project, out of git.</p>
+          <ul class="points">
+            <li><svg><use href="#i-check"/></svg><span>The Highlights menu lists them all, with their notes</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Notes of your own, beside the page</span></li>
+            <li><svg><use href="#i-check"/></svg><span>TeX itself runs in a sandbox on macOS</span></li>
+          </ul>
+        </div>
+        <div class="stage">
+          <div class="window">
+            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+              <div class="slide" data-spots='[[57.4, 8.4, 42.2, 34.8, "Every highlight and note"], [62.8, 75.6, 32, 18, "On the PDF"]]' data-caption="Highlights with their notes, listed over the PDF"><img loading="lazy" class="shot-light" src="shots/light/highlights.png" alt="Highlights with their notes, listed over the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/highlights.png" alt="Highlights with their notes, listed over the PDF" width="2880" height="1800"></div>
+          </div>
+          <div class="caption">Highlights with their notes, listed over the PDF</div>
+        </div>
+      </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>overtree · built with Tauri</span>
+    <nav>
+      <a href="https://github.com/EdemBey/overtree#readme">Docs</a>
+      <a href="https://github.com/EdemBey/overtree/releases">Releases</a>
+      <a href="https://github.com/EdemBey/overtree/issues">Issues</a>
+    </nav>
+  </div>
+</footer>
+
+<div class="snack" role="status" aria-live="polite"></div>
+
+<script>
+  const RELEASES = 'https://github.com/EdemBey/overtree/releases/latest';
+  const NAMES = { mac: 'macOS', win: 'Windows', linux: 'Linux' };
+  const ua = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
+  const detected = /win/i.test(ua) ? 'win' : /mac|iphone|ipad/i.test(ua) ? 'mac' : /linux|x11|cros/i.test(ua) ? 'linux' : null;
+
+  document.querySelector('.theme').onclick = () => {
+    const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    // back to the system's own theme: forget the choice, so the page follows the system again
+    saved.set(t === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') ? null : t);
+  };
+  // no saved choice: follow the system when it switches
+  matchMedia('(prefers-color-scheme: dark)').onchange = e => {
+    if (!saved.get()) document.documentElement.dataset.theme = e.matches ? 'dark' : 'light';
+  };
+
+  // feature rows: chips switch the window's screenshot
+  for (const stage of document.querySelectorAll('.stage')) {
+    const chips = [...stage.querySelectorAll('.chips button')], slides = [...stage.querySelectorAll('.slide')];
+    chips.forEach((c, i) => c.onclick = () => {
+      chips.forEach((x, j) => x.setAttribute('aria-pressed', i === j));
+      slides.forEach((x, j) => x.hidden = i !== j);
+      stage.querySelector('.caption').textContent = slides[i].dataset.caption;
+    });
+  }
+  for (const slide of document.querySelectorAll('.slide[data-spots]')) {
+    const spots = JSON.parse(slide.dataset.spots);
+    const holes = spots.map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0.8" fill="black"/>`).join('');
+    // the dim layer is one SVG with a hole per spot; the viewBox is the frame in percent
+    slide.insertAdjacentHTML('beforeend', `<svg class="dim" viewBox="0 0 100 100" preserveAspectRatio="none"><mask id="m-${Math.random().toString(36).slice(2)}"><rect width="100" height="100" fill="white"/>${holes}</mask></svg>`);
+    const svg = slide.lastElementChild, mask = svg.firstElementChild;
+    svg.insertAdjacentHTML('beforeend', `<rect width="100" height="100" fill="rgb(0 0 0 / .38)" mask="url(#${mask.id})"/>`);
+    for (const [x, y, w, h, label, place] of spots) { // place: "up" puts the label above the ring
+      const d = document.createElement('div');
+      d.className = 'spot' + (place === 'up' || y + h > 82 ? ' up' : '') + (x > 55 ? ' right' : '');
+      Object.assign(d.style, { left: x + '%', top: y + '%', width: w + '%', height: h + '%' });
+      d.innerHTML = '<b></b>'; d.firstChild.textContent = label;
+      slide.append(d);
+    }
+  }
+  const seen = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && (e.target.classList.add('in'), seen.unobserve(e.target))), { threshold: .15 });
+  document.querySelectorAll('.reveal').forEach(r => seen.observe(r));
+
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  function select(os) {
+    for (const t of tabs) t.setAttribute('aria-selected', t.dataset.os === os);
+    for (const p of document.querySelectorAll('.panel')) p.hidden = p.dataset.panel !== os;
+  }
+  tabs.forEach((t, i) => {
+    t.onclick = () => select(t.dataset.os);
+    t.onkeydown = e => { // arrow keys move between tabs
+      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); n.click(); }
+    };
+  });
+  if (detected) select(detected);
+
+  const snack = document.querySelector('.snack');
+  function toast(msg) { snack.textContent = msg; snack.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => snack.classList.remove('show'), 2200); }
+  for (const b of document.querySelectorAll('.copy')) b.onclick = async () => {
+    const code = b.previousElementSibling;
+    getSelection().selectAllChildren(code);
+    let ok = false;
+    try { await navigator.clipboard.writeText(code.textContent); ok = true; } catch { // no clipboard API: http, or a sandboxed frame
+      try { ok = document.execCommand('copy'); } catch {}
+    }
+    if (!ok) return toast('Selected — press Ctrl+C (⌘C) to copy');
+    getSelection().removeAllRanges();
+    b.querySelector('use').setAttribute('href', '#i-check'); toast('Copied — paste it into a terminal');
+    setTimeout(() => b.querySelector('use').setAttribute('href', '#i-copy'), 1600);
+  };
+
+  // download links stay on the releases page until the API answers (or if it doesn't: rate limit, offline)
+  for (const a of document.querySelectorAll('[data-asset]')) a.href = RELEASES;
+  const hero = document.getElementById('hero-dl');
+  if (detected) hero.querySelector('span').textContent = 'Download for ' + NAMES[detected];
+
+  fetch('https://api.github.com/repos/EdemBey/overtree/releases/latest').then(r => r.ok ? r.json() : Promise.reject()).then(rel => {
+    document.getElementById('ver').textContent = `${rel.tag_name} · Free and open source · macOS, Windows, Linux`;
+    for (const a of document.querySelectorAll('[data-asset]')) {
+      const asset = rel.assets.find(x => new RegExp(a.dataset.asset).test(x.name));
+      if (!asset) continue;
+      a.href = asset.browser_download_url;
+      a.querySelector('.size').textContent = (asset.size / 1048576).toFixed(0) + ' MB';
+    }
+    if (detected) {
+      const main = document.querySelector(`[data-panel=${detected}] .file.filled`);
+      // a browser says MacIntel on Apple silicon too: on a Mac the hero leads to the two builds instead of guessing
+      if (detected !== 'mac') hero.href = main.href;
+      document.getElementById('hero-hint').innerHTML =
+        detected === 'mac' ? `${rel.tag_name} · Apple silicon or Intel: pick yours below, or use the terminal`
+          : `${rel.tag_name} · ${main.querySelector('small').textContent} · <a href="#download">other systems and the terminal</a>`;
+    }
+  }).catch(() => {});
+</script>
+</body>
+</html>
