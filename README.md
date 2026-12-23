@@ -2,6 +2,8 @@
 
 A desktop app (macOS, Linux, Windows) for working on Overleaf (and any git-hosted) LaTeX projects locally: edit, build and read the PDF side by side, compare versions, and sync with co-authors — without opening Overleaf.
 
+**Website and downloads: [edembey.github.io/overtree](https://edembey.github.io/overtree/)** · [Latest release](https://github.com/EdemBey/overtree/releases/latest) · [☕ Buy me a coffee](https://revolut.me/banan)
+
 Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`) and a vanilla TypeScript frontend (`src/`, CodeMirror 6 and pdf.js).
 
 ![overtree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note](docs/screenshots/editor.png)
@@ -91,6 +93,19 @@ They are made by `node docs/screenshots/make/shots.mjs`: the real front end in h
 
 ## Download / Build
 
+**Install in one line** (the latest release):
+
+```sh
+# macOS (Apple silicon or Intel) and Linux
+curl -fsSL https://edembey.github.io/overtree/install.sh | sh
+```
+```powershell
+# Windows (PowerShell)
+irm https://edembey.github.io/overtree/install.ps1 | iex
+```
+
+On macOS this puts the app in Applications, with no Gatekeeper prompt. On Linux it uses apt or dnf when there is one; otherwise it puts the AppImage in `~/.local/bin` and adds a menu entry. The scripts are [`site/install.sh`](site/install.sh) and [`site/install.ps1`](site/install.ps1). You can also download a file from the [latest release](https://github.com/EdemBey/overtree/releases/latest).
+
 Installers (.dmg, .deb, .AppImage, .msi, .exe) are built by GitHub Actions (`.github/workflows/build.yml`) for macOS (Apple silicon and Intel), Linux (x86-64) and Windows (x86-64). A run of that workflow, or a pull request, attaches them as artifacts; a pushed `v*` tag adds them to a draft release.
 
 Caveats:
@@ -158,3 +173,7 @@ The ⋯ menu on the home screen has *Check for updates*; the app also checks onc
 | Notes and highlights | `<project>/.overtree/notes.json` |
 
 `.cache/`, `builds/` and `.overtree/` are kept out of git through `.git/info/exclude`; the project's own `.gitignore` is never changed.
+
+## Support
+
+overtree is free and open source. If it saves you time, you can [buy me a coffee](https://revolut.me/banan). It takes a card or Apple Pay, with no sign-up.
