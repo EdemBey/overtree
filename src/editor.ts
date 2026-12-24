@@ -18,6 +18,7 @@ import { closeFinds, renderPdf } from "./pdf";
 import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf } from "./preview";
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
+import { vim } from "@replit/codemirror-vim";
 
 // ---- editor + compile ----
 export let project: Project | null = null;
@@ -37,6 +38,8 @@ export const lockSlot = new Compartment(); // read-only while a sync merges: typ
 export let locked = false; // whether it is on, for a file opened meanwhile
 export const setLocked = (v: typeof locked) => (locked = v);
 const darkSlot = new Compartment(); // which of CodeMirror's built-in light/dark styles is on
+const vimSlot = new Compartment(); // whether codemirror-vim vim mode is on/off
+let vimOn = localStorage.getItem("vim") === "1";
 export const engineSel = $<HTMLSelectElement>("engine");
 const mainSel = $<HTMLSelectElement>("mainsel");
 export const mainKey = () => `main:${project!.path}`;
@@ -242,6 +245,16 @@ export function addComment(text = "") {
 }
 $("addcomment").onclick = () => addComment();
 
+// Vim mode button handler
+const vimMode = $("vimmode");
+vimmode.setAttribute("aria-pressed", String(vimOn));
+vimmode.onclick = () => {
+  vimOn = !vimOn;
+  localStorage.setItem("vim", vimOn ? "1" : "0");
+  view.dispatch({ effects: vimSlot.reconfigure(vimOn ? vim({ status: true }) : []) });
+  view.focus();
+};
+
 // ---- \ref{…} offers the project's labels, \cite{…} the keys of its .bib files ----
 export let index: Promise<{ labels: Completion[]; cites: Completion[] }> | null = null; // read when first asked for, dropped by every save
 export const setIndex = (v: typeof index) => (index = v);
@@ -308,6 +321,7 @@ export function show(rel: string, text: string) {
     EditorState.create({
       doc: text,
       extensions: [
+        vimSlot.of(vimOn ? vim({ status: true }) : []),
         keys,
         flashField,
         basicSetup,
