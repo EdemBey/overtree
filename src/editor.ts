@@ -18,7 +18,7 @@ import { closeFinds, renderPdf } from "./pdf";
 import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf } from "./preview";
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
-import { vim } from "@replit/codemirror-vim";
+import { vim, Vim } from "@replit/codemirror-vim";
 
 // ---- editor + compile ----
 export let project: Project | null = null;
@@ -254,6 +254,11 @@ vimmode.onclick = () => {
   view.dispatch({ effects: vimSlot.reconfigure(vimOn ? vim({ status: true }) : []) });
   view.focus();
 };
+
+// Vim mode behavior
+Vim.defineEx("write", "w", () => compile()); // compile on ':w' mirroring overleaf web editor behavior
+Vim.map("j", "gj", "normal"); // move by display line to move intuitively inside wrapped lines
+Vim.map("k", "gk", "normal");
 
 // ---- \ref{…} offers the project's labels, \cite{…} the keys of its .bib files ----
 export let index: Promise<{ labels: Completion[]; cites: Completion[] }> | null = null; // read when first asked for, dropped by every save
