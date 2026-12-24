@@ -200,8 +200,6 @@ input.addtag:focus { border-style: solid; }
 #editor .cm-scroller { font: 13px/1.6 var(--mono); }
 #editor .cm-content { caret-color: var(--accent-fg); }
 #editor .cm-cursor { border-left-color: var(--accent-fg); }
-#editor .cm-focused .cm-fat-cursor { background: var(--accent-fg); color: var(--surface) !important; }
-#editor .cm-editor:not(.cm-focused) .cm-fat-cursor { outline-color: var(--accent-fg); }
 #editor .cm-gutters { border-right: 1px solid var(--border); background: var(--surface); color: var(--muted); }
 #editor .cm-activeLine, #editor .cm-activeLineGutter { background: var(--tint); }
 /* the selection is the strongest mark, focused or not (after a jump from the PDF the focus is still there);
@@ -216,6 +214,12 @@ input.addtag:focus { border-style: solid; }
 .tok-comment { color: var(--syn-comment); font-style: italic; }
 .tok-punctuation { color: var(--muted); }
 .tok-invalid { color: var(--danger); }
+
+/* Vim mode specific */
+#editor .cm-focused .cm-fat-cursor { background: var(--accent-fg); color: var(--surface) !important; }
+#editor .cm-editor:not(.cm-focused) .cm-fat-cursor { outline-color: var(--accent-fg); }
+#editor .cm-vim-panel input { height: auto; }
+#editor .cm-vim-panel div > span { display: none; } /* hide regexp mode in search panel */
 
 #errors { flex: none; border-top: 1px solid var(--border); }
 #errors summary { display: flex; gap: var(--s2); align-items: center; height: 28px; padding: 0 var(--s3); color: var(--danger); font-size: 12px; font-weight: 600; }
