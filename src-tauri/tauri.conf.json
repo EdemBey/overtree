@@ -39,10 +39,10 @@
     },
     "linux": {
       "deb": {
-        "depends": ["git", "curl", "unzip", "xdg-utils"]
+        "depends": ["libssl3", "git", "curl", "unzip", "xdg-utils"]
       },
       "rpm": {
-        "depends": ["git", "curl", "unzip", "xdg-utils"]
+        "depends": ["libssl.so.3()(64bit)", "git", "curl", "unzip", "xdg-utils"]
       }
     },
     "macOS": {
