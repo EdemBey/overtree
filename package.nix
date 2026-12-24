@@ -14,7 +14,7 @@
   curl,
   unzip,
   xdg-utils,
-  texliveFull,
+  util-linux,
 }:
 rustPlatform.buildRustPackage {
   pname = "overtree";
@@ -24,6 +24,7 @@ rustPlatform.buildRustPackage {
   cargoRoot = "src-tauri";
   buildAndTestSubdir = "src-tauri";
   cargoLock.lockFile = "${src}/src-tauri/Cargo.lock";
+  # nixpkgs asks for the system libgit2; use the one git2 brings, as the other builds do
   preBuild = ''
     export LIBGIT2_NO_VENDOR=0
   '';
@@ -42,9 +43,11 @@ rustPlatform.buildRustPackage {
 
   doCheck = false;
 
+  # No TeX here: it is gigabytes, and the app uses the latexmk it finds on the PATH.
+  # A suffix, so the user's own git and TeX win.
   preFixup = ''
     gappsWrapperArgs+=(
-      --suffix PATH : ${lib.makeBinPath [git curl unzip xdg-utils texliveFull]}
+      --suffix PATH : ${lib.makeBinPath [git curl unzip xdg-utils util-linux]}
     )
   '';
 

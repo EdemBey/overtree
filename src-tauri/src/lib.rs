@@ -2021,7 +2021,7 @@ const TEX_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 /// Ends `pid` and everything it started: its process group on Unix (TERM, or KILL if `hard`), its process tree on Windows.
 fn kill_tree(pid: u32, hard: bool) {
     #[cfg(unix)]
-    drop(Command::new("/bin/kill").args([if hard { "-KILL" } else { "-TERM" }, "--", &format!("-{pid}")]).status());
+    drop(Command::new("kill").args([if hard { "-KILL" } else { "-TERM" }, "--", &format!("-{pid}")]).status());
     #[cfg(not(unix))]
     drop((hard, cmd("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status())); // always forced: there is no gentler signal
 }
