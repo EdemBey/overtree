@@ -12,8 +12,11 @@ name: build
 on:
   workflow_dispatch:
   push:
+    branches: [master] # only to fill the Rust cache: a pull request can read master's cache, not another PR's
+    paths-ignore: &no-app ["**.md", LICENSE, "docs/**", "site/**", "*.nix", flake.lock] # not in the installers; a tag builds regardless
     tags: ["v*"]
   pull_request:
+    paths-ignore: *no-app
 
 permissions:
   contents: write # the draft release on a tag
@@ -26,8 +29,8 @@ jobs:
   # GitHub's macOS runners are short (Apple silicon jobs waited 15 min and were cancelled, then Intel ones too), so for
   # tags and manual runs both macOS builds run on a self-hosted Apple silicon Mac (labels self-hosted, macOS, ARM64),
   # started by hand as one-job `--ephemeral` runners for a release; the Intel app is cross-built there.
-  # Pull requests never get that Mac: in a public repo a PR could change this file and run its code on it. They build
-  # macOS Intel, Linux and Windows on GitHub. The smoke check always runs on GitHub's machines, never on that Mac.
+  # Pull requests never get that Mac: in a public repo a PR could change this file and run its code on it. They and
+  # pushes to master build macOS Intel, Linux and Windows on GitHub. The smoke check always runs on GitHub's machines, never on that Mac.
   plan:
     runs-on: ubuntu-22.04
     outputs:
@@ -37,14 +40,17 @@ jobs:
     steps:
       - id: m
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ github.event_name }} ${{ github.ref_type }}
         run: |
           mac='["self-hosted","macOS","ARM64"]'
           arm='{"name":"macos-arm64","os":'$mac',"args":"--target aarch64-apple-darwin","rust-target":"aarch64-apple-darwin"}'
           x64_mac='{"name":"macos-x64","os":'$mac',"args":"--target x86_64-apple-darwin","rust-target":"x86_64-apple-darwin"}'
           x64_gh='{"name":"macos-x64","os":"macos-15-intel","args":"--target x86_64-apple-darwin","rust-target":"x86_64-apple-darwin"}'
           other='{"name":"linux-x64","os":"ubuntu-22.04","args":"","rust-target":""},{"name":"windows-x64","os":"windows-latest","args":"","rust-target":""}'
-          if [ "$EVENT" = pull_request ]; then echo "matrix=[$x64_gh,$other]"; else echo "matrix=[$arm,$x64_mac,$other]"; fi >> "$GITHUB_OUTPUT"
+          case "$EVENT" in
+            pull_request*|"push branch") echo "matrix=[$x64_gh,$other]" ;;
+            *) echo "matrix=[$arm,$x64_mac,$other]" ;;
+          esac >> "$GITHUB_OUTPUT"
           echo "smoke=[$x64_gh,$other]" >> "$GITHUB_OUTPUT" # GitHub's machines only: never install and start the app on that Mac
 
       # The draft release's text: what changed since the last tag (commit subjects, to edit before publishing),
@@ -133,6 +139,7 @@ jobs:
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.name }}
+          save-if: ${{ github.ref == 'refs/heads/master' }} # a PR's own copy helps no other PR and pushes master's out of the 10 GB
 
       - run: npm ci
 
@@ -162,7 +169,8 @@ jobs:
   # A screenshot of the window is kept as an artifact (overtree-smoke-*) to see that the UI drew.
   smoke:
     needs: [plan, build]
-    if: ${{ !cancelled() }} # one platform's build failing (or never getting a runner) must not skip the others' check
+    # a push to master builds only for the cache; !cancelled(): one platform's build failing (or never getting a runner) must not skip the others' check
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref_type == 'branch') }}
     strategy:
       fail-fast: false
       matrix:

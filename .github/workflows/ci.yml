@@ -41,6 +41,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/master' }} # a PR's own copy helps no other PR and pushes master's out of the 10 GB
 
       - run: npm ci
       - run: npm test
