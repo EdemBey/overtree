@@ -215,6 +215,12 @@ input.addtag:focus { border-style: solid; }
 .tok-punctuation { color: var(--muted); }
 .tok-invalid { color: var(--danger); }
 
+/* Vim mode specific */
+#editor .cm-focused .cm-fat-cursor { background: var(--accent-fg); color: var(--surface) !important; }
+#editor .cm-editor:not(.cm-focused) .cm-fat-cursor { outline-color: var(--accent-fg); }
+#editor .cm-vim-panel input { height: auto; }
+#editor .cm-vim-panel div > span { display: none; } /* hide regexp mode in search panel */
+
 #errors { flex: none; border-top: 1px solid var(--border); }
 #errors summary { display: flex; gap: var(--s2); align-items: center; height: 28px; padding: 0 var(--s3); color: var(--danger); font-size: 12px; font-weight: 600; }
 #errors summary::-webkit-details-marker { display: none; }
