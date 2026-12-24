@@ -247,10 +247,11 @@ $("addcomment").onclick = () => addComment();
 
 // Vim mode button handler
 const vimMode = $("vimmode");
-vimmode.setAttribute("aria-pressed", String(vimOn));
-vimmode.onclick = () => {
+vimMode.setAttribute("aria-pressed", String(vimOn));
+vimMode.onclick = () => {
   vimOn = !vimOn;
   localStorage.setItem("vim", vimOn ? "1" : "0");
+  vimMode.setAttribute("aria-pressed", String(vimOn));
   view.dispatch({ effects: vimSlot.reconfigure(vimOn ? vim({ status: true }) : []) });
   view.focus();
 };
