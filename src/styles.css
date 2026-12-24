@@ -200,6 +200,8 @@ input.addtag:focus { border-style: solid; }
 #editor .cm-scroller { font: 13px/1.6 var(--mono); }
 #editor .cm-content { caret-color: var(--accent-fg); }
 #editor .cm-cursor { border-left-color: var(--accent-fg); }
+#editor .cm-focused .cm-fat-cursor { background: var(--accent-fg); color: var(--surface) !important; }
+#editor .cm-editor:not(.cm-focused) .cm-fat-cursor { outline-color: var(--accent-fg); }
 #editor .cm-gutters { border-right: 1px solid var(--border); background: var(--surface); color: var(--muted); }
 #editor .cm-activeLine, #editor .cm-activeLineGutter { background: var(--tint); }
 /* the selection is the strongest mark, focused or not (after a jump from the PDF the focus is still there);
