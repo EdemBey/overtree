@@ -133,7 +133,7 @@ irm https://edembey.github.io/overtree/install.ps1 | iex
 
 On macOS this puts the app in Applications, with no Gatekeeper prompt. On Linux it uses apt or dnf when there is one; otherwise it puts the AppImage in `~/.local/bin` and adds a menu entry. The scripts are [`site/install.sh`](site/install.sh) and [`site/install.ps1`](site/install.ps1). You can also download a file from the [latest release](https://github.com/EdemBey/overtree/releases/latest).
 
-Installers (.dmg, .deb, .AppImage, .msi, .exe) are built by GitHub Actions (`.github/workflows/build.yml`) for macOS (Apple silicon and Intel), Linux (x86-64) and Windows (x86-64). A run of that workflow, or a pull request, attaches them as artifacts; a pushed `v*` tag adds them to a draft release.
+Installers (.dmg, .deb, .rpm, .AppImage, .msi, .exe) are built by GitHub Actions (`.github/workflows/build.yml`) for macOS (Apple silicon and Intel), Linux (x86-64) and Windows (x86-64). A run of that workflow, or a pull request, attaches them as artifacts; a pushed `v*` tag adds them to a draft release.
 
 Caveats:
 
