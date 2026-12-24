@@ -1,8 +1,8 @@
 [package]
 name = "overtree"
 version = "0.1.4"
-description = "A Tauri App"
-authors = ["you"]
+description = "Edit, build, compare and sync Overleaf and git LaTeX projects locally"
+authors = ["Edem Beytullaev"]
 edition = "2024"
 license = "MIT"
 

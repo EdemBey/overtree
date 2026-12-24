@@ -32,6 +32,19 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "category": "Productivity",
+    "homepage": "https://edembey.github.io/overtree/",
+    "resources": {
+      "../LICENSE": "LICENSE"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["git", "curl", "unzip", "xdg-utils"]
+      },
+      "rpm": {
+        "depends": ["git", "curl", "unzip", "xdg-utils"]
+      }
+    },
     "macOS": {
       "signingIdentity": "-"
     }
