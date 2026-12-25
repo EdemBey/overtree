@@ -131,7 +131,7 @@ curl -fsSL https://edembey.github.io/overtree/install.sh | sh
 irm https://edembey.github.io/overtree/install.ps1 | iex
 ```
 
-With [Homebrew](https://brew.sh) on macOS: `brew install --cask edembey/overtree/overtree`. The first start then needs the Open Anyway step below.
+With [Homebrew](https://brew.sh) on macOS and Linux (x86-64): `brew install --cask edembey/overtree/overtree`. On macOS the first start then needs the Open Anyway step below.
 
 On macOS the script puts the app in Applications, with no Gatekeeper prompt. On Linux it uses apt or dnf when there is one; otherwise it puts the AppImage in `~/.local/bin` and adds a menu entry. The scripts are [`site/install.sh`](site/install.sh) and [`site/install.ps1`](site/install.ps1). You can also download a file from the [latest release](https://github.com/EdemBey/overtree/releases/latest).
 
