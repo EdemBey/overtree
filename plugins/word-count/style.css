@@ -1,0 +1,11 @@
+/* The app's colours arrive as CSS variables (--fg, --muted, --border, --accent-fg, ...) and the page already uses
+   them for text and buttons, so a plugin only styles what is its own. */
+body { padding: 12px; }
+h1 { margin: 0 0 8px; font-size: 13px; }
+table { width: 100%; border-collapse: collapse; }
+td { padding: 3px 0; border-bottom: 1px solid var(--border); }
+td.n { width: 5em; text-align: right; font-variant-numeric: tabular-nums; }
+tr.go { cursor: pointer; }
+tr.go:hover { background: var(--tint); }
+tfoot td { border-bottom: 0; font-weight: 600; }
+#msg { color: var(--muted); }

@@ -1,0 +1,12 @@
+{
+  "id": "word-count",
+  "name": "Word count",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Words per section of the open project. Click a section to go to it.",
+  "author": "overtree",
+  "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/word-count",
+  "main": "main.js",
+  "style": "style.css",
+  "permissions": ["project:read"]
+}

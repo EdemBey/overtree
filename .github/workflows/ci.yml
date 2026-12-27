@@ -45,6 +45,7 @@ jobs:
 
       - run: npm ci
       - run: npm test
+      - run: node plugins/build-index.mjs --check # plugins/index.json lists every plugin file with its checksum: a plugin pull request must have it rebuilt
       - run: npx tsc --noEmit
       - run: npx vite build # the Rust side embeds dist/, so it must exist
       - run: cargo test

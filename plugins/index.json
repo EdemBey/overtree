@@ -1,0 +1,35 @@
+{
+  "plugins": [
+    {
+      "id": "word-count",
+      "name": "Word count",
+      "version": "1.0.0",
+      "api": 1,
+      "description": "Words per section of the open project. Click a section to go to it.",
+      "author": "overtree",
+      "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/word-count",
+      "main": "main.js",
+      "style": "style.css",
+      "permissions": [
+        "project:read"
+      ],
+      "files": [
+        {
+          "path": "main.js",
+          "size": 3832,
+          "sha256": "387e7ac4a61bbe2d9736dea9a14c02af026f9c5d19e06dd3c21825264036bc86"
+        },
+        {
+          "path": "plugin.json",
+          "size": 359,
+          "sha256": "f5cf0b8dc30847c47a1dfc7d3288c634e0c0945b42bd9852da9406dffde01ae1"
+        },
+        {
+          "path": "style.css",
+          "size": 590,
+          "sha256": "c3c221c14955905630c0823acc23d6b3643d0fa65ebceb33475a39233e84baea"
+        }
+      ]
+    }
+  ]
+}
