@@ -262,9 +262,12 @@
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--muted) 65%, transparent);
 }
+.bl-subs {
+  grid-area: sub;
+  min-width: 0;
+}
 .bl-sub {
   display: flex;
-  grid-area: sub;
   gap: 6px;
   align-items: baseline;
   min-width: 0;

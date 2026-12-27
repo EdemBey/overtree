@@ -2,6 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { readLine, type AgentEvent, type AgentId } from "./agentEvents";
 import { changesOf, textOf, type Change, type FileDiff, type Heading } from "./compare";
+import { noteBacklogChange } from "./backlog";
 import type { Project } from "./types";
 import { $, el, fail, status } from "./util";
 import { compile, compileEdited, file, fromDisk, isOpen, project, save, view } from "./editor";
@@ -186,6 +187,8 @@ async function follow(p: Project, base: string) {
 // said each time: the mode can change in the middle of a conversation
 const PLAN = "[Plan mode: you can read this project but not change it. Say what you would change, where and why, as a short numbered plan, and what you need to know first.]\n\n";
 const BUILD = "[Build mode: edit the files as asked.]\n\n";
+const BACKLOG = "[If .overtree/backlog.md exists, read it before anything else in the project: it says what the project is, how things stand and what not to try. Never do what stands under \"Dropped\", and take nothing under \"Outdated\" for true.";
+const KEEP = " Before you finish, bring it up to date with what you did or learned, by the rules at its top. Do not create it, and leave the other files in .overtree alone.";
 
 async function ask(p: Project, agent: AgentId, text: string) {
   if (running) return;
@@ -209,16 +212,18 @@ async function ask(p: Project, agent: AgentId, text: string) {
   try {
     paintAgent();
     await save(); // the agent reads the disk
-    const prompt = (plan ? PLAN : BUILD) + text + place();
+    const prompt = (plan ? PLAN : BUILD) + BACKLOG + (plan ? "" : KEEP) + "]\n\n" + text + place();
     add(path, el("div", "you", text));
     msg.value = "";
     // an earlier turn's snapshot stays: all its edits are marked until a sync or until the user hides them
     const base = plan ? "1" : had && had !== "1" ? had : await invoke<string>("agent_snapshot", { path }).catch(() => "1");
     if (!plan) localStorage.setItem(key, base); // before it starts: should the app die meanwhile, half an edit is not published
     if (base !== "1") follow(p, base).catch(() => {});
+    await noteBacklogChange(p, "file"); // what was changed by hand before is not the agent's
     const onLine = new Channel<string>();
     onLine.onmessage = (l) => readLine(agent, l, path).forEach(draw);
     const r = await invoke<{ changed: boolean; error: string | null }>("agent_run", { path, agent, plan, model: model.value.trim() || null, session: chat.sessions[agent] ?? null, prompt, onLine }).catch((e) => ({ changed: false, error: String(e) }));
+    await noteBacklogChange(p, "agent");
     if (r.error && !failed) draw({ kind: "error", text: r.error });
     if (!r.changed && !plan) had === null ? localStorage.removeItem(key) : localStorage.setItem(key, had);
     if (plan && !r.error) {

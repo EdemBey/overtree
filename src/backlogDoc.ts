@@ -17,9 +17,9 @@ export type Item = {
   text: string;
   /** Only for To do. */
   done?: boolean;
-  /** Why it was dropped (shown in Dropped). */
+  /** Why it was dropped, or any reason an agent gave. */
   why?: string;
-  /** What replaced it (shown in Outdated). */
+  /** What replaced it. */
   now?: string;
   /** YYYY-MM-DD. */
   date?: string;
@@ -309,7 +309,7 @@ export function toggleDone(doc: Doc, id: string): Doc {
   return doc;
 }
 
-/** Moves an item to another section. Only To do keeps a checkbox; only Dropped keeps why, only Outdated keeps now. */
+/** Moves an item to another section. Only To do keeps a checkbox; a reason or a replacement goes along, never lost. */
 function relocate(doc: Doc, id: string, to: SectionKey, change: (item: Item) => void): Doc {
   const next = cloneDoc(doc);
   let from: Section | null = null;
@@ -327,17 +327,11 @@ function relocate(doc: Doc, id: string, to: SectionKey, change: (item: Item) => 
   const item = block.item;
   if (from.key === to) {
     change(item);
-    if (to === "todo") item.done = item.done ?? false;
-    else delete item.done;
-    if (to !== "dropped") delete item.why;
-    if (to !== "outdated") delete item.now;
     return next;
   }
   from.blocks.splice(at, 1);
   if (to === "todo") item.done = item.done ?? false;
   else delete item.done;
-  if (to !== "dropped") delete item.why;
-  if (to !== "outdated") delete item.now;
   change(item);
   insertBlock(ensureSection(next, to), item);
   return next;

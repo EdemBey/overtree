@@ -1,6 +1,7 @@
 // The Backlog window: one short page per project that a person reads at a glance and coding agents
 // keep current. The file stays plain Markdown (.overtree/backlog.md); this module only edits it.
 import { invoke } from "@tauri-apps/api/core";
+import { agentBusy } from "./agent";
 import { project } from "./editor";
 import { popup } from "./home";
 import type { Project } from "./types";
@@ -321,6 +322,9 @@ async function recordExternal(v: View, text: string, last: string, who: Who) {
   }
 }
 
+/** Who changed the file if it was not this window: the agent while one works here. */
+const other = (p: Project): Who => (agentBusy(p.path) ? "agent" : "file");
+
 // ---- actions, including replay after CHANGED_ON_DISK ----
 
 function locate(doc: Doc, action: Exclude<Action, { kind: "start" | "add" }>): Item | undefined {
@@ -374,9 +378,20 @@ function runAction(action: Action): Promise<void> {
   return next;
 }
 
+/** Puts the words of a change that was not saved back into the section's add box. */
+function keepTyped(v: View, action: Action) {
+  if (action.kind !== "add" && action.kind !== "edit") return;
+  const typed = action.kind === "add" ? action.text : action.newText;
+  const box = view === v ? bodyEl?.querySelector<HTMLInputElement>(`input[data-add="${action.section}"]`) : null;
+  const kept = [box?.value ?? v.drafts[action.section], typed].filter(Boolean).join(" ");
+  v.drafts[action.section] = kept;
+  if (box) box.value = kept; // the redraw reads the boxes before it replaces them
+}
+
 async function doAction(action: Action) {
   const v = view;
   if (!v) return;
+  note(""); // the error of the action before
   v.busy = true;
   let curDoc = v.doc;
   let curText = v.text;
@@ -413,7 +428,7 @@ async function doAction(action: Action) {
         // Read what is actually there and apply the same action to it; never clobber another writer.
         const r = await invoke<BacklogRead>("backlog_read", { path: v.p.path });
         const last = r.last ?? "";
-        await recordExternal(v, r.text, last, "file");
+        await recordExternal(v, r.text, last, other(v.p));
         if (action.kind === "start" && (r.exists || r.text.trim())) {
           // someone created the file meanwhile: show theirs, write nothing
           curText = r.text;
@@ -441,13 +456,11 @@ async function doAction(action: Action) {
     }
     if (!settled) {
       // Kept changing under us: never lose what the user typed; it is left in that section's box.
-      if (action.kind === "add" || action.kind === "edit") {
-        const typed = action.kind === "add" ? action.text : action.newText;
-        v.drafts[action.section] = typed;
-      }
+      keepTyped(v, action);
       note("The backlog kept changing on disk; your change was not saved. Press Enter to try again.", true);
     }
   } catch (e) {
+    if (!wrote) keepTyped(v, action);
     note(`Could not save the backlog: ${String(e)}`, true);
   } finally {
     v.busy = false;
@@ -702,20 +715,17 @@ function renderItem(item: Item, section: SectionKey, query: string): HTMLElement
   const text = el("span", "bl-text", item.text);
   row.append(text);
 
-  const hasDetail = (section === "dropped" && item.why) || (section === "outdated" && item.now);
-  if (section === "dropped" && item.why) {
+  const subs = el("div", "bl-subs");
+  for (const [k, v] of [["Why", item.why], ["Now", item.now]]) {
+    if (!v) continue;
     const sub = el("div", "bl-sub");
-    sub.append(el("span", "bl-sub-k", "Why"), el("span", "bl-sub-v", item.why));
-    row.append(sub);
+    sub.append(el("span", "bl-sub-k", k), el("span", "bl-sub-v", v));
+    subs.append(sub);
   }
-  if (section === "outdated" && item.now) {
-    const sub = el("div", "bl-sub");
-    sub.append(el("span", "bl-sub-k", "Now"), el("span", "bl-sub-v", item.now));
-    row.append(sub);
-  }
+  if (subs.childElementCount) row.append(subs);
 
   const meta = el("div", "bl-meta");
-  if (item.date && (section === "dropped" || section === "outdated" || hasDetail)) {
+  if (item.date && (section === "dropped" || section === "outdated" || item.why || item.now)) {
     meta.append(el("span", "bl-date", item.date));
   }
   const menuBtn = el("button", "quiet bl-more", "⋯");
@@ -1112,7 +1122,7 @@ export async function openBacklog() {
   renderChrome();
   win?.focus();
   renderBody({ resetScroll: !same });
-  await syncOpen("file", !same);
+  await syncOpen(other(p), !same);
 }
 
 function closeBacklog() {

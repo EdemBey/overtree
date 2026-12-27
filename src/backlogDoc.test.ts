@@ -130,7 +130,7 @@ test("operations add, edit, toggle, move, drop, outdate and remove", () => {
   // moving an item out of Dropped clears its reason; out of Outdated clears its replacement
   const dropped = items(doc, "dropped")[0];
   doc = moveItem(doc, dropped.id, "goals");
-  assert.deepEqual(items(doc, "goals").map((i) => ({ text: i.text, why: i.why })), [{ text: "Goal one, sharper", why: undefined }]);
+  assert.deepEqual(items(doc, "goals").map((i) => ({ text: i.text, why: i.why })), [{ text: "Goal one, sharper", why: "too vague" }]); // the reason goes along
 
   const text = print(doc);
   assert.equal(print(parse(text)), text);
