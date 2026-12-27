@@ -39,9 +39,10 @@
         <button id="newgroup" title="Make a group to sort projects into. Drag a card onto a group's header, or use a card's Group menu.">New group</button>
         <button id="greset" hidden title="Forget where the graph's nodes stand and lay it all out again">Reset layout</button>
         <button id="graphbtn" aria-pressed="false" title="Show how projects are linked by their authors">Graph</button>
-        <button id="acctbtn" class="quiet" aria-haspopup="menu" aria-label="Updates and sign-out" title="Check for updates, sign out of Overleaf, forget saved git tokens">⋯</button>
+        <button id="plugbtn" title="Install, update and remove plugins">Plugins</button>
+        <button id="acctbtn" class="quiet" aria-haspopup="menu" aria-label="Plugins, updates and sign-out" title="Plugins, check for updates, sign out of Overleaf, forget saved git tokens">⋯</button>
       </div>
-      <p id="upd" role="status" hidden><span id="updtext"></span> <button id="updopen" class="primary">View release</button> <button id="updx" class="x" aria-label="Dismiss">×</button></p>
+      <p id="upd" role="status" hidden><span id="updtext"></span> <code id="updcmd" hidden></code> <button id="updcopy" hidden>Copy command</button> <button id="updopen" class="primary">View release</button> <button id="updx" class="x" aria-label="Dismiss">×</button></p>
       <p id="news" role="status"></p>
       <div id="graph" role="img" aria-label="Projects and the people they were written with" hidden></div>
       <p id="ghint" class="hint muted"></p>
@@ -82,6 +83,7 @@
           <button id="runcmp" class="primary spin cmp-only" title="Compare the two versions again. An Overleaf version is fetched only when you press this.">Compare <kbd>⌘↵</kbd></button>
         </div>
         <div class="group">
+          <span id="pluginbtns" class="edit-only"></span>
           <button id="agentbtn" class="edit-only" aria-pressed="false" title="Ask an agent installed on this computer (Claude Code, Codex, Antigravity or OpenCode) to work on this project">Agent</button>
           <button id="backlogbtn" class="edit-only" title="What this project is about, its goals, facts, to-dos, decisions and what was dropped. Read at a glance; agents keep it current.">Backlog</button>
           <button id="cmpbtn" title="See what changed between two versions, in the source and in the PDF">Compare</button>
@@ -151,6 +153,13 @@
             <label title="Off: the PDF stays as it is until you press Compile. The agent's edits are marked then."><input type="checkbox" id="agentbuild" checked /> Rebuild the PDF as it edits</label>
             <p id="agenthint" class="muted"></p>
           </form>
+        </div>
+        <div class="pane" id="pluginpane" hidden>
+          <h3 class="panehead">
+            <span class="ptitle" id="plugintitle">Plugin</span><i class="sp"></i>
+            <button id="pluginreload" class="quiet" title="Read the plugin's files again and start it afresh">Reload</button>
+          </h3>
+          <div id="pluginframes"></div>
         </div>
       </div>
 

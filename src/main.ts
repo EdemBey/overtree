@@ -11,5 +11,6 @@ import "./layout";
 import "./account";
 import "./agent";
 import "./backlog";
+import "./plugins";
 
 refresh().then(checkAll).catch(oops);

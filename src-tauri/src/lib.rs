@@ -9,6 +9,7 @@ use std::{
 
 mod agent;
 mod backlog;
+mod plugins;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Project {
@@ -1938,6 +1939,30 @@ struct UpdateInfo {
     latest: String,
     newer: bool,
     url: String,
+    /// How this copy was installed: "brew", "nix", or "" (from the release page). The page says what to do.
+    how: &'static str,
+    /// The command that updates it, to copy; empty when there is none to give.
+    command: &'static str,
+}
+
+/// How the app got here, so that the update notice can name the right way to update. Nix keeps programs in
+/// `/nix/store`; Homebrew keeps a folder per cask in its `Caskroom`, wherever its prefix is.
+fn installed_how(exe: &Path, brew_roots: &[&str]) -> &'static str {
+    if exe.starts_with("/nix/store") {
+        "nix"
+    } else if brew_roots.iter().any(|r| Path::new(r).join("Caskroom/overtree").is_dir()) {
+        "brew"
+    } else {
+        ""
+    }
+}
+
+fn update_how() -> (&'static str, &'static str) {
+    let exe = std::env::current_exe().unwrap_or_default();
+    match installed_how(&exe, &["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"]) {
+        "brew" => ("brew", "brew upgrade --cask overtree"),
+        how => (how, ""),
+    }
 }
 
 /// Asks GitHub for the newest release and compares it with this app's version. No cookies, no account, a generic
@@ -1951,7 +1976,8 @@ async fn check_update() -> Result<UpdateInfo, String> {
         .args(["-sS", "--fail", "--max-time", "15", "-H", "User-Agent: overtree", "-H", "Accept: application/vnd.github+json", RELEASES_API])
         .output()
         .map_err(|e| format!("cannot run curl: {e}"))?;
-    let none = || UpdateInfo { latest: current.clone(), current: current.clone(), newer: false, url: String::new() };
+    let (how, command) = update_how();
+    let none = || UpdateInfo { latest: current.clone(), current: current.clone(), newer: false, url: String::new(), how, command };
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return if err.contains("error: 404") { Ok(none()) } else { Err(err.trim().to_string()) };
@@ -1959,7 +1985,7 @@ async fn check_update() -> Result<UpdateInfo, String> {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("GitHub's answer was not understood: {e}"))?;
     let tag = v["tag_name"].as_str().ok_or("GitHub's answer has no release tag")?;
     let url = v["html_url"].as_str().filter(|u| release_url_ok(u)).unwrap_or("https://github.com/EdemBey/overtree/releases");
-    Ok(UpdateInfo { newer: is_newer(tag, &current), latest: tag.trim_start_matches('v').to_string(), current, url: url.to_string() })
+    Ok(UpdateInfo { newer: is_newer(tag, &current), latest: tag.trim_start_matches('v').to_string(), current, url: url.to_string(), how, command })
 }
 
 /// Opens a page of the project's releases in the default browser; anything else is refused.
@@ -3150,7 +3176,22 @@ pub fn run() {
             backlog::backlog_read,
             backlog::backlog_write,
             backlog::backlog_history,
-            backlog::backlog_log
+            backlog::backlog_log,
+            plugins::plugins_installed,
+            plugins::plugins_registry,
+            plugins::plugin_install,
+            plugins::plugin_remove,
+            plugins::plugin_set_enabled,
+            plugins::plugin_peek,
+            plugins::plugin_load_dev,
+            plugins::plugin_source,
+            plugins::plugin_files,
+            plugins::plugin_read,
+            plugins::plugin_write,
+            plugins::plugin_run,
+            plugins::plugin_stop,
+            plugins::plugin_storage_get,
+            plugins::plugin_storage_set
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
@@ -3211,6 +3252,22 @@ mod tests {
         assert!(!is_newer("nightly", "0.1.0")); // no version: no nag
         assert!(!is_newer("v1.2", "0.1.0"));
         assert!(!is_newer("v1.2.3.4", "0.1.0"));
+    }
+
+    #[test]
+    fn the_update_notice_knows_how_the_app_was_installed() {
+        let d = std::env::temp_dir().join(format!("overtree-how-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("brew/Caskroom/overtree")).unwrap();
+        fs::create_dir_all(d.join("other/Caskroom")).unwrap();
+        let roots = [d.join("other"), d.join("brew")].map(|p| p.to_string_lossy().into_owned());
+        let roots: Vec<&str> = roots.iter().map(|s| s.as_str()).collect();
+        let app = Path::new("/Applications/overtree.app/Contents/MacOS/overtree");
+        assert_eq!(installed_how(app, &roots), "brew");
+        assert_eq!(installed_how(app, &roots[..1]), "", "a Caskroom without overtree in it is not it");
+        assert_eq!(installed_how(Path::new("/nix/store/abc-overtree-0.1.5/bin/overtree"), &roots), "nix");
+        assert_eq!(installed_how(Path::new("/opt/nix/store/x"), &[]), "");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

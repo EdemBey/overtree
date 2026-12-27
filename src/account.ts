@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { $, oops, say } from "./util";
 import { popup, refresh, typingInList } from "./home";
+import { openPlugins } from "./plugins";
 
 // ---- people from Overleaf's own history (the git bridge books group edits on one person) ----
 export async function readOverleafHistory(loud: boolean) {
@@ -43,7 +44,7 @@ const MS_DAY = 86_400_000;
 async function checkUpdate(loud: boolean) {
   try {
     if (loud) say("Checking for updates…");
-    const u = await invoke<{ current: string; latest: string; newer: boolean; url: string }>("check_update");
+    const u = await invoke<{ current: string; latest: string; newer: boolean; url: string; how: string; command: string }>("check_update");
     try {
       localStorage.setItem("update-checked", String(Date.now()));
     } catch {
@@ -51,7 +52,10 @@ async function checkUpdate(loud: boolean) {
     }
     if (u.newer) {
       releaseUrl = u.url;
-      $("updtext").textContent = `overtree ${u.latest} is available (this is ${u.current}).`;
+      // how this copy was installed says how to update it: Homebrew has a command, Nix updates with the flake or channel
+      $("updtext").textContent = `overtree ${u.latest} is available (this is ${u.current}).${u.how === "nix" ? " It was installed with Nix: update the overtree input of your flake, or your channel, and rebuild." : ""}`;
+      $("updcmd").textContent = u.command;
+      $("updcmd").hidden = $("updcopy").hidden = !u.command;
       $("upd").hidden = false;
       if (loud) say("");
     } else if (loud) say(`You're up to date (overtree ${u.current}).`);
@@ -59,6 +63,11 @@ async function checkUpdate(loud: boolean) {
     if (loud) say("Couldn't reach GitHub to check for updates. Are you offline?");
   }
 }
+$("updcopy").onclick = () =>
+  navigator.clipboard.writeText($("updcmd").textContent ?? "").then(
+    () => say("Copied. Paste it into a terminal."),
+    () => say("Couldn't copy: select the command and copy it by hand.", true),
+  );
 $("updopen").onclick = () => invoke("open_release", { url: releaseUrl }).catch(oops);
 $("updx").onclick = () => ($("upd").hidden = true);
 try {
@@ -81,6 +90,7 @@ $("acctbtn").onclick = async () => {
     if (n !== undefined) say(n ? `Forgot ${n === 1 ? "1 git token" : `${n} git tokens`}. The next Sync or Fetch asks again.` : "No such token was saved.");
   };
   popup(r.right - 190, r.bottom + 4, [
+    { label: "Plugins…", run: () => void openPlugins() },
     { label: "Check for updates", run: () => checkUpdate(true) },
     "-",
     {

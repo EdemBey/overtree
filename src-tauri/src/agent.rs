@@ -39,14 +39,14 @@ fn running() -> MutexGuard<'static, Option<Run>> {
 }
 
 /// `tool_path` and the folders the agents' own installers use, which an app started from the Finder doesn't see.
-fn agent_path() -> OsString {
+pub(crate) fn agent_path() -> OsString {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
     let own = [".local/bin", ".opencode/bin", ".bun/bin", ".npm-global/bin"].map(|d| home.join(d));
     std::env::join_paths(std::env::split_paths(&tool_path()).chain(own)).unwrap_or_else(|_| tool_path())
 }
 
 /// Where `name` is installed. By hand, because npm's `.cmd` starters on Windows are not found by name alone.
-fn find(name: &str, path: &OsString) -> Option<PathBuf> {
+pub(crate) fn find(name: &str, path: &OsString) -> Option<PathBuf> {
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
     std::env::split_paths(path).filter(|d| d.is_absolute()).flat_map(|d| exts.iter().map(move |e| d.join(format!("{name}{e}")))).find(|p| p.is_file())
 }
@@ -84,7 +84,7 @@ fn agy_folder(project: &Path) -> Result<Option<String>, String> {
 }
 
 /// Runs `c` to its end, giving each line it prints to `on_line`. An error is the end of its stderr, or "Stopped".
-fn run_lines(mut c: Command, input: String, mut on_line: impl FnMut(String)) -> Result<(), String> {
+pub(crate) fn run_lines(mut c: Command, input: String, mut on_line: impl FnMut(String)) -> Result<(), String> {
     c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0); // for kill_tree
