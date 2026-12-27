@@ -1,0 +1,27 @@
+/* The Plugins window, the plugin pane in the editor, and the update line's command. Colours and sizes come from the tokens of styles.css. */
+dialog.plugins { display: flex; flex-direction: column; width: min(720px, 92vw); max-height: min(80vh, 760px); padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); color: var(--fg); box-shadow: 0 12px 40px #0000004d; }
+dialog.plugins:not([open]) { display: none; }
+dialog.plugins::backdrop { background: #00000066; }
+.pl-head { display: flex; flex: none; gap: var(--s2); align-items: center; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); background: var(--surface); }
+.pl-head h2 { margin: 0; font-size: 15px; }
+.pl-note { flex: none; min-height: 1.45em; margin: 0; padding: var(--s1) var(--s4) 0; font-size: 12px; }
+.pl-body { display: grid; flex: 1; gap: var(--s2); align-content: start; min-height: 0; padding: var(--s2) var(--s4) var(--s4); overflow: auto; }
+.pl-body h3 { margin: var(--s3) 0 0; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.pl-body > p { margin: 0; }
+.pl-row { gap: var(--s1); }
+.pl-top { display: flex; gap: var(--s2); align-items: baseline; min-width: 0; }
+.pl-top b { font-size: 14px; }
+
+.pl-tag { padding: 0 6px; border: 1px solid var(--danger); border-radius: 9px; color: var(--danger); font-size: 11px; }
+.pl-on { display: flex; gap: 4px; align-items: center; color: var(--muted); }
+.pl-desc { overflow-wrap: anywhere; }
+.pl-caps { font-size: 12px; overflow-wrap: anywhere; }
+.pl-acts { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s1); }
+.pl-acts button { height: 24px; font-size: 12px; }
+
+/* the plugin's pane: the frame fills it */
+#pluginframes { position: relative; flex: 1; min-height: 0; background: var(--surface); }
+#pluginframes iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--surface); color-scheme: normal; }
+#pluginbtns { display: contents; }
+
+#updcmd { padding: 1px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--fg); font: 12px var(--mono); -webkit-user-select: text; user-select: text; }
