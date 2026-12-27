@@ -73,12 +73,20 @@ fn semver_ok(v: &str) -> bool {
         && pre.is_none_or(|p| p.split('.').all(|i| !i.is_empty()))
 }
 
-/// A path inside a plugin's folder: plain names, no `..`, nothing absolute, no backslash or drive letter, no dotfile.
+/// Names Windows will not make a file of, with any extension (`con.js` is the console too).
+fn reserved_name(s: &str) -> bool {
+    let stem = s.split('.').next().unwrap_or("").to_ascii_uppercase();
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit())
+}
+
+/// A path inside a plugin's folder: plain names, no `..`, nothing absolute, no backslash, no `:` (a drive letter, or
+/// a stream name on Windows), no dotfile, no name Windows reserves. The same rules on every system: a plugin that
+/// installs on one installs on all.
 fn safe_rel(p: &str) -> bool {
     !p.is_empty()
         && p.len() <= 200
         && p.split('/').all(|s| {
-            !s.is_empty() && !s.starts_with('.') && !s.ends_with('.') && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            !s.is_empty() && !s.starts_with('.') && !s.ends_with('.') && !reserved_name(s) && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
         })
 }
 
@@ -175,10 +183,11 @@ fn validate_entry(e: &Entry) -> Result<(), String> {
     if e.files.is_empty() || e.files.len() > MAX_FILES {
         return Err(format!("{id}: {} files (1 to {MAX_FILES} are allowed)", e.files.len()));
     }
-    let mut paths = BTreeSet::new();
+    let (mut paths, mut folded) = (BTreeSet::new(), BTreeSet::new());
     for f in &e.files {
         let hex = f.sha256.len() == 64 && f.sha256.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
-        if !safe_rel(&f.path) || !hex || !paths.insert(f.path.as_str()) {
+        // letter case aside: macOS and Windows would put two such files into one
+        if !safe_rel(&f.path) || !hex || !paths.insert(f.path.as_str()) || !folded.insert(f.path.to_ascii_lowercase()) {
             return Err(format!("{id}: bad file entry {}", f.path));
         }
     }
@@ -269,7 +278,7 @@ fn dir_of(base: &Path, st: &State, id: &str) -> Result<PathBuf, String> {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct Installed {
     id: String,
     manifest: Option<Manifest>,
@@ -293,7 +302,7 @@ fn installed_one(st: &State, id: &str, dir: &Path, dev: bool) -> Installed {
         enabled: st.enabled.get(id).copied().unwrap_or(false) && error.is_none(),
         granted: st.granted.get(id).cloned().unwrap_or_default(),
         dev,
-        path: dev.then(|| dir.display().to_string()),
+        path: dev.then(|| dir.display().to_string().trim_start_matches(r"\\?\").to_string()), // Windows' long form is noise to read
         error,
     }
 }
@@ -768,9 +777,10 @@ mod tests {
         for ok in ["main.js", "a/b.css", "dist/main-1.0.js"] {
             assert!(safe_rel(ok), "{ok}");
         }
-        for bad in ["", "../x", "a/../x", "/etc/passwd", "a\\b", ".hidden", "a/.env", "C:/x", "a//b", "a/", "a.", "sp ace", "ä.js", "./a"] {
+        for bad in ["", "../x", "a/../x", "/etc/passwd", "a\\b", ".hidden", "a/.env", "C:/x", "a//b", "a/", "a.", "sp ace", "ä.js", "./a", "main.js:stream", "CON", "con.js", "a/Nul.txt", "com1.js", "LPT9", "x/aux"] {
             assert!(!safe_rel(bad), "{bad}");
         }
+        assert!(safe_rel("console.js") && safe_rel("com10.js") && safe_rel("a/com.js"), "only the exact reserved names");
         assert!(program_ok("latexmk") && program_ok("python3.12") && !program_ok("/bin/sh") && !program_ok("..") && !program_ok("a b") && !program_ok("-x") && !program_ok(""));
         assert!(env_ok("ANTHROPIC_API_KEY") && !env_ok("PATH") && !env_ok("LD_PRELOAD") && !env_ok("DYLD_INSERT_LIBRARIES") && !env_ok("lower"));
     }
@@ -941,7 +951,7 @@ mod tests {
         }
         fs::write(p.join("main.tex"), "main").unwrap();
         fs::write(p.join("sections/a.tex"), "a").unwrap();
-        assert_eq!(list_files(&p), ["main.tex", "sections/a.tex"]);
+        assert_eq!(list_files(&p), ["main.tex", "sections/a.tex", "sections/f.tex"]);
         assert_eq!(read_text(&p, "sections/a.tex").unwrap(), "a");
         for bad in [".git/config", ".git/f.tex", ".cache/f.tex", ".overtree/f.tex", "builds/f.tex", "../x", "/etc/hosts", "", "sections/../.git/f.tex", "sections/nope.tex"] {
             assert!(read_text(&p, bad).is_err(), "{bad}");
@@ -966,7 +976,7 @@ mod tests {
             }
             assert!(write_text(&p, "link/new.txt", "x".into()).is_err());
             assert_eq!(fs::read_to_string(outside.join("secret.txt")).unwrap(), "secret");
-            assert!(list_files(&p).iter().all(|f| !f.starts_with("link") && f != "secret.tex" && !f.starts_with("g/")) || list_files(&p).contains(&"secret.tex".to_string()) == false);
+            assert_eq!(list_files(&p), ["main.tex", "sections/a.tex", "sections/f.tex", "sections/new.tex"], "links are not followed");
             let _ = fs::remove_dir_all(&outside);
         }
         let _ = fs::remove_dir_all(&p);
@@ -1013,6 +1023,24 @@ mod tests {
         assert!(storage_set(&base, "a-b", &format!(r#"{{"k":"{}"}}"#, "x".repeat(MAX_STORAGE))).is_err());
         assert!(storage_get(&base, "../x").is_err() && storage_set(&base, "../x", "{}").is_err());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// The list in this repository is read by `registry` as it stands: every entry passes the app's own checks, and
+    /// every file is what its checksum says (the same bytes GitHub serves). `plugins/build-index.mjs` writes it.
+    #[test]
+    fn the_lists_own_plugins_pass_the_apps_checks() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins");
+        let Ok(text) = fs::read_to_string(dir.join("index.json")) else { return }; // a source tree without the registry
+        let index: Index = serde_json::from_str(&text).unwrap();
+        assert!(!index.plugins.is_empty());
+        for e in &index.plugins {
+            validate_entry(e).unwrap();
+            for f in &e.files {
+                let bytes = fs::read(dir.join(&e.manifest.id).join(&f.path)).unwrap();
+                assert_eq!((bytes.len() as u64, sha_hex(&bytes)), (f.size, f.sha256.clone()), "{}/{}", e.manifest.id, f.path);
+            }
+            assert_eq!(read_manifest(&dir.join(&e.manifest.id)).unwrap(), e.manifest);
+        }
     }
 
     /// A page that is not the app's own (a plugin's frame) is refused by Tauri because no capability names a remote
