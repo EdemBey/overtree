@@ -24,8 +24,8 @@
       "files": [
         {
           "path": "main.js",
-          "size": 18129,
-          "sha256": "28245afc3bbad9fa4f9242fdbb01fbe37988a815a1d80bd1fece6015c4dccdf8"
+          "size": 18204,
+          "sha256": "38a61d858ae2927bf4f15018b01b98ece798085eb1f93b522afcee9721b3c9cc"
         },
         {
           "path": "plugin.json",

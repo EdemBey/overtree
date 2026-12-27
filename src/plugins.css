@@ -5,7 +5,7 @@ dialog.plugins::backdrop { background: #00000066; }
 .pl-head { display: flex; flex: none; gap: var(--s2); align-items: center; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); background: var(--surface); }
 .pl-head h2 { margin: 0; font-size: 15px; }
 .pl-note { flex: none; min-height: 1.45em; margin: 0; padding: var(--s1) var(--s4) 0; font-size: 12px; }
-.pl-body { display: grid; flex: 1; gap: var(--s2); align-content: start; min-height: 0; padding: var(--s2) var(--s4) var(--s4); overflow: auto; }
+.pl-body { display: grid; flex: 1 1 auto; gap: var(--s2); align-content: start; min-height: 0; padding: var(--s2) var(--s4) var(--s4); overflow: auto; }
 .pl-body h3 { margin: var(--s3) 0 0; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .pl-body > p { margin: 0; }
 .pl-row { gap: var(--s1); }

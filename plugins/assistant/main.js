@@ -201,7 +201,7 @@ async function start() {
   }
   sel.onchange = () => (keep({ agent: sel.value }), paintChoice());
   model.onchange = () => (keep({ models: { ...saved.models, [sel.value]: model.value.trim() } }), paintChoice());
-  model.onkeydown = (e) => e.key === "Enter" && options(false);
+  model.addEventListener("keydown", (e) => e.key === "Enter" && options(false)); // as onkeydown, its `false` would cancel every other key
 
   /** Looks which agents are installed; with none, says how to get one. */
   async function look() {

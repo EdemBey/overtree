@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(run_lines(sh("echo no quota >&2; exit 3"), String::new(), |_| ()).unwrap_err(), "no quota");
         let t = std::time::Instant::now();
         let stopped = run_lines(sh("echo up; sleep 60 & wait"), String::new(), |_| {
-            assert!(run_lines(sh("true"), String::new(), |_| ()).unwrap_err().contains("already"));
+            assert!(run_lines(sh("true"), String::new(), |_| ()).unwrap_err().contains("still working"));
             stop_run();
         });
         assert_eq!(stopped.unwrap_err(), "Stopped");
