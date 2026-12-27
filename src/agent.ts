@@ -23,6 +23,12 @@ export const agentBusy = (path: string) => running === path;
 export const unreviewedKey = (path: string) => `unreviewed:${path}`;
 
 const [sel, model, msg, log] = [$<HTMLSelectElement>("agentsel"), $<HTMLInputElement>("agentmodel"), $<HTMLTextAreaElement>("agentmsg"), $("agentlog")];
+const mode = $<HTMLSelectElement>("agentmode");
+const build = $<HTMLInputElement>("agentbuild"); // whether the PDF follows the agent's edits
+mode.value = localStorage.getItem("agentmode") ?? "build";
+build.checked = localStorage.getItem("agentbuild") !== "0";
+mode.onchange = () => localStorage.setItem("agentmode", mode.value);
+build.onchange = () => localStorage.setItem("agentbuild", build.checked ? "1" : "0");
 const chatOf = (path: string) => chats.get(path) ?? chats.set(path, { rows: [], sessions: {} }).get(path)!;
 
 /** Shows the open project's conversation and what can be done now. */
@@ -163,24 +169,30 @@ $("agentseen").onclick = () => {
 };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-/** While the agent works in `p`: builds the PDF again whenever the source on disk has changed. */
+/** While the agent works in `p`: shows the open file as it is edited and, if the user wants that, builds the PDF again. */
 async function follow(p: Project, base: string) {
   const now = () => invoke<FileDiff[]>("diff_tex", { path: p.path, a: base, b: "work" }).then((d) => JSON.stringify(d), () => "");
   for (let last = await now(); agentBusy(p.path); await wait(1500)) {
     const text = await now();
-    // not over a build that runs or a Compare being read; the change is still there the next time
-    if (text === last || !agentBusy(p.path) || !isOpen(p) || !$("cmp").hidden || $<HTMLButtonElement>("compile").disabled) continue;
-    last = text;
+    if (text === last || !agentBusy(p.path) || !isOpen(p)) continue;
     await fromDisk();
+    // not over a build that runs or a Compare being read; the change is still there the next time
+    if (!build.checked || !$("cmp").hidden || $<HTMLButtonElement>("compile").disabled) continue;
+    last = text;
     if (!(await compileEdited(p).catch(() => false))) await compile(false, "The agent is working");
   }
 }
+
+// said each time: the mode can change in the middle of a conversation
+const PLAN = "[Plan mode: you can read this project but not change it. Say what you would change, where and why, as a short numbered plan, and what you need to know first.]\n\n";
+const BUILD = "[Build mode: edit the files as asked.]\n\n";
 
 async function ask(p: Project, agent: AgentId, text: string) {
   if (running) return;
   if (syncing) return status("A sync is running: ask in a moment", true);
   running = p.path; // before the first wait: from here on no sync starts
   const { path } = p;
+  const plan = mode.value === "plan";
   const chat = chatOf(path);
   const key = unreviewedKey(path);
   const had = localStorage.getItem(key);
@@ -197,28 +209,41 @@ async function ask(p: Project, agent: AgentId, text: string) {
   try {
     paintAgent();
     await save(); // the agent reads the disk
-    const prompt = text + place();
+    const prompt = (plan ? PLAN : BUILD) + text + place();
     add(path, el("div", "you", text));
     msg.value = "";
     // an earlier turn's snapshot stays: all its edits are marked until a sync or until the user hides them
-    const base = had && had !== "1" ? had : await invoke<string>("agent_snapshot", { path }).catch(() => "1");
-    localStorage.setItem(key, base); // before it starts: should the app die meanwhile, half an edit is not published
+    const base = plan ? "1" : had && had !== "1" ? had : await invoke<string>("agent_snapshot", { path }).catch(() => "1");
+    if (!plan) localStorage.setItem(key, base); // before it starts: should the app die meanwhile, half an edit is not published
     if (base !== "1") follow(p, base).catch(() => {});
     const onLine = new Channel<string>();
     onLine.onmessage = (l) => readLine(agent, l, path).forEach(draw);
-    const r = await invoke<{ changed: boolean; error: string | null }>("agent_run", { path, agent, model: model.value.trim() || null, session: chat.sessions[agent] ?? null, prompt, onLine }).catch((e) => ({ changed: false, error: String(e) }));
+    const r = await invoke<{ changed: boolean; error: string | null }>("agent_run", { path, agent, plan, model: model.value.trim() || null, session: chat.sessions[agent] ?? null, prompt, onLine }).catch((e) => ({ changed: false, error: String(e) }));
     if (r.error && !failed) draw({ kind: "error", text: r.error });
-    if (!r.changed) had === null ? localStorage.removeItem(key) : localStorage.setItem(key, had);
-    if (r.changed) {
+    if (!r.changed && !plan) had === null ? localStorage.removeItem(key) : localStorage.setItem(key, had);
+    if (plan && !r.error) {
+      const row = el("div");
+      const go = () => {
+        mode.value = "build";
+        localStorage.setItem("agentmode", "build");
+        row.remove(); // once
+        chat.rows = chat.rows.filter((x) => x !== row);
+        ask(p, agent, "Carry out the plan.").catch(fail);
+      };
+      row.append(Object.assign(el("button", "primary", "Carry out the plan"), { onclick: () => !running && go(), title: "Switches to Build: the agent then edits the files" }));
+      add(path, row);
+    } else if (r.changed) {
       const row = el("div");
       row.append(Object.assign(el("button", "", "Review changes"), { onclick: () => void enterCompare(), title: "Everything not committed yet, against the last commit. A file can be put back from there." }));
       add(path, row);
     }
     running = null;
-    if (!r.changed || !isOpen(p)) return;
+    if (plan || !r.changed || !isOpen(p)) return;
     const note = await afterGit(p);
     refreshGit();
-    compile(false, `The agent changed files${note ? `. ${note}` : ""}`).catch(() => {});
+    const said = `The agent changed files${note ? `. ${note}` : ""}`;
+    if (build.checked) compile(false, said).catch(() => {});
+    else status(`${said}. Compile shows them in the PDF`);
   } finally {
     running = null;
     paintAgent();

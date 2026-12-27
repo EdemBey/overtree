@@ -475,6 +475,8 @@ input.addtag:focus { border-style: solid; }
 #agentform .row { display: flex; gap: var(--s2); margin: var(--s2) 0 0; }
 #agentmsg { display: block; width: 100%; padding: var(--s2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: inherit; font: inherit; resize: vertical; }
 #agentmodel { flex: 1; }
+#agentsel { flex: 0 1 auto; }
+#agentform label { display: inline-flex; gap: 6px; align-items: center; margin-top: var(--s2); }
 #agenthint { margin-top: var(--s2); font-size: 12px; }
 #agenthint:empty { display: none; }
 /* its edits marked in the PDF: the tint lets the pointer through, so the text under it can still be selected and double-clicked */

@@ -20,7 +20,10 @@ const AGENTS: [&str; 4] = ["claude", "codex", "agy", "opencode"];
 /// OpenCode's rules: read, search and edit in the project, nothing else. Both `*` and the tools by name: the user's own
 /// config is merged under this, and a rule it names would otherwise stand.
 const OPENCODE_RULES: &str = r#"{"permission":{"*":"deny","read":"allow","glob":"allow","grep":"allow","list":"allow","edit":{"*":"allow",".git/**":"deny","**/.git/**":"deny"},"bash":"deny","webfetch":"deny","websearch":"deny","task":"deny","external_directory":"deny"}}"#;
+/// The same without edits, for a plan.
+const OPENCODE_READS: &str = r#"{"permission":{"*":"deny","read":"allow","glob":"allow","grep":"allow","list":"allow","edit":"deny","write":"deny","bash":"deny","webfetch":"deny","websearch":"deny","task":"deny","external_directory":"deny"}}"#;
 const AGY_RULES: &str = r#"{"permissions":{"deny":["command(*)","mcp(*)","read_url(*)"]}}"#;
+const AGY_READS: &str = r#"{"permissions":{"deny":["command(*)","mcp(*)","read_url(*)","write_file(*)"]}}"#;
 /// Folders Antigravity loads hooks and MCP servers from. It has no switch against that, and runs them before its first answer.
 const AGY_FOLDERS: [&str; 5] = [".agents", ".agent", "_agents", "_agent", ".gemini"];
 
@@ -49,16 +52,17 @@ fn find(name: &str, path: &OsString) -> Option<PathBuf> {
 }
 
 /// The agent's arguments and what it reads on stdin. The message never is an argument, so it cannot be read as an option.
-fn invocation(agent: &str, model: Option<&str>, session: Option<&str>, prompt: &str) -> Result<(Vec<String>, String), String> {
+/// With `plan` it has nothing to change a file with, whatever it is told.
+fn invocation(agent: &str, plan: bool, model: Option<&str>, session: Option<&str>, prompt: &str) -> Result<(Vec<String>, String), String> {
     if [model, session].into_iter().flatten().any(|v| v.starts_with('-')) {
         return Err("a model's name cannot start with a dash".into());
     }
     let (fixed, model_flag, session_flag): (&[&str], _, _) = match agent {
         // --restricted: file tools stay in the project, and its settings (hooks) are not read
-        "claude" => (&["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--restricted", "--strict-mcp-config", "--tools=Read,Edit,Write,Glob,Grep"], "--model", "--resume"),
+        "claude" => (&["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--restricted", "--strict-mcp-config", if plan { "--tools=Read,Glob,Grep" } else { "--tools=Read,Edit,Write,Glob,Grep" }], "--model", "--resume"),
         // its sandbox: writes only in the project (not .git), no network; it skips the settings of a project it was not told to trust
-        "codex" => (&["exec", "--json", "--sandbox", "workspace-write"], "-m", "resume"),
-        "agy" => (&["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "accept-edits", "--sandbox", "--settings", AGY_RULES], "--model", "--conversation"),
+        "codex" => (&["exec", "--json", "--sandbox", if plan { "read-only" } else { "workspace-write" }], "-m", "resume"),
+        "agy" => (&["--input-format", "stream-json", "--output-format", "stream-json", "--mode", if plan { "plan" } else { "accept-edits" }, "--sandbox", "--settings", if plan { AGY_READS } else { AGY_RULES }], "--model", "--conversation"),
         "opencode" => (&["run", "--standalone", "--format", "json"], "-m", "-s"),
         _ => return Err(format!("unknown agent: {agent}")),
     };
@@ -154,9 +158,9 @@ fn snapshot(path: &Path) -> Result<String, String> {
 
 /// One turn: `prompt` to `agent` in the project, in the conversation `session` if there is one.
 #[tauri::command]
-pub async fn agent_run(path: PathBuf, agent: String, model: Option<String>, session: Option<String>, prompt: String, on_line: tauri::ipc::Channel<String>) -> Result<Outcome, String> {
+pub async fn agent_run(path: PathBuf, agent: String, plan: bool, model: Option<String>, session: Option<String>, prompt: String, on_line: tauri::ipc::Channel<String>) -> Result<Outcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (args, input) = invocation(&agent, model.as_deref(), session.as_deref(), &prompt)?;
+        let (args, input) = invocation(&agent, plan, model.as_deref(), session.as_deref(), &prompt)?;
         if agent == "agy" {
             if let Some(d) = agy_folder(&path)? {
                 return Err(format!("Not started: this project has a {d} folder, and Antigravity would run the hooks and servers set up in it. Use another agent here."));
@@ -166,7 +170,7 @@ pub async fn agent_run(path: PathBuf, agent: String, model: Option<String>, sess
         let mut c = cmd(find(&agent, &env).ok_or_else(|| format!("{agent} is not installed"))?.to_str().ok_or("bad path")?);
         c.args(args).current_dir(&path).env("PATH", env);
         if agent == "opencode" {
-            c.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1").env("OPENCODE_CONFIG_CONTENT", OPENCODE_RULES);
+            c.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1").env("OPENCODE_CONFIG_CONTENT", if plan { OPENCODE_READS } else { OPENCODE_RULES });
         }
         let before = inputs_hash(&path, "");
         let error = run_lines(c, input, |l| drop(on_line.send(l))).err();
@@ -209,17 +213,24 @@ mod tests {
     #[test]
     fn a_message_is_never_an_argument() {
         for a in AGENTS {
-            let (args, input) = invocation(a, Some("m1"), Some("s1"), "--help \"me\"").unwrap();
+            let (args, input) = invocation(a, false, Some("m1"), Some("s1"), "--help \"me\"").unwrap();
             assert!(!args.iter().any(|x| x.contains("--help")), "{a}");
             assert!(input.contains("--help"), "{a}");
             assert!(args.contains(&"m1".to_string()) && args.contains(&"s1".to_string()), "{a}");
-            assert!(invocation(a, Some("--yolo"), None, "x").is_err() && invocation(a, None, Some("-x"), "x").is_err());
+            assert!(invocation(a, false, Some("--yolo"), None, "x").is_err() && invocation(a, false, None, Some("-x"), "x").is_err());
         }
-        assert!(invocation("codex", None, Some("s1"), "x").unwrap().0.ends_with(&["resume".into(), "s1".into(), "-".into()]));
-        assert!(invocation("sh", None, None, "x").is_err());
-        for rules in [OPENCODE_RULES, AGY_RULES] {
+        assert!(invocation("codex", false, None, Some("s1"), "x").unwrap().0.ends_with(&["resume".into(), "s1".into(), "-".into()]));
+        assert!(invocation("sh", false, None, None, "x").is_err());
+        for rules in [OPENCODE_RULES, OPENCODE_READS, AGY_RULES, AGY_READS] {
             serde_json::from_str::<serde_json::Value>(rules).unwrap();
         }
+    }
+
+    #[test]
+    fn a_plan_has_nothing_to_write_with() {
+        let args = |a| invocation(a, true, None, None, "x").unwrap().0.join(" ");
+        assert!(args("claude").contains("--tools=Read,Glob,Grep") && !args("claude").contains("Edit,"));
+        assert!(args("codex").contains("--sandbox read-only") && args("agy").contains("write_file(*)"));
     }
 
     #[test]
