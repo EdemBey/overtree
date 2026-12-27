@@ -1201,6 +1201,11 @@ fn merge_authors(pairs: Vec<(String, String)>) -> Vec<String> {
     names
 }
 
+/// A project path as the editor, git and TeX all name it: with `/`, on Windows too.
+fn slashed(p: &Path) -> String {
+    p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 fn walk_tex(dir: &Path, root: &Path, out: &mut Vec<String>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -1213,7 +1218,7 @@ fn walk_tex(dir: &Path, root: &Path, out: &mut Vec<String>) {
             // file_type doesn't follow symlinks, so a link loop can't recurse forever
             walk_tex(&p, root, out);
         } else if p.extension().is_some_and(|x| ["tex", "bib", "sty", "cls"].iter().any(|e| x == *e)) {
-            out.push(p.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+            out.push(slashed(p.strip_prefix(root).unwrap()));
         }
     }
 }
@@ -1315,7 +1320,7 @@ fn search_in(dir: &Path, root: &Path, want: &[char], cap: usize, out: &mut Found
             continue;
         }
         let Ok(text) = String::from_utf8(bytes) else { continue };
-        let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+        let rel = slashed(p.strip_prefix(root).unwrap());
         for (i, line) in text.lines().enumerate() {
             let chars: Vec<(usize, char)> = line.char_indices().map(|(b, c)| (b, fold(c))).collect();
             let Some(at) = (0..chars.len().saturating_sub(want.len() - 1)).find(|&k| chars[k..k + want.len()].iter().map(|c| c.1).eq(want.iter().copied())) else { continue };
@@ -1523,7 +1528,7 @@ fn parse_synctex_edit(out: &str, project: &Path) -> Option<(String, u32)> {
     if let Ok(r) = rel.strip_prefix(".cache/wt") {
         rel = r.components().skip(1).collect(); // built by Compare in .cache/wt/<sha>/
     }
-    Some((rel.to_string_lossy().into_owned(), line))
+    Some((slashed(&rel), line))
 }
 
 // ---- git sync: the system git, so merges, hooks and the user's config all work ----
@@ -2261,7 +2266,7 @@ fn under_main(errors: &mut [TexError], main: &str) {
                 c => p.push(c),
             }
         }
-        e.file = p.to_string_lossy().into_owned();
+        e.file = slashed(&p);
     }
 }
 

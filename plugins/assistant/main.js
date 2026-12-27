@@ -118,18 +118,23 @@ async function start() {
   document.body.innerHTML = `
     <div id="log" role="log" aria-label="Conversation with the agent" data-empty="Ask for a change in this project. The agent edits the files here; nothing is published until you Sync, and Compare shows what it changed. It gets no shell (Codex runs commands in a sandbox of its own), and it sends what it reads to its provider."></div>
     <div id="ask">
-      <textarea id="msg" rows="3" placeholder="What should be done? (Enter sends, ⇧Enter starts a line)" aria-label="Message to the agent"></textarea>
-      <div class="row">
-        <select id="mode" aria-label="What the agent may do" title="Plan: it reads the project and says what it would do, and cannot change a file. Build: it edits the files."><option value="build">Build</option><option value="plan">Plan</option></select>
-        <select id="agent" aria-label="Agent"></select>
-        <input id="model" aria-label="Model" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">
-        <button id="new" type="button" title="Forget this conversation and start another">New chat</button>
-        <button id="send" type="button" class="primary">Send</button>
-        <button id="stop" type="button" hidden>Stop</button>
-      </div>
-      <label title="Off: the PDF stays as it is until you press Compile. The agent's edits are marked then."><input type="checkbox" id="rebuild"> Rebuild the PDF as it edits</label>
       <div id="none" hidden><p></p><div class="row"><button id="install" type="button" class="primary">Install OpenCode</button><button id="again" type="button">Look again</button></div></div>
-      <p id="hint"></p>
+      <div id="options" role="dialog" aria-label="Agent and model" hidden>
+        <label>Agent <select id="agent"></select></label>
+        <label>Model <input id="model" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></label>
+        <label class="check" title="Off: the PDF stays as it is until you press Compile. The agent's edits are marked then."><input type="checkbox" id="rebuild"> Rebuild the PDF as it edits</label>
+        <p id="hint"></p>
+      </div>
+      <div id="box">
+        <textarea id="msg" rows="2" placeholder="What should be done?" aria-label="Message to the agent" title="Enter sends, ⇧Enter starts a line"></textarea>
+        <div id="bar">
+          <select id="mode" aria-label="What the agent may do" title="Plan: it reads the project and says what it would do, and cannot change a file. Build: it edits the files."><option value="build">Build</option><option value="plan">Plan</option></select>
+          <button id="choice" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="options"></button>
+          <button id="new" type="button" title="Forget this conversation and start another" aria-label="New chat">+</button>
+          <button id="send" type="button" class="primary" title="Send (Enter)" aria-label="Send">↑</button>
+          <button id="stop" type="button" title="Stop the agent" aria-label="Stop" hidden>■</button>
+        </div>
+      </div>
     </div>`;
   const $ = (id) => document.getElementById(id);
   const [log, msg, mode, sel, model, rebuild] = [$("log"), $("msg"), $("mode"), $("agent"), $("model"), $("rebuild")];
@@ -157,28 +162,46 @@ async function start() {
     $("send").hidden = !!running;
     $("stop").hidden = !running;
     $("send").disabled = !sel.value || !project;
-    $("new").disabled = !project || running === project.folder;
+    $("new").hidden = !chat || !chat.rows.length || running === project.folder;
     rebuild.disabled = !!running; // a run keeps the choice it began with
   }
   function add(folder, r) {
     chatOf(folder).rows.push(r);
     if (!project || project.folder !== folder) return;
+    $("new").hidden = !!running;
     const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40; // a reader who scrolled up stays there
     log.append(r);
     if (atEnd) log.scrollTop = log.scrollHeight;
   }
 
+  // The options: set once in a while, so they stay folded behind the line that names the agent and its model.
+  const choice = $("choice");
+  function options(open, focus = true) {
+    if ($("options").hidden === !open) return;
+    $("options").hidden = !open;
+    choice.setAttribute("aria-expanded", String(open));
+    if (focus) (open ? sel : msg).focus();
+  }
+  choice.onclick = () => options($("options").hidden);
+  addEventListener("keydown", (e) => e.key === "Escape" && options(false));
+  addEventListener("pointerdown", (e) => !$("options").contains(e.target) && !choice.contains(e.target) && options(false));
+  addEventListener("blur", () => options(false, false)); // a click in overtree itself: the cursor stays there
+
   /** The chosen agent's model, and how to sign in where that is not plain. */
   function paintChoice() {
     model.value = (saved.models || {})[sel.value] || "";
     model.placeholder = sel.value === "opencode" ? "provider/model" : "Model (its default)";
+    choice.textContent = [(NAMES[sel.value] || "").replace(/ \(.*/, ""), model.value.split("/").pop()].filter(Boolean).join(" · ");
+    choice.title = `${choice.textContent}: change the agent, the model and other options`;
+    choice.hidden = !sel.value;
     // one that overtree or its own installer put in the home folder is not found by name in a terminal
     const path = (programs.find((p) => p.name === "opencode") || {}).path || "";
     const exe = /[\\/]\.opencode[\\/]/.test(path) ? path : "opencode";
     $("hint").textContent = sel.value === "opencode" ? `OpenCode works with an API key of any provider. Add it once in a terminal: ${exe} auth login` : "";
   }
   sel.onchange = () => (keep({ agent: sel.value }), paintChoice());
-  model.onchange = () => keep({ models: { ...saved.models, [sel.value]: model.value.trim() } });
+  model.onchange = () => (keep({ models: { ...saved.models, [sel.value]: model.value.trim() } }), paintChoice());
+  model.onkeydown = (e) => e.key === "Enter" && options(false);
 
   /** Looks which agents are installed; with none, says how to get one. */
   async function look() {

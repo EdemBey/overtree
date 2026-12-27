@@ -390,6 +390,9 @@ export async function openProject(p: Project) {
     say(String(e), true);
     return [];
   });
+  // Windows versions up to 0.1.5 stored `sub\main.tex`; a name the project really has is left alone
+  const slashed = (f: string) => (files.includes(f) ? f : f.replace(/\\/g, "/"));
+  for (const n of saved) if (n.main) n.main = slashed(n.main);
   const isHighlight = (n: Note | Highlight) => "kind" in n && n.kind === "highlight"; // an older notes.json has none
   setHighlights(saved.filter(isHighlight) as Highlight[]);
   setNotes(saved.filter((n) => !isHighlight(n)) as Note[]);
@@ -414,8 +417,8 @@ export async function openProject(p: Project) {
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
   buildTree(files);
   engineSel.value = localStorage.getItem(engineKey()) ?? "pdflatex";
-  const m = localStorage.getItem(mainKey());
-  const root = m && files.includes(m) ? m : (main ?? files.find((f) => f.endsWith(".tex")) ?? files[0]);
+  const m = slashed(localStorage.getItem(mainKey()) ?? "");
+  const root = files.includes(m) ? m : (main ?? files.find((f) => f.endsWith(".tex")) ?? files[0]);
   setMain(root);
   status("");
   $("app").hidden = true;

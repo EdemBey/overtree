@@ -7,13 +7,31 @@ body { display: flex; flex-direction: column; }
 #log .you { padding: var(--s2) var(--s3); border-radius: var(--radius-lg); background: var(--accent-soft); }
 #log .tool { color: var(--muted); font: 12px/1.5 var(--mono); }
 #log .error { color: var(--danger); }
-#ask { flex: none; padding: var(--s3); border-top: 1px solid var(--border); }
-#msg { display: block; box-sizing: border-box; width: 100%; padding: var(--s2); font: inherit; resize: vertical; }
-.row { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s2); }
-#model { flex: 1; min-width: 90px; }
-label { display: flex; gap: 6px; align-items: center; margin-top: var(--s2); }
-label input { height: auto; }
-#none { margin-top: var(--s2); }
-#none p, #hint { margin: 0; color: var(--muted); font-size: 12px; }
-#hint:not(:empty) { margin-top: var(--s2); }
-code { font: 12px var(--mono); overflow-wrap: anywhere; }
+#ask { position: relative; flex: none; padding: var(--s2) var(--s3) var(--s3); }
+/* one box: the message, and under it a quiet line of what is set */
+#box { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+#box:focus-within { border-color: var(--accent); }
+#msg { display: block; box-sizing: border-box; width: 100%; min-height: 52px; max-height: 40vh; padding: var(--s2) var(--s3); border: 0; background: none; outline: 0; font: inherit; resize: none; field-sizing: content; }
+#bar { display: flex; gap: 2px; align-items: center; padding: 0 6px 6px; }
+#bar > * { flex: none; height: 26px; padding: 0 6px; border-color: transparent; background: none; color: var(--muted); font-size: 12px; }
+/* the same small arrow on both, whatever the system draws on a select */
+#bar #mode, #bar #choice { -webkit-appearance: none; appearance: none; padding-right: 18px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23888' stroke-width='1.3'/%3E%3C/svg%3E") no-repeat right 6px center; }
+#bar > :hover { background-color: var(--tint); color: var(--fg); }
+#bar > :focus-visible { outline: 2px solid var(--accent); }
+#bar #choice { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bar #choice[aria-expanded="true"] { background-color: var(--tint); color: var(--fg); }
+#bar #new { width: 26px; margin-left: auto; padding: 0; font-size: 16px; }
+#bar #send, #bar #stop { width: 26px; padding: 0; border-radius: 50%; }
+#bar #new[hidden] ~ * { margin-left: auto; }
+#bar #send { background: var(--accent); color: #fff; font-size: 14px; }
+#bar #send:disabled { opacity: 0.4; }
+#bar #stop { background: var(--tint); color: var(--fg); font-size: 10px; }
+#options { position: absolute; right: var(--s3); bottom: calc(100% - var(--s2) + 4px); left: var(--s3); display: grid; gap: var(--s2); max-height: calc(100vh - 130px); padding: var(--s3); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 6px 24px #0000002e; }
+#options[hidden] { display: none; }
+#options label { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: var(--s2); align-items: center; color: var(--muted); }
+#options select:focus, #options input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+#options .check { display: flex; color: var(--fg); }
+#options .check input { height: auto; margin: 0; }
+.row { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s2) 0 var(--s3); }
+#none p, #hint { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#hint:empty { display: none; }
