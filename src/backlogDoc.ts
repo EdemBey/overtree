@@ -68,7 +68,6 @@ const TEMPLATE = [
   ...SECTIONS.flatMap((s) => [`## ${s.title}`, ""]),
 ].join("\n"); // ends after the blank line under the last heading
 
-const TITLE: Record<SectionKey, string> = Object.fromEntries(SECTIONS.map((s) => [s.key, s.title])) as Record<SectionKey, string>;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 let nextId = 1;

@@ -8,11 +8,13 @@ use std::{
     sync::Mutex,
 };
 
-/// What `backlog_read` answers: the file's text (empty when missing) and whether it exists yet.
+/// What `backlog_read` answers: the file's text (empty when missing), whether it exists yet, and the
+/// text the app last knew (from `backlog-last.md`, empty when never recorded) so the caller can diff.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct BacklogText {
     text: String,
     exists: bool,
+    last: String,
 }
 
 const HISTORY_MAX: usize = 1000;
@@ -32,12 +34,13 @@ fn last_file(path: &Path) -> PathBuf {
     dir_of(path).join("backlog-last.md")
 }
 
-/// Reads the backlog without creating anything; a missing file is `{text: "", exists: false}`.
+/// Reads the backlog without creating anything; a missing file is `{text: "", exists: false, last}`.
 #[tauri::command]
 pub fn backlog_read(path: PathBuf) -> Result<BacklogText, String> {
+    let last = fs::read_to_string(last_file(&path)).unwrap_or_default();
     match fs::read_to_string(backlog_file(&path)) {
-        Ok(text) => Ok(BacklogText { text, exists: true }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BacklogText { text: String::new(), exists: false }),
+        Ok(text) => Ok(BacklogText { text, exists: true, last }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BacklogText { text: String::new(), exists: false, last }),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -46,6 +49,7 @@ pub fn backlog_read(path: PathBuf) -> Result<BacklogText, String> {
 /// Creates `.overtree/` on the first write and keeps it out of git.
 #[tauri::command]
 pub fn backlog_write(path: PathBuf, text: String, base: String) -> Result<(), String> {
+    let _lock = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let file = backlog_file(&path);
     let now = match fs::read_to_string(&file) {
         Ok(s) => s,
@@ -111,7 +115,7 @@ mod tests {
     fn read_missing_creates_nothing() {
         let p = scratch("missing");
         let got = backlog_read(p.clone()).unwrap();
-        assert_eq!(got, BacklogText { text: String::new(), exists: false });
+        assert_eq!(got, BacklogText { text: String::new(), exists: false, last: String::new() });
         assert!(!p.join(".overtree").exists());
         let _ = fs::remove_dir_all(&p);
     }
@@ -122,7 +126,7 @@ mod tests {
         let text = "# Backlog\n\n## Goals\n- one\n";
         backlog_write(p.clone(), text.into(), String::new()).unwrap();
         let got = backlog_read(p.clone()).unwrap();
-        assert_eq!(got, BacklogText { text: text.into(), exists: true });
+        assert_eq!(got, BacklogText { text: text.into(), exists: true, last: String::new() });
         let exclude = fs::read_to_string(p.join(".git/info/exclude")).unwrap();
         assert!(exclude.lines().any(|l| l.trim() == "/.overtree/"));
 
@@ -159,6 +163,7 @@ mod tests {
             seed.push_str(&format!("{{\"time\":{i},\"who\":\"file\",\"changes\":[]}}\n"));
         }
         fs::write(history_file(&p), seed).unwrap();
+        fs::write(backlog_file(&p), "# Backlog\n\n## Goals\n- one\n").unwrap();
         let entry = json!({"time": 2000, "who": "you", "changes": [{"kind": "added", "section": "goals", "text": "x"}]});
         backlog_log(p.clone(), entry.clone(), "the new backlog".into()).unwrap();
         assert_eq!(fs::read_to_string(last_file(&p)).unwrap(), "the new backlog");
@@ -166,6 +171,9 @@ mod tests {
         assert_eq!(got.len(), 1000);
         assert_eq!(got[0]["time"], json!(5));
         assert_eq!(got[999], entry);
+        assert_eq!(backlog_read(p.clone()).unwrap().last, "the new backlog");
+        // a later read keeps the file's text and its last-known text apart
+        assert_eq!(backlog_read(p.clone()).unwrap().text, "# Backlog\n\n## Goals\n- one\n");
 
         // a broken line in the file is skipped, not fatal
         let mut raw = fs::read_to_string(history_file(&p)).unwrap();
