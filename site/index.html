@@ -122,6 +122,7 @@
   .term code { flex: 1; min-width: 0; font: 13px/1.5 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; overflow-wrap: break-word; padding: 6px 0; } /* the whole command always shows: wrapped at its spaces, mid-word only on a narrow phone */
   .term code::before { content: "$ "; color: #b4bdf0; }
   .term code.ps::before { content: "PS> "; }
+  .term + p { margin-top: 18px; }
   .nowrap { white-space: nowrap; }
   .copy { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgb(255 255 255 / .08); color: inherit; cursor: pointer; display: grid; place-items: center; }
   .copy:hover { background: rgb(255 255 255 / .16); }
@@ -281,6 +282,8 @@
             <h3><svg><use href="#i-term"/></svg>Terminal</h3>
             <p>Picks the right build for your Mac and puts it in Applications. No Gatekeeper prompt.</p>
             <div class="term"><div class="bar"><i></i><i></i><i></i></div><div class="line"><code>curl -fsSL https://edembey.github.io/overtree/install.sh <span class="nowrap">| sh</span></code><button class="copy" aria-label="Copy command"><svg><use href="#i-copy"/></svg></button></div></div>
+            <p>Or with <a href="https://brew.sh">Homebrew</a>. The first start then needs <b>Open Anyway</b>, as with the .dmg.</p>
+            <div class="term"><div class="bar"><i></i><i></i><i></i></div><div class="line"><code>brew install --cask <span class="nowrap">edembey/overtree/overtree</span></code><button class="copy" aria-label="Copy Homebrew command"><svg><use href="#i-copy"/></svg></button></div></div>
             <ul class="notes">
               <li><svg><use href="#i-info"/></svg><span>Needs git and <a href="https://www.tug.org/mactex/">MacTeX</a> (latexmk and synctex on the PATH). TeX runs in a sandbox on macOS.</span></li>
               <li><svg><use href="#i-info"/></svg><span><a href="https://edembey.github.io/overtree/install.sh">Read the script</a> before you run it.</span></li>
@@ -325,6 +328,8 @@
             <h3><svg><use href="#i-term"/></svg>Terminal</h3>
             <p>Uses apt or dnf when there is one, the AppImage in <code>~/.local/bin</code> otherwise.</p>
             <div class="term"><div class="bar"><i></i><i></i><i></i></div><div class="line"><code>curl -fsSL https://edembey.github.io/overtree/install.sh <span class="nowrap">| sh</span></code><button class="copy" aria-label="Copy command"><svg><use href="#i-copy"/></svg></button></div></div>
+            <p>Or with <a href="https://brew.sh">Homebrew</a>.</p>
+            <div class="term"><div class="bar"><i></i><i></i><i></i></div><div class="line"><code>brew install --cask <span class="nowrap">edembey/overtree/overtree</span></code><button class="copy" aria-label="Copy Homebrew command"><svg><use href="#i-copy"/></svg></button></div></div>
             <ul class="notes">
               <li><svg><use href="#i-info"/></svg><span>Needs git and TeX Live with latexmk. Ubuntu: <code>sudo apt install latexmk texlive-latex-extra</code>; Fedora: <code>sudo dnf install texlive-latexmk texlive-scheme-medium</code>; Arch: <code>sudo pacman -S texlive-latexextra texlive-binextra</code>.</span></li>
               <li><svg><use href="#i-info"/></svg><span>The AppImage needs FUSE 2 (Arch: <code>sudo pacman -S fuse2</code>), or start it with <code>APPIMAGE_EXTRACT_AND_RUN=1</code>.</span></li>
