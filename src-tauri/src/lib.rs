@@ -8,6 +8,7 @@ use std::{
 };
 
 mod agent;
+mod backlog;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Project {
@@ -3145,7 +3146,11 @@ pub fn run() {
             agent::agent_list,
             agent::agent_run,
             agent::agent_snapshot,
-            agent::agent_stop
+            agent::agent_stop,
+            backlog::backlog_read,
+            backlog::backlog_write,
+            backlog::backlog_history,
+            backlog::backlog_log
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
