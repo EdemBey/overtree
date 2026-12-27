@@ -14,10 +14,11 @@ import type { Build, Highlight, Note, Project, TexError } from "./types";
 import { $, dark, el, fail, oops, say, status } from "./util";
 import { home, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
-import { closeFinds, renderPdf } from "./pdf";
-import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf } from "./preview";
+import { closeFinds, pdfDocs, renderPdf } from "./pdf";
+import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
+import { agentMarks, lastEdited, paintAgent } from "./agent";
 import { vim, Vim } from "@replit/codemirror-vim";
 
 // ---- editor + compile ----
@@ -380,6 +381,7 @@ export async function openProject(p: Project) {
   pdfRun++;
   $("pdf").replaceChildren();
   $("pdf").dataset.empty = NO_PDF;
+  $("agentmarks").hidden = true;
   setPreviewPdf(null);
   setPreviewMain(null);
   setNotesBroken(false);
@@ -407,6 +409,7 @@ export async function openProject(p: Project) {
   setRetryAt(0);
   setConflictFiles(new Set()); // another project's stopped merge does not pause this one's auto-sync
   armAuto();
+  paintAgent();
   texFiles = files;
   index = null;
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
@@ -429,6 +432,29 @@ export function buildWork(args: { path: string; main: string | null; engine: str
   const b = workBuilt.then(() => invoke<Build>("compile", args));
   workBuilt = b.catch(() => {});
   return b;
+}
+
+/** Shows the agent's edits without waiting for the whole document: TeX stops after the last page that has one, and the
+ * pages after it stay as they were, until `compile` builds them all. False where that does not pay or work. */
+export async function compileEdited(p: Project) {
+  const main = localStorage.getItem(mainKey())!;
+  const pages = pdfDocs.get($("pdf"))?.recs.length ?? 0;
+  if (!previewPdf || previewMain !== main) return false;
+  const last = (await lastEdited(p, previewPdf)) + 1; // one more: the edit may have pushed its text over a page's end
+  if (last === 1 || last > pages * 0.7) return false;
+  const t = performance.now();
+  const b = workBuilt.then(() => invoke<string | null>("compile_pages", { path: p.path, main, engine: engineSel.value, pages: last })); // in turn with the builds: it reads their files
+  workBuilt = b.catch(() => {});
+  const pdf = await b;
+  if (!pdf || !isOpen(p)) return !isOpen(p);
+  const r = ++pdfRun;
+  const marks = await agentMarks(p, pdf);
+  await renderPdf(() => r === pdfRun, $("pdf"), pdf, marks.deco, last);
+  if (r !== pdfRun) return true;
+  marks.shown();
+  drawNotes();
+  status(`The agent is working · pages 1 to ${last} are new (${((performance.now() - t) / 1000).toFixed(1)}s), the rest follow when it is done`);
+  return true;
 }
 
 /** `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
@@ -455,8 +481,10 @@ export async function compile(full = false, after = "") {
     // WebKit won't draw a PDF inside a frame, so the preview uses pdf.js like Compare
     const r = ++pdfRun;
     if (b.pdf) {
-      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf);
+      const marks = await agentMarks(p, b.pdf);
+      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf, marks.deco);
       if (r === pdfRun) {
+        marks.shown();
         setPreviewPdf(b.pdf);
         setPreviewMain(main);
         drawNotes();
@@ -510,7 +538,7 @@ window.addEventListener(
   (e) => {
     const key = e.code === "KeyS" ? "s" : e.key; // .code, because a non-Latin layout reports another .key for S
     if ($("work").hidden || !(e.metaKey || e.ctrlKey) || (key !== "Enter" && key !== "s")) return;
-    if (key === "Enter" && (e.target as HTMLElement).closest?.(".notepop, #commitform")) return; // ⌘↵ there means "done"
+    if (key === "Enter" && (e.target as HTMLElement).closest?.(".notepop, #commitform, #agentform")) return; // ⌘↵ there means "done"
     e.preventDefault();
     e.stopPropagation();
     if (key === "s") save().then(() => status(`Saved ${file}`), fail);

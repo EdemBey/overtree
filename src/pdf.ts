@@ -23,7 +23,7 @@ export function glyph(family: string, ch: string) {
 }
 /** One page of a drawn PDF: `w`×`h` points at scale 1, `scale` pixels per point now, `shown` the scale its canvas was drawn at. */
 type PageRec = { div: HTMLElement; page: pdfjs.PDFPageProxy; w: number; h: number; scale: number; shown: number; ver: number; task?: ReturnType<pdfjs.PDFPageProxy["render"]>; later?: ReturnType<NonNullable<Deco>>; first: boolean };
-export const pdfDocs = new Map<HTMLElement, { task: ReturnType<typeof pdfjs.getDocument>; doc: pdfjs.PDFDocumentProxy; io: IntersectionObserver; zoom: number; recs: PageRec[] }>();
+export const pdfDocs = new Map<HTMLElement, { tasks: ReturnType<typeof pdfjs.getDocument>[]; doc: pdfjs.PDFDocumentProxy; io: IntersectionObserver; zoom: number; recs: PageRec[] }>();
 const zooms = new Map<HTMLElement, number>(); // per PDF column, 1 = fit the column's width
 /** Adds to a page (number, its element) what is known before it is drawn; may return what to add once it is
  * drawn. Positions are in points times the page's `--s` (see `at`), so a zoom moves them with no redrawing. */
@@ -42,15 +42,17 @@ function fitPage(r: PageRec, scale: number) {
 
 /** Lays out every page of `pdf` in `col` at once as sized placeholders, with `deco`'s marks on
  * them, and draws a page only when it scrolls near the view: a 175-page thesis shows up as fast
- * as a 2-page note. */
-export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: string, deco?: Deco) {
+ * as a 2-page note. With `first`, only that many pages come from `pdf`, and the pages after them stay the ones on
+ * screen. */
+// shortcut: until the whole document is drawn again, a find in such a PDF looks only at `pdf`
+export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: string, deco?: Deco, first = Infinity) {
   const data = await invoke<ArrayBuffer>("read_pdf", { path: project!.path, pdf });
   const task = pdfjs.getDocument({ data: new Uint8Array(data) });
   const doc = await task.promise;
   const recs: PageRec[] = [];
   const zoom = zooms.get(col) ?? 1;
   const width = Math.max(col.clientWidth - 16, 300) * zoom; // a hidden column has no width yet
-  for (let i = 1; i <= doc.numPages; i++) {
+  for (let i = 1; i <= Math.min(doc.numPages, first); i++) {
     const page = await doc.getPage(i);
     const vp = page.getViewport({ scale: 1 });
     const div = document.createElement("div");
@@ -63,6 +65,9 @@ export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: s
   }
   if (!current()) return void (zoomAnchor.delete(col), task.destroy()); // the place kept for this drawing is not the next one's
   const old = pdfDocs.get(col);
+  const rest = recs.length === first ? (old?.recs.slice(first) ?? []) : []; // a document that ended before that is all there
+  rest.forEach((r) => fitPage(r, width / r.w));
+  recs.push(...rest);
   const [top, left] = [col.scrollTop, col.scrollLeft];
   const wrap = document.createElement("div");
   wrap.className = "pages"; // one box to scale during a zoom gesture
@@ -70,7 +75,8 @@ export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: s
   col.replaceChildren(wrap);
   // keep the reader's place: where the anchor says, after a recompile the same scroll offset
   if (!keepAnchor(col)) [col.scrollTop, col.scrollLeft] = [top, left];
-  if (old) (old.io.disconnect(), old.task.destroy()); // its drawn canvases are gone with the old pages
+  if (old) old.io.disconnect();
+  if (!rest.length) old?.tasks.forEach((t) => t.destroy()); // its drawn canvases are gone with the old pages
   const byDiv = new Map(recs.map((r) => [r.div as Element, r]));
   const io = new IntersectionObserver(
     (entries) => {
@@ -85,7 +91,7 @@ export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: s
     { root: col, rootMargin: "1500px 0px" },
   );
   recs.forEach((r) => io.observe(r.div));
-  pdfDocs.set(col, { task, doc, io, zoom, recs });
+  pdfDocs.set(col, { tasks: [task, ...(rest.length ? old!.tasks : [])], doc, io, zoom, recs });
   findRefresh(col);
 }
 

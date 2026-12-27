@@ -7,6 +7,7 @@ use std::{
     process::Command,
 };
 
+mod agent;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Project {
@@ -2111,10 +2112,11 @@ async fn latexmk(project: PathBuf, src: PathBuf, outdir: PathBuf, flag: &'static
     tex_run(project, src, outdir, None, flag, keep, keep_failed).await
 }
 
-/// With `single` (an engine name) runs that engine once instead of latexmk's full cycle:
-/// one pass is several times faster, but references, the TOC and the bibliography may lag
+/// With `single` (an engine and the TeX code it runs before the document) runs that engine once instead of
+/// latexmk's full cycle: one pass is several times faster, but references, the TOC and the bibliography may lag
 /// one build behind.
-async fn tex_run(project: PathBuf, src: PathBuf, outdir: PathBuf, single: Option<&'static str>, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
+async fn tex_run(project: PathBuf, src: PathBuf, outdir: PathBuf, single: Option<(&'static str, String)>, flag: &'static str, keep: Option<PathBuf>, keep_failed: bool) -> Result<Build, String> {
+    let program = single.as_ref().map_or("latexmk", |s| s.0);
     let stem = src.file_stem().ok_or("no file name")?.to_string_lossy().into_owned();
     let dir = src.parent().unwrap().to_path_buf();
     // TeX records the main file under this name in the SyncTeX file, wherever the project sits later
@@ -2129,27 +2131,27 @@ async fn tex_run(project: PathBuf, src: PathBuf, outdir: PathBuf, single: Option
                 let _ = fs::create_dir_all(od.join(d));
             }
         }
-        let mut c = match single {
-            Some(engine) => {
-                let mut c = tex_cmd(engine, &project, &od);
+        let mut c = tex_cmd(program, &project, &od);
+        c.args(["-interaction=nonstopmode", "-synctex=1", "-file-line-error"]);
+        match single {
+            Some((_, first)) => {
                 c.arg(format!("-output-directory={}", od.display()));
-                c
+                if first.is_empty() || !plain_name(&file) {
+                    c.arg(&file)
+                } else {
+                    c.arg(format!("-jobname={}", file.trim_start_matches("./").trim_end_matches(".tex"))).arg(format!("{first}\\input{{{file}}}"))
+                }
             }
-            None => {
-                let mut c = tex_cmd("latexmk", &project, &od);
-                c.args([flag, "-norc"]).arg(format!("-outdir={}", od.display())); // -norc: never run a latexmkrc from the project
-                c
-            }
+            None => c.args([flag, "-norc"]).arg(format!("-outdir={}", od.display())).arg(&file), // -norc: never run a latexmkrc from the project
         };
-        c.args(["-interaction=nonstopmode", "-synctex=1", "-file-line-error"])
-            .arg(&file)
+        c
             .current_dir(&dir)
             .env("max_print_line", "10000"); // stop TeX wrapping log lines mid-path
         run_limited(c, TEX_LIMIT)
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| format!("cannot run {}: {e}", single.unwrap_or("latexmk")))?;
+    .map_err(|e| format!("cannot run {program}: {e}"))?;
     if killed {
         return Err("TeX ran for more than 10 minutes".into());
     }
@@ -2285,6 +2287,55 @@ fn cached(k: &Path, main: &str) -> Option<Build> {
     k.exists().then(|| Build { pdf: Some(k.to_path_buf()), errors, cached: true, log: String::new(), quick: false })
 }
 
+/// An engine that can make a quick pass, with the TeX code that makes it quicker: the PDF is not compressed (up to
+/// a quarter of a pass that has pictures; the full build's PDF is).
+fn quick_engine(engine: &str) -> Option<(&'static str, String)> {
+    match engine {
+        "pdflatex" => Some(("pdflatex", r"\pdfcompresslevel=0 \pdfobjcompresslevel=0 ".into())),
+        "xelatex" => Some(("xelatex", String::new())),
+        "lualatex" => Some(("lualatex", r"\directlua{pdf.setcompresslevel(0) pdf.setobjcompresslevel(0)}".into())),
+        _ => None,
+    }
+}
+
+/// Whether TeX code can name the file: none of the characters that mean something else there.
+fn plain_name(file: &str) -> bool {
+    !file.contains(['%', '#', '\\', '{', '}', '$', '&', '^', '~', '"'])
+}
+
+fn copy_build(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for e in fs::read_dir(from)?.flatten() {
+        let (p, q) = (e.path(), to.join(e.file_name()));
+        if e.file_type()?.is_dir() {
+            copy_build(&p, &q)?;
+        } else if !p.extension().is_some_and(|x| ["pdf", "gz", "log", "json", "xdv"].iter().any(|e| x == *e)) {
+            fs::copy(p, q)?;
+        }
+    }
+    Ok(())
+}
+
+/// The document's first `pages` pages as they are now, or none if there is no build to start from: TeX sets a document
+/// from its beginning, so an edit on page 8 of 175 needs no more than that. References come from the last build's
+/// files, copied to a folder of their own: a pass cut short would leave them cut short. The page after the last one
+/// asked for may be there too, unfinished.
+#[tauri::command]
+async fn compile_pages(path: PathBuf, main: String, engine: String, pages: u32) -> Result<Option<PathBuf>, String> {
+    let src = inside(&path, &main)?;
+    let cache = prepare_cache(&path)?;
+    let (build, live) = (cache.join("build"), cache.join("live"));
+    let stem = Path::new(&main).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let Some((program, first)) = quick_engine(&engine).filter(|_| plain_name(&main) && build.join(format!("{stem}.aux")).exists()) else { return Ok(None) };
+    let pdf = live.join(format!("{stem}.pdf"));
+    let _ = fs::remove_file(&pdf); // the last one's is not this one's
+    copy_build(&build, &live).map_err(|e| e.to_string())?;
+    // after the page is out, `\enddocument`: packages write what their pages need there (TikZ its transparency)
+    let stop = format!(r"\newcount\otlast\otlast={pages} \def\otstop{{\global\otlast=\maxdimen\enddocument}}\AddToHook{{begindocument/end}}{{\output\expandafter{{\the\output\ifnum\ReadonlyShipoutCounter<\otlast\else\aftergroup\otstop\fi}}}}");
+    tex_run(path, src, live, Some((program, stop + &first)), "", None, false).await?;
+    Ok(Some(pdf).filter(|p| p.exists()))
+}
+
 /// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept in `builds/`
 /// (see `commit_pdf`) and reused next time without running TeX.
 #[tauri::command]
@@ -2313,18 +2364,14 @@ async fn compile(path: PathBuf, main: String, engine: String, fast: bool) -> Res
         }
     }
     // a quick pass needs an earlier full build's .aux (refs, TOC); LaTeX→DVI has no quick pass
-    let single = match engine.as_str() {
-        "pdflatex" => Some("pdflatex"),
-        "xelatex" => Some("xelatex"),
-        "lualatex" => Some("lualatex"),
-        _ => None,
-    }
+    let single = quick_engine(&engine)
     .filter(|_| fast && cache.join("build").join(format!("{stem}.aux")).exists());
     // a quick pass may be incomplete, so it never becomes the cached PDF of a commit
     let keep = if single.is_some() { None } else { keep };
     let kept = keep.clone();
+    let quick = single.is_some();
     let mut b = tex_run(path.clone(), src, cache.join("build"), single, flag, keep, false).await?;
-    b.quick = single.is_some();
+    b.quick = quick;
     under_main(&mut b.errors, &main);
     // typing during the build: the PDF may hold text the commit does not have, so it is not the commit's PDF
     let unchanged = fingerprint().await? == fp;
@@ -3057,6 +3104,7 @@ pub fn run() {
             search_project,
             write_file,
             compile,
+            compile_pages,
             build_version,
             list_commits,
             diff_tex,
@@ -3093,10 +3141,19 @@ pub fn run() {
             open_release,
             open_token_page,
             overleaf_versions,
-            overleaf_version_commit
+            overleaf_version_commit,
+            agent::agent_list,
+            agent::agent_run,
+            agent::agent_snapshot,
+            agent::agent_stop
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_, e| {
+            if let tauri::RunEvent::Exit = e {
+                agent::kill_on_exit();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -3329,6 +3386,35 @@ mod tests {
             assert!(clean.cached, "{main}");
             assert_eq!(clean.errors.first().map(|e| (e.file.as_str(), e.line)), Some((main, 4)), "{main} on the clean tree");
             assert_eq!(build(main).errors.len(), 1, "{main} built again");
+        }
+    }
+
+    /// The first pages alone are the full build's, and the full build's files stay as they were.
+    #[test]
+    fn first_pages_alone() {
+        if !have_latexmk() {
+            return;
+        }
+        for engine in ["pdflatex", "xelatex", "lualatex"] {
+            let d = Tmp::new(&format!("pages-{engine}"));
+            let d = &d.0;
+            let doc = |word: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{word} \\ref{{z}}\n{}\\label{{z}}\n\\end{{document}}\n", "\\newpage x\n\n".repeat(30));
+            fs::write(d.join("a main.tex"), doc("one")).unwrap();
+            let pages = |n| tauri::async_runtime::block_on(compile_pages(d.clone(), "a main.tex".into(), engine.into(), n)).unwrap();
+            assert_eq!(pages(3), None, "{engine}: nothing to start from");
+            tauri::async_runtime::block_on(compile(d.clone(), "a main.tex".into(), engine.into(), false)).unwrap();
+            let aux = fs::read_to_string(d.join(".cache/build/a main.aux")).unwrap();
+            fs::write(d.join("a main.tex"), doc("two")).unwrap();
+            let pdf = pages(3).expect(engine);
+            let log = fs::read_to_string(pdf.with_extension("log")).unwrap();
+            assert!(log.contains("(3 pages") && !log.contains("undefined"), "{engine}: {log}");
+            assert_eq!(fs::read_to_string(d.join(".cache/build/a main.aux")).unwrap(), aux);
+            // the quick pass finds its way to the source as the full build does
+            let quick = tauri::async_runtime::block_on(compile(d.clone(), "a main.tex".into(), engine.into(), true)).unwrap();
+            assert!(quick.quick && quick.errors.is_empty(), "{engine}: {}", quick.log);
+            for p in [pdf, quick.pdf.unwrap()] {
+                assert!(!tauri::async_runtime::block_on(synctex_boxes(d.clone(), p, "a main.tex".into(), vec![3])).unwrap().is_empty(), "{engine}");
+            }
         }
     }
 

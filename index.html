@@ -82,6 +82,7 @@
           <button id="runcmp" class="primary spin cmp-only" title="Compare the two versions again. An Overleaf version is fetched only when you press this.">Compare <kbd>⌘↵</kbd></button>
         </div>
         <div class="group">
+          <button id="agentbtn" class="edit-only" aria-pressed="false" title="Ask an agent installed on this computer (Claude Code, Codex, Antigravity or OpenCode) to work on this project">Agent</button>
           <button id="cmpbtn" title="See what changed between two versions, in the source and in the PDF">Compare</button>
         </div>
       </div>
@@ -118,6 +119,7 @@
         <div class="pane" id="pdfpane">
           <h3 class="panehead">
             <span class="ptitle">PDF</span><i class="sp"></i>
+            <span id="agentmarks" hidden><button id="agentnext" class="quiet" title="What the text says differently since the agent started is marked green (rest the pointer on a bar to see what was there). Click: go to the next edit."></button><button id="agentseen" class="x" aria-label="Hide the marks" title="Hide the marks. The edits stay.">×</button></span>
             <button id="hlmenu" class="quiet" aria-pressed="false" title="Your highlights and notes in this project">Highlights <b id="hlcount" hidden></b></button>
           </h3>
           <div id="hlpanel" hidden>
@@ -129,6 +131,23 @@
             <ul id="hllist"></ul>
           </div>
           <div id="pdf" class="pdfcol" role="region" aria-label="PDF preview" data-empty="No PDF yet. Press Compile (⌘↵) to build it. Then double-click a word in the PDF, or ⌘-click it, to open that place in the source. Select text to highlight it or leave a note."></div>
+        </div>
+        <div class="pane" id="agentpane" hidden>
+          <h3 class="panehead">
+            <span class="ptitle">Agent</span><i class="sp"></i>
+            <button id="agentnew" class="quiet" title="Forget this conversation and start another">New chat</button>
+          </h3>
+          <div id="agentlog" role="log" aria-label="Conversation with the agent" data-empty="Ask for a change in this project. The agent edits the files here; nothing is published until you Sync, and Compare shows what it changed. It gets no shell (Codex runs commands in a sandbox of its own), and it sends what it reads to its provider."></div>
+          <form id="agentform">
+            <textarea id="agentmsg" rows="3" placeholder="What should be done? (Enter sends, ⇧Enter starts a line)" aria-label="Message to the agent" required></textarea>
+            <div class="row">
+              <select id="agentsel" aria-label="Agent"></select>
+              <input id="agentmodel" aria-label="Model" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" />
+              <button id="agentsend" class="primary">Send</button>
+              <button id="agentstop" type="button" hidden>Stop</button>
+            </div>
+            <p id="agenthint" class="muted"></p>
+          </form>
         </div>
       </div>
 

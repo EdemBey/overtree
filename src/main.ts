@@ -9,5 +9,6 @@ import "./preview";
 import "./sync";
 import "./layout";
 import "./account";
+import "./agent";
 
 refresh().then(checkAll).catch(oops);
