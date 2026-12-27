@@ -10,5 +10,6 @@ import "./sync";
 import "./layout";
 import "./account";
 import "./agent";
+import "./backlog";
 
 refresh().then(checkAll).catch(oops);
