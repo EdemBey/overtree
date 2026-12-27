@@ -20,6 +20,9 @@ a{color:var(--accent-fg)}`;
  * piece of the plugin's page that the host wrote. Calls wait for the host's port (the handshake), then go over it. */
 const BOOT = `(function(){
 "use strict";
+// WebRTC is the one way out that a page policy does not close (Chromium: Windows); WebKit's frames have none.
+// shortcut: a hostile plugin can find it again in a frame of its own; use a browser switch when WebView2 has one
+["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"].forEach(function(n){ try { Object.defineProperty(window, n, { value: undefined }); } catch (e) {} });
 var port, next = 0, pending = {}, lines = {}, queue = [], last = {}, subs = { project: [], theme: [] };
 function theme(v){ document.getElementById("ot-theme").textContent = v; }
 function send(m){ if (port) port.postMessage(m); else queue.push(m); }
@@ -68,6 +71,9 @@ var api = {
   },
   run: function(program, args, opts, onLine){ return call("run", [program, args || [], opts || {}], onLine); },
   stop: function(){ return call("stop", []); },
+  programs: function(){ return call("programs", []); },
+  install: function(program){ return call("install", [program]); },
+  compare: function(){ return call("compare", []); },
   editor: { open: function(rel, line){ return call("editor.open", [rel, line]); } },
   status: function(text, error){ return call("status", [String(text), !!error]); },
   storage: {

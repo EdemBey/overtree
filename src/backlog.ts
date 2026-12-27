@@ -1,7 +1,7 @@
 // The Backlog window: one short page per project that a person reads at a glance and coding agents
 // keep current. The file stays plain Markdown (.overtree/backlog.md); this module only edits it.
 import { invoke } from "@tauri-apps/api/core";
-import { agentBusy } from "./agent";
+import { agentBusy } from "./edits";
 import { project } from "./editor";
 import { popup } from "./home";
 import type { Project } from "./types";

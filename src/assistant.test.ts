@@ -1,8 +1,40 @@
+// The pure half of plugins/assistant/main.js: how each agent is started, and what its output says.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readLine, type AgentId } from "./agentEvents.ts";
+import { readFileSync } from "node:fs";
 
-const read = (a: AgentId, ...lines: object[]) => lines.flatMap((l) => readLine(a, JSON.stringify(l), "/p"));
+type Agent = "claude" | "codex" | "agy" | "opencode";
+const code = readFileSync(new URL("../plugins/assistant/main.js", import.meta.url), "utf8");
+const { invocation, readLine, promptFor } = new Function(`${code}\nreturn { invocation, readLine, promptFor };`)();
+const manifest = JSON.parse(readFileSync(new URL("../plugins/assistant/plugin.json", import.meta.url), "utf8"));
+const AGENTS: Agent[] = ["claude", "codex", "agy", "opencode"];
+
+test("a message is never an argument", () => {
+  for (const a of AGENTS) {
+    const { args, stdin, env } = invocation(a, false, "m1", "s1", '--help "me"');
+    assert.ok(!args.some((x: string) => x.includes("--help")), a);
+    assert.ok(stdin.includes("--help") && args.includes("m1") && args.includes("s1"), a);
+    assert.throws(() => invocation(a, false, "--yolo", "", "x"));
+    assert.throws(() => invocation(a, false, "", "-x", "x"));
+    assert.ok(manifest.permissions.includes(`run:${a}`) && Object.keys(env).every((k) => manifest.env.includes(k)), a);
+  }
+  assert.deepEqual(invocation("codex", false, "", "s1", "x").args.slice(-3), ["resume", "s1", "-"]);
+});
+test("a plan has nothing to write with", () => {
+  const args = (a: Agent, plan: boolean) => invocation(a, plan, "", "", "x").args.join(" ");
+  assert.ok(args("claude", true).includes("--tools=Read,Glob,Grep") && !args("claude", true).includes("Edit,"));
+  assert.ok(args("codex", true).includes("--sandbox read-only") && args("agy", true).includes("write_file(*)"));
+  const rules = (plan: boolean) => JSON.parse(invocation("opencode", plan, "", "", "x").env.OPENCODE_CONFIG_CONTENT).permission;
+  assert.deepEqual([rules(true).edit, rules(true).write, rules(true)["*"], rules(false).edit["*"], rules(false).edit[".git/**"]], ["deny", "deny", "deny", "allow", "deny"]);
+  for (const plan of [true, false]) assert.deepEqual([rules(plan).bash, rules(plan).webfetch, rules(plan).external_directory], ["deny", "deny", "deny"]);
+});
+test("the agent is told of the backlog, and to keep it only when it may write", () => {
+  const p = { file: "a.tex", fromLine: 3, toLine: 5 };
+  assert.match(promptFor(false, "Do it", p), /backlog\.md[\s\S]*Before you finish[\s\S]*Do it[\s\S]*line 3 to 5/);
+  assert.doesNotMatch(promptFor(true, "Do it", { file: null }), /Before you finish|In the editor/);
+});
+
+const read = (a: Agent, ...lines: object[]) => lines.flatMap((l) => readLine(a, JSON.stringify(l), "/p"));
 
 // lines as the CLIs print them (Claude Code 2.1, OpenCode 2.5), cut to the fields that are read
 test("claude", () => {

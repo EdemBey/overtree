@@ -4,8 +4,8 @@
 //! The plugin's code never runs here: `src/pluginHost.ts` puts it in a sandboxed frame. What this module does is what
 //! the page cannot be trusted with: it fetches and checks the files of the registry, keeps what the user has allowed,
 //! and checks every call that touches the project or starts a program against that, a second time after the page.
-use crate::agent::{agent_path, agent_stop, find, run_lines};
-use crate::{cmd, config_path, load_config, save_atomic, write_file};
+use crate::programs::{agent_path, can_install_opencode, find, guard, home, install_opencode, on_nixos, run_lines, stop_run, OPENCODE_NIX};
+use crate::{cmd, config_path, inputs_hash, load_config, save_atomic, write_file};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -31,7 +31,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 fn lock() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
-/// The plugin whose program runs now. Only it can stop it: the one run there can be is shared with the agent pane.
+/// The plugin whose program runs now. Only it can stop it: there is one run at a time in all of overtree.
 static RUNNER: Mutex<Option<String>> = Mutex::new(None);
 
 // ---- manifest ----
@@ -565,6 +565,7 @@ fn prepare(base: &Path, id: &str, project: &Path, program: &str, args: &[String]
     let exe = find(program, &path).ok_or_else(|| format!("{program} is not installed (or not on the PATH)"))?;
     let mut c = cmd(exe.to_str().ok_or("bad path")?);
     c.args(args).current_dir(project).env("PATH", path).envs(env);
+    guard(program, project, &mut c)?; // after the plugin's own settings: these stand
     Ok(c)
 }
 fn st_granted(base: &Path, id: &str, cap: &str) -> bool {
@@ -577,6 +578,20 @@ pub struct RunResult {
     code: i32,
     stderr: String,
     stopped: bool,
+    /// For a run that edits: whether the project's files are not what they were before it (the user's typing meanwhile counts too).
+    changed: bool,
+}
+
+/// One of the programs a plugin may start, as it is on this computer.
+#[derive(Serialize)]
+pub struct Program {
+    name: String,
+    /// Where it is; none if it is not installed.
+    path: Option<String>,
+    /// overtree can install it (`plugin_install_program`).
+    installable: bool,
+    /// What the user can type to install it, where overtree cannot.
+    command: Option<&'static str>,
 }
 
 // ---- storage ----
@@ -685,15 +700,19 @@ pub fn plugin_write(id: String, path: PathBuf, rel: String, text: String) -> Res
     write_text(&path, &rel, text)
 }
 
-/// Starts `program` in the project's folder, giving each line it prints to `on_line`.
+/// Starts `program` in the project's folder, giving each line it prints to `on_line`. `edits`: it is there to change the
+/// project's files, and the answer says whether it did.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn plugin_run(id: String, path: PathBuf, program: String, args: Vec<String>, stdin: String, env: BTreeMap<String, String>, on_line: tauri::ipc::Channel<String>) -> Result<RunResult, String> {
+pub async fn plugin_run(id: String, path: PathBuf, program: String, args: Vec<String>, stdin: String, env: BTreeMap<String, String>, edits: bool, on_line: tauri::ipc::Channel<String>) -> Result<RunResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let base = base()?;
         known_project(&path)?;
         if stdin.len() > 4 << 20 {
             return Err("too much input".into());
+        }
+        if edits {
+            authorize(&base, &id, "project:write")?;
         }
         let c = prepare(&base, &id, &path, &program, &args, &env)?;
         {
@@ -703,24 +722,55 @@ pub async fn plugin_run(id: String, path: PathBuf, program: String, args: Vec<St
             }
             *now = Some(id);
         }
+        let before = edits.then(|| inputs_hash(&path, ""));
         let end = run_lines(c, stdin, |l| drop(on_line.send(l)));
         *RUNNER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let changed = before.is_some_and(|b| b != inputs_hash(&path, ""));
         Ok(match end {
-            Ok(()) => RunResult { code: 0, stderr: String::new(), stopped: false },
-            Err(e) if e == "Stopped" => RunResult { code: 1, stderr: String::new(), stopped: true },
-            Err(e) => RunResult { code: 1, stderr: e, stopped: false },
+            Ok(()) => RunResult { code: 0, stderr: String::new(), stopped: false, changed },
+            Err(e) if e == "Stopped" => RunResult { code: 1, stderr: String::new(), stopped: true, changed },
+            Err(e) => RunResult { code: 1, stderr: e, stopped: false, changed },
         })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Ends the program this plugin started; another plugin's (or the agent's) is not its to end.
+/// Ends the program this plugin started; another plugin's is not its to end.
 #[tauri::command]
 pub fn plugin_stop(id: String) {
     if RUNNER.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(id.as_str()) {
-        agent_stop();
+        stop_run();
     }
+}
+
+/// The programs this plugin was allowed to start, and which are here.
+#[tauri::command]
+pub fn plugin_programs(id: String) -> Result<Vec<Program>, String> {
+    let base = base()?;
+    let m = read_manifest(&dir_of(&base, &load_state(&base), &id)?)?;
+    let path = agent_path();
+    let names = m.permissions.iter().filter(|p| authorize(&base, &id, p).is_ok()).filter_map(|p| p.strip_prefix("run:"));
+    Ok(names
+        .map(|n| {
+            let (at, opencode) = (find(n, &path).map(|p| p.display().to_string()), n == "opencode");
+            Program { name: n.into(), installable: at.is_none() && opencode && can_install_opencode(), command: (at.is_none() && opencode && on_nixos()).then_some(OPENCODE_NIX), path: at }
+        })
+        .collect())
+}
+
+/// Installs a program the plugin may start; the page has asked the user. Returns where it is.
+#[tauri::command]
+pub async fn plugin_install_program(id: String, program: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        authorize(&base()?, &id, &format!("run:{program}"))?;
+        match program.as_str() {
+            "opencode" => install_opencode(&home().ok_or("no home folder")?).map(|p| p.display().to_string()),
+            _ => Err(format!("overtree cannot install {program}")),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

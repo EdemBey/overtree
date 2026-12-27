@@ -38,7 +38,7 @@ export const ordered = (caps: string[]) => {
 export function describe(cap: string): string {
   if (cap === "project:read") return "Read the files of the project you have open";
   if (cap === "project:write") return "Change the files of the project you have open";
-  if (cap.startsWith("run:")) return `Start the program “${cap.slice(4)}” on this computer, in the project's folder`;
+  if (cap.startsWith("run:")) return `Start the program “${cap.slice(4)}” in the project's folder, which can then do whatever that program can on this computer`;
   if (cap.startsWith("env:")) return `Give the programs it starts the setting ${cap.slice(4)}`;
   return cap;
 }
@@ -61,12 +61,17 @@ const path = (m: string, v: unknown): string => (hiddenPath(str(m, v, "the path"
 export function requires(m: string, a: unknown[]): string[] {
   switch (m) {
     case "project":
+    case "programs":
     case "stop":
     case "pane.close":
     case "storage.get":
     case "storage.set":
       if (m.startsWith("storage")) str(m, a[0], "the key", 100);
       return [];
+    case "install":
+      if (!PROGRAM.test(str(m, a[0], "the program"))) bad(m, "the program is a bare name");
+      return [`run:${a[0]}`];
+    case "compare": // it shows the project's text
     case "files.list":
       return ["project:read"];
     case "files.read":
@@ -84,7 +89,7 @@ export function requires(m: string, a: unknown[]): string[] {
       str(m, a[0], "the text", 300);
       return [];
     case "run": {
-      const [program, args, opts] = [str(m, a[0], "the program"), a[1] ?? [], (a[2] ?? {}) as { stdin?: unknown; env?: unknown }];
+      const [program, args, opts] = [str(m, a[0], "the program"), a[1] ?? [], (a[2] ?? {}) as { stdin?: unknown; env?: unknown; edits?: unknown }];
       if (!PROGRAM.test(program) || program.includes("..")) bad(m, "the program is a bare name, no path");
       if (!Array.isArray(args) || args.length > 1000 || args.some((x) => typeof x !== "string" || x.length > 1 << 16)) bad(m, "the arguments are a list of texts");
       if (opts.stdin !== undefined) str(m, opts.stdin, "stdin", 4 << 20);
@@ -92,7 +97,7 @@ export function requires(m: string, a: unknown[]): string[] {
       if (typeof env !== "object" || env === null || Array.isArray(env)) return bad(m, "env is an object of texts");
       const names = Object.keys(env);
       if (names.some((k) => !ENV.test(k) || typeof (env as Record<string, unknown>)[k] !== "string")) bad(m, "env names are upper case, the values texts");
-      return [`run:${program}`, ...names.map((k) => `env:${k}`)];
+      return [`run:${program}`, ...names.map((k) => `env:${k}`), ...(opts.edits ? ["project:write"] : [])];
     }
     default:
       return bad(m, "no such call");

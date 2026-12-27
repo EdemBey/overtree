@@ -10,7 +10,7 @@ import { $, el, errorSeen, fail, setErrorSeen, status } from "./util";
 import { HALF_HOUR, checkAll, checkedAt } from "./home";
 import { buildTree, compile, file, fromDisk, isOpen, jump, lockSlot, mainKey, markActive, openFile, project, save, setDirty, setIndex, setLocked, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
 import { showCompare, toCommit } from "./compareView";
-import { agentBusy, unreviewedKey } from "./agent";
+import { agentBusy, unreviewedKey } from "./edits";
 
 // ---- git: one Sync commits what changed, merges the co-authors' commits and pushes ----
 const gitChip = $<HTMLButtonElement>("gitstate");

@@ -1,6 +1,45 @@
 {
   "plugins": [
     {
+      "id": "assistant",
+      "name": "AI assistant",
+      "version": "1.0.0",
+      "api": 1,
+      "description": "Ask a coding agent on your computer (Claude Code, Codex, Antigravity or OpenCode, which works with an API key of any provider) to plan or make changes in your project. It uses the agent's own sign-in and sends what it reads to that agent's provider.",
+      "author": "overtree",
+      "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/assistant",
+      "main": "main.js",
+      "style": "style.css",
+      "permissions": [
+        "project:read",
+        "project:write",
+        "run:claude",
+        "run:codex",
+        "run:agy",
+        "run:opencode"
+      ],
+      "env": [
+        "OPENCODE_CONFIG_CONTENT"
+      ],
+      "files": [
+        {
+          "path": "main.js",
+          "size": 16634,
+          "sha256": "1a91e1ba643f50ce253640e452859a9ca9a5589c587f5c245eca0c53bb252012"
+        },
+        {
+          "path": "plugin.json",
+          "size": 650,
+          "sha256": "424f9faa5596ee3acc6c7d0d646ad24f1dc5d5f10082873799f59bdaf82f33f9"
+        },
+        {
+          "path": "style.css",
+          "size": 1177,
+          "sha256": "823f1afb221cf15fc78a385b22d15b39def38bed39f25f3c6c74914d5f067433"
+        }
+      ]
+    },
+    {
       "id": "word-count",
       "name": "Word count",
       "version": "1.0.0",

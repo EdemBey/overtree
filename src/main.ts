@@ -9,7 +9,6 @@ import "./preview";
 import "./sync";
 import "./layout";
 import "./account";
-import "./agent";
 import "./backlog";
 import "./plugins";
 

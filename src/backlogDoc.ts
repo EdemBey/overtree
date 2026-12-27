@@ -58,7 +58,7 @@ export type DocChange = {
 };
 
 export const RULES =
-  'Read this before the project. Correct what you changed. Never delete an item that stopped being true: move it to "Outdated - not true any more" with "now:". Put a rejected idea in "Dropped - do not do" with "why:". Never do what stands in "Dropped - do not do". Add the date.';
+  'Read this before the project. Correct what you changed. Tick a finished to-do (- [x]), do not delete it. Never delete an item that stopped being true: move it to "Outdated - not true any more" with "now:". Put a rejected idea in "Dropped - do not do" with "why:". Never do what stands in "Dropped - do not do". Add the date.';
 
 const TEMPLATE = [
   "# Backlog",

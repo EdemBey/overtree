@@ -4,7 +4,10 @@
 // file makes for it, and every call that comes in is checked here against what the user allowed, and once more in the
 // backend (src-tauri/src/plugins.rs) before it touches a file or starts a program.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import { $, dark, el } from "./util";
+import { enterCompare } from "./compareView";
+import { editRun } from "./edits";
 import { editSplit } from "./layout";
 import { refitPdfs } from "./pdf";
 import { dirty, file, openFile, project, save, view } from "./editor";
@@ -22,11 +25,11 @@ const live = new Map<string, Live>();
 let installed: Installed[] = [];
 let active: string | null = null; // the plugin whose frame the pane shows
 
-/** What the plugin can see of the editor. */
-function snapshot() {
+/** What the plugin can see of the editor. The project's folder only if it may start programs: those know it anyway. */
+function snapshot(granted: string[]) {
   const sel = project && file ? view.state.selection.main : null;
   return project
-    ? { name: project.name, main: $<HTMLSelectElement>("mainsel").value || null, file: file || null, fromLine: sel ? view.state.doc.lineAt(sel.from).number : null, toLine: sel ? view.state.doc.lineAt(sel.to).number : null }
+    ? { name: project.name, folder: granted.some((c) => c.startsWith("run:")) ? project.path : null, main: $<HTMLSelectElement>("mainsel").value || null, file: file || null, fromLine: sel ? view.state.doc.lineAt(sel.from).number : null, toLine: sel ? view.state.doc.lineAt(sel.to).number : null }
     : null;
 }
 
@@ -45,7 +48,16 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
   const { id } = L;
   switch (m) {
     case "project":
-      return snapshot();
+      return snapshot(L.granted);
+    case "programs":
+      return invoke("plugin_programs", { id });
+    case "install": {
+      const yes = await confirm(`${L.name} asks to install ${a[0]}.\n\novertree downloads its newest release from GitHub (about 130 MB), checks it, and puts it in the .opencode folder of your home folder.`, { title: `Install ${a[0]}?`, kind: "info", okLabel: "Install", cancelLabel: "Cancel" });
+      return yes ? invoke("plugin_install_program", { id, program: a[0] }) : null;
+    }
+    case "compare":
+      need(project);
+      return enterCompare().then(() => null);
     case "files.list":
       await flush();
       return invoke("plugin_files", { id, path: need(project).path });
@@ -65,8 +77,13 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
       const onLine = new Channel<string>();
       onLine.onmessage = (line) => L.port?.postMessage({ ev: "line", id: rid, line });
       const [args, opts] = [a[1] ?? [], a[2] ?? {}];
-      const r = await invoke("plugin_run", { id, path: p.path, program: a[0], args, stdin: opts.stdin ?? "", env: opts.env ?? {}, onLine });
-      await new Promise((done) => setTimeout(done, 50)); // shortcut: a Channel's last lines can come after the command's answer; give them a moment, since the plugin ends its run with the answer
+      const go = async () => {
+        const r = await invoke<{ changed: boolean }>("plugin_run", { id, path: p.path, program: a[0], args, stdin: opts.stdin ?? "", env: opts.env ?? {}, edits: !!opts.edits, onLine });
+        await new Promise((done) => setTimeout(done, 50)); // shortcut: a Channel's last lines can come after the command's answer; give them a moment, since the plugin ends its run with the answer
+        return r;
+      };
+      if (opts.edits) return editRun(p, opts.rebuild !== false, go);
+      const r = await go();
       await changed(p.path);
       return r;
     }
@@ -135,7 +152,7 @@ window.addEventListener("message", (e) => {
   L.port = ch.port1;
   ch.port1.onmessage = (m) => void serve(L, m.data);
   const vars = theme();
-  (e.source as Window).postMessage({ api: API, css: themeCss(vars), project: snapshot() }, "*", [ch.port2]); // "*": a sandboxed frame has no origin to name
+  (e.source as Window).postMessage({ api: API, css: themeCss(vars), project: snapshot(L.granted) }, "*", [ch.port2]); // "*": a sandboxed frame has no origin to name
 });
 
 // What the plugins are told when it changes. shortcut: looked at every 400 ms while one is running, because the editor
@@ -143,14 +160,14 @@ window.addEventListener("message", (e) => {
 let seen = "";
 setInterval(() => {
   if (!live.size) return;
-  const now = JSON.stringify(snapshot());
+  const now = JSON.stringify([snapshot([]), project?.path]);
   if (now === seen) return;
   seen = now;
-  tell("project", JSON.parse(now));
+  for (const L of live.values()) L.port?.postMessage({ ev: "project", v: snapshot(L.granted) });
 }, 400);
-dark.addEventListener("change", () => setTimeout(() => tell("theme", theme(), themeCss(theme())), 50)); // after the page has taken the new colours
-function tell(ev: string, v: unknown, css?: string) {
-  for (const L of live.values()) L.port?.postMessage({ ev, v, css });
+dark.addEventListener("change", () => setTimeout(tellTheme, 50)); // after the page has taken the new colours
+function tellTheme() {
+  for (const L of live.values()) L.port?.postMessage({ ev: "theme", v: theme(), css: themeCss(theme()) });
 }
 
 // ---- starting and ending a plugin ----
@@ -207,6 +224,7 @@ async function toggle(p: Installed) {
     active = p.id;
     paint();
     editSplit.reveal($("pluginpane"));
+    live.get(p.id)?.frame.focus(); // typing goes to the plugin
   } catch (e) {
     const s = $("status");
     s.textContent = s.title = `${p.manifest?.name ?? p.id}: ${e}`;

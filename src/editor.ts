@@ -18,7 +18,7 @@ import { closeFinds, pdfDocs, renderPdf } from "./pdf";
 import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
-import { agentMarks, lastEdited, paintAgent } from "./agent";
+import { agentMarks, lastEdited } from "./edits";
 import { vim, Vim } from "@replit/codemirror-vim";
 
 // ---- editor + compile ----
@@ -409,7 +409,6 @@ export async function openProject(p: Project) {
   setRetryAt(0);
   setConflictFiles(new Set()); // another project's stopped merge does not pause this one's auto-sync
   armAuto();
-  paintAgent();
   texFiles = files;
   index = null;
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
@@ -538,7 +537,7 @@ window.addEventListener(
   (e) => {
     const key = e.code === "KeyS" ? "s" : e.key; // .code, because a non-Latin layout reports another .key for S
     if ($("work").hidden || !(e.metaKey || e.ctrlKey) || (key !== "Enter" && key !== "s")) return;
-    if (key === "Enter" && (e.target as HTMLElement).closest?.(".notepop, #commitform, #agentform")) return; // ⌘↵ there means "done"
+    if (key === "Enter" && (e.target as HTMLElement).closest?.(".notepop, #commitform")) return; // ⌘↵ there means "done"
     e.preventDefault();
     e.stopPropagation();
     if (key === "s") save().then(() => status(`Saved ${file}`), fail);

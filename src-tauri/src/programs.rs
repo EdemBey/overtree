@@ -1,0 +1,329 @@
+//! The programs that plugins start (`plugins.rs` says which one may): found, run one at a time without a terminal, and
+//! stopped. Also what the app does around a run that edits the project (the snapshot its edits are compared with), and the
+//! one program it can install itself, OpenCode, so that the AI assistant has an agent to talk to.
+//!
+//! A project is other people's text, and its folder can carry settings that start programs. What a program would run
+//! from there is refused here, whatever the plugin asks for.
+use crate::{cmd, git, kill_tree, run_git, tool_path};
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::OsString,
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Mutex, MutexGuard},
+};
+
+/// Folders Antigravity loads hooks and MCP servers from. It has no switch against that, and runs them before its first answer.
+const AGY_FOLDERS: [&str; 5] = [".agents", ".agent", "_agents", "_agent", ".gemini"];
+
+struct Run {
+    pid: u32,
+    stopped: bool,
+}
+/// The one run there can be.
+static RUNNING: Mutex<Option<Run>> = Mutex::new(None);
+
+fn running() -> MutexGuard<'static, Option<Run>> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+/// `tool_path` and the folders the agents' own installers use, which an app started from the Finder doesn't see.
+pub(crate) fn agent_path() -> OsString {
+    let home = home().unwrap_or_default();
+    let own = [".local/bin", ".opencode/bin", ".bun/bin", ".npm-global/bin"].map(|d| home.join(d));
+    std::env::join_paths(std::env::split_paths(&tool_path()).chain(own)).unwrap_or_else(|_| tool_path())
+}
+
+/// Where `name` is installed. By hand, because npm's `.cmd` starters on Windows are not found by name alone.
+pub(crate) fn find(name: &str, path: &OsString) -> Option<PathBuf> {
+    let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    std::env::split_paths(path).filter(|d| d.is_absolute()).flat_map(|d| exts.iter().map(move |e| d.join(format!("{name}{e}")))).find(|p| p.is_file())
+}
+
+/// Keeps `program` from running what the project's folder tells it to: hooks, plugins and servers a co-author could have
+/// put there. `c` is its command, ready but for this.
+pub(crate) fn guard(program: &str, project: &Path, c: &mut Command) -> Result<(), String> {
+    // letter case aside: Windows and macOS find `AGY` too
+    match program.to_ascii_lowercase().trim_end_matches(".exe").trim_end_matches(".cmd") {
+        "agy" => {
+            if let Some(d) = agy_folder(project)? {
+                return Err(format!("Not started: this project has a {d} folder, and Antigravity would run the hooks and servers set up in it. Use another agent here."));
+            }
+        }
+        "opencode" => drop(c.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The folder in the project that Antigravity would run programs from, if there is one.
+fn agy_folder(project: &Path) -> Result<Option<String>, String> {
+    let names = std::fs::read_dir(project).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    Ok(names.into_iter().find(|n| AGY_FOLDERS.contains(&n.to_lowercase().as_str()))) // letter case aside, as macOS and Windows open them
+}
+
+/// Runs `c` to its end, giving each line it prints to `on_line`. An error is the end of its stderr, or "Stopped".
+pub(crate) fn run_lines(mut c: Command, input: String, mut on_line: impl FnMut(String)) -> Result<(), String> {
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0); // for kill_tree
+    let mut child = {
+        let mut now = running();
+        if now.is_some() {
+            return Err("Another program is still working".into());
+        }
+        let child = c.spawn().map_err(|e| format!("cannot start it: {e}"))?;
+        *now = Some(Run { pid: child.id(), stopped: false });
+        child
+    };
+    let (mut stdin, stdout, mut stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    std::thread::spawn(move || stdin.write_all(input.as_bytes())); // beside the reading: neither side waits for the other
+    let errors = std::thread::spawn(move || {
+        let mut b = vec![];
+        let _ = stderr.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).trim().to_string()
+    });
+    for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+        on_line(String::from_utf8_lossy(&line).into_owned());
+    }
+    let status = child.wait();
+    let stopped = running().take().is_some_and(|r| r.stopped);
+    let errors = errors.join().unwrap_or_default();
+    if stopped {
+        return Err("Stopped".into());
+    }
+    if status.map_err(|e| e.to_string())?.success() {
+        return Ok(());
+    }
+    let tail: Vec<&str> = errors.lines().rev().take(8).collect();
+    Err(if tail.is_empty() { "It failed without saying why".into() } else { tail.into_iter().rev().collect::<Vec<_>>().join("\n") })
+}
+
+/// The .tex and .bib files as they are now, as a commit no branch knows of: what a program's edits are later compared
+/// with. The index and the history stay as they are. git drops such a commit by itself after some weeks.
+#[tauri::command]
+pub async fn edit_snapshot(path: PathBuf) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || snapshot(&path)).await.map_err(|e| e.to_string())?
+}
+
+fn snapshot(path: &Path) -> Result<String, String> {
+    let own = PathBuf::from(run_git(git(path).args(["rev-parse", "--absolute-git-dir"]))?);
+    let index = own.join("overtree-index"); // a copy to stage in
+    std::fs::copy(own.join("index"), &index).map_err(|e| e.to_string())?;
+    let on_copy = |args: &[&str]| run_git(git(path).args(["-c", "user.name=overtree", "-c", "user.email=overtree@localhost"]).args(args).env("GIT_INDEX_FILE", &index));
+    let made = (|| {
+        on_copy(&["add", "-A", "--", "*.tex"])?;
+        let _ = on_copy(&["add", "-A", "--", "*.bib"]); // git calls it an error when there is none
+        let tree = on_copy(&["write-tree"])?;
+        on_copy(&["commit-tree", &tree, "-m", "Before the agent"])
+    })();
+    let _ = std::fs::remove_file(&index);
+    made
+}
+
+// ---- installing OpenCode ----
+
+const OPENCODE_API: &str = "https://api.github.com/repos/anomalyco/opencode/releases/latest";
+const OPENCODE_FILES: &str = "https://github.com/anomalyco/opencode/releases/download/";
+/// What to type on NixOS, where a downloaded program does not start.
+pub(crate) const OPENCODE_NIX: &str = "nix profile install nixpkgs#opencode";
+static INSTALLING: Mutex<()> = Mutex::new(());
+
+pub(crate) fn on_nixos() -> bool {
+    Path::new("/etc/NIXOS").exists()
+}
+
+/// The release file for this system. The `baseline` build runs on every x64 processor.
+fn opencode_asset(os: &str, arch: &str) -> Option<String> {
+    let os = match os {
+        "macos" => "darwin",
+        "linux" | "windows" => os,
+        _ => return None,
+    };
+    let arch = match arch {
+        "x86_64" => "x64-baseline",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    Some(format!("opencode-{os}-{arch}.{}", if os == "linux" { "tar.gz" } else { "zip" }))
+}
+pub(crate) fn can_install_opencode() -> bool {
+    !on_nixos() && opencode_asset(std::env::consts::OS, std::env::consts::ARCH).is_some()
+}
+
+/// The address and SHA-256 of `asset` in GitHub's answer; nothing without a checksum, and nothing from elsewhere.
+fn opencode_release(json: &[u8], asset: &str) -> Result<(String, String), String> {
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| format!("GitHub's answer was not understood: {e}"))?;
+    let a = v["assets"].as_array().into_iter().flatten().find(|a| a["name"] == asset).ok_or_else(|| format!("the newest OpenCode has no {asset}"))?;
+    let url = a["browser_download_url"].as_str().filter(|u| u.starts_with(OPENCODE_FILES)).ok_or("the download is not where OpenCode's releases are")?;
+    let sha = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|s| s.len() == 64).ok_or("GitHub gives no checksum for the download")?;
+    Ok((url.into(), sha.to_ascii_lowercase()))
+}
+
+/// Puts the newest OpenCode where its own installer does, `~/.opencode/bin` (`agent_path` looks there), after checking
+/// it against GitHub's checksum and starting it once. Returns the program's path.
+pub(crate) fn install_opencode(home: &Path) -> Result<PathBuf, String> {
+    let _one = INSTALLING.try_lock().map_err(|_| "OpenCode is being installed already")?;
+    let asset = opencode_asset(std::env::consts::OS, std::env::consts::ARCH).filter(|_| can_install_opencode()).ok_or("OpenCode has no download for this system")?;
+    let curl = |args: &[&str]| {
+        let out = cmd("curl").args(["-sSL", "--fail", "--proto", "=https", "--proto-redir", "=https", "-H", "User-Agent: overtree"]).args(args).output().map_err(|e| format!("cannot run curl: {e}"))?;
+        if out.status.success() { Ok(out.stdout) } else { Err(format!("The download failed: {}", String::from_utf8_lossy(&out.stderr).trim())) }
+    };
+    let (url, sha) = opencode_release(&curl(&["--max-time", "30", OPENCODE_API])?, &asset)?;
+    let (root, exe) = (home.join(".opencode"), if cfg!(windows) { "opencode.exe" } else { "opencode" });
+    let tmp = root.join(".overtree-new"); // beside the target: the last step is a rename
+    let _ = std::fs::remove_dir_all(&tmp);
+    let done = (|| {
+        std::fs::create_dir_all(&tmp).and_then(|_| std::fs::create_dir_all(root.join("bin"))).map_err(|e| e.to_string())?;
+        let file = tmp.join(&asset);
+        curl(&["--max-time", "1800", "--max-filesize", "400000000", "-o", file.to_str().ok_or("bad path")?, &url])?;
+        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+        if Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>() != sha {
+            return Err("The download does not match GitHub's checksum: not installed".to_string());
+        }
+        drop(bytes);
+        // Windows' own tar reads zip files; the one Git brings, first on some PATHs, does not
+        let tar = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)).map_or("tar".into(), |r| PathBuf::from(r).join("System32").join("tar.exe"));
+        run_ok(cmd(tar.to_str().ok_or("bad path")?).arg("-xf").arg(&asset).current_dir(&tmp))?;
+        let new = tmp.join(exe);
+        #[cfg(unix)]
+        std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
+        run_ok(cmd(new.to_str().ok_or("bad path")?).arg("--version")).map_err(|e| format!("OpenCode does not start on this computer: {e}"))?;
+        let to = root.join("bin").join(exe);
+        std::fs::rename(&new, &to).map_err(|e| e.to_string())?;
+        Ok(to)
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    done
+}
+fn run_ok(c: &mut Command) -> Result<(), String> {
+    let out = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+}
+
+/// Ends the run: asks first, and kills what is left after 5 seconds.
+pub(crate) fn stop_run() {
+    let pid = match running().as_mut() {
+        Some(r) => {
+            r.stopped = true;
+            r.pid
+        }
+        None => return,
+    };
+    kill_tree(pid, false);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        if running().as_ref().is_some_and(|r| r.pid == pid) {
+            kill_tree(pid, true);
+        }
+    });
+}
+
+/// The app is closing: nobody is left to read or stop the program.
+pub fn kill_on_exit() {
+    if let Some(r) = running().as_ref() {
+        kill_tree(r.pid, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opencode_comes_from_its_own_release_with_a_checksum() {
+        for (os, arch, want) in [("macos", "aarch64", "opencode-darwin-arm64.zip"), ("windows", "x86_64", "opencode-windows-x64-baseline.zip"), ("linux", "x86_64", "opencode-linux-x64-baseline.tar.gz")] {
+            assert_eq!(opencode_asset(os, arch).as_deref(), Some(want));
+        }
+        assert!(opencode_asset("freebsd", "x86_64").is_none() && opencode_asset("linux", "riscv64").is_none());
+        let answer = |url: &str, digest: &str| serde_json::to_vec(&serde_json::json!({"assets": [{"name": "a.zip", "browser_download_url": url, "digest": digest}]})).unwrap();
+        let (url, sha) = (format!("{OPENCODE_FILES}v1/a.zip"), "a".repeat(64));
+        assert_eq!(opencode_release(&answer(&url, &format!("sha256:{sha}")), "a.zip").unwrap(), (url.clone(), sha.clone()));
+        assert!(opencode_release(&answer(&url, &format!("sha256:{sha}")), "b.zip").is_err());
+        assert!(opencode_release(&answer(&url, "").as_slice(), "a.zip").is_err(), "no checksum, no install");
+        assert!(opencode_release(&answer("https://evil.example/a.zip", &format!("sha256:{sha}")), "a.zip").is_err());
+    }
+
+    #[test]
+    fn a_project_cannot_set_up_the_programs() {
+        let d = std::env::temp_dir().join(format!("overtree-guard-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(".gemini")).unwrap();
+        let mut c = Command::new("x");
+        assert!(guard("agy", &d, &mut c).unwrap_err().contains(".gemini") && guard("AGY", &d, &mut c).is_err());
+        guard("opencode", &d, &mut c).unwrap();
+        assert!(c.get_envs().any(|(k, v)| k == "OPENCODE_DISABLE_PROJECT_CONFIG" && v.is_some_and(|v| v == "1")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Downloads 130 MB into a folder of its own: run by hand, `cargo test installs_opencode -- --ignored`.
+    #[test]
+    #[ignore]
+    fn installs_opencode_for_real() {
+        let d = std::env::temp_dir().join(format!("overtree-oc-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let exe = install_opencode(&d).unwrap();
+        assert!(exe.starts_with(&d) && exe.is_file() && !d.join(".opencode/.overtree-new").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn antigravity_stays_out_of_a_project_with_its_hooks() {
+        let d = std::env::temp_dir().join(format!("overtree-agy-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("main.tex"), "x").unwrap();
+        assert_eq!(agy_folder(&d).unwrap(), None);
+        std::fs::create_dir(d.join(".Agents")).unwrap();
+        assert_eq!(agy_folder(&d).unwrap().as_deref(), Some(".Agents"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_snapshot_holds_unsaved_work_and_leaves_git_alone() {
+        let d = std::env::temp_dir().join(format!("overtree-snap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let g = |args: &[&str]| run_git(git(&d).args(["-c", "user.name=a", "-c", "user.email=a@b"]).args(args)).unwrap();
+        g(&["init", "-q"]);
+        std::fs::write(d.join("main.tex"), "one\n").unwrap();
+        g(&["add", "-A"]);
+        g(&["commit", "-q", "-m", "x"]);
+        std::fs::write(d.join("main.tex"), "two\n").unwrap();
+        std::fs::write(d.join("new.tex"), "new\n").unwrap();
+        let before = (g(&["status", "--porcelain"]), g(&["log", "--all", "--format=%H"]));
+        let sha = snapshot(&d).unwrap();
+        assert_eq!((g(&["show", &format!("{sha}:main.tex")]).as_str(), g(&["show", &format!("{sha}:new.tex")]).as_str()), ("two", "new"));
+        assert_eq!((g(&["status", "--porcelain"]), g(&["log", "--all", "--format=%H"])), before);
+        // the user's own edits before the run are no edits of the agent
+        std::fs::write(d.join("main.tex"), "three\n").unwrap();
+        let diff = crate::diff_tex(d.clone(), sha, "work".into()).unwrap();
+        assert_eq!(diff.iter().filter(|f| !f.lines.is_empty()).filter_map(|f| f.new_path.as_deref()).collect::<Vec<_>>(), ["main.tex"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One test, since there is one run at a time.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_gives_its_lines_and_its_error_and_can_be_stopped() {
+        let sh = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            c
+        };
+        let mut got = vec![];
+        run_lines(sh("cat; echo; echo two"), "one".into(), |l| got.push(l)).unwrap();
+        assert_eq!(got, ["one", "two"]);
+        assert_eq!(run_lines(sh("echo no quota >&2; exit 3"), String::new(), |_| ()).unwrap_err(), "no quota");
+        let t = std::time::Instant::now();
+        let stopped = run_lines(sh("echo up; sleep 60 & wait"), String::new(), |_| {
+            assert!(run_lines(sh("true"), String::new(), |_| ()).unwrap_err().contains("already"));
+            stop_run();
+        });
+        assert_eq!(stopped.unwrap_err(), "Stopped");
+        assert!(t.elapsed().as_secs() < 20 && running().is_none());
+    }
+}

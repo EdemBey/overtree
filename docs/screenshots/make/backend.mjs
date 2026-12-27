@@ -328,6 +328,8 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
       if (base != null && existsSync(f) && readFileSync(f, "utf8") !== base) fail(`CHANGED_ON_DISK: ${rel} was changed by another program`);
       writeFileSync(f, content);
     },
+    plugins_installed: () => [],
+    plugins_registry: () => [],
     load_notes: ({ path }) => (existsSync(stateFile(path)) ? JSON.parse(readFileSync(stateFile(path), "utf8")) : []),
     save_notes: ({ path, notes }) => {
       mkdirSync(dirname(stateFile(path)), { recursive: true });

@@ -465,21 +465,8 @@ input.addtag:focus { border-style: solid; }
 #editor .cm-cf-mine .cm-cf-diff { background: color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 2px; }
 #editor .cm-cf-theirs .cm-cf-diff { background: color-mix(in srgb, var(--ok) 38%, transparent); border-radius: 2px; }
 
-/* ---- the agent: a conversation beside the PDF ---- */
-#agentlog { flex: 1; min-height: 0; overflow: auto; padding: var(--s3); -webkit-user-select: text; user-select: text; }
-#agentlog:empty::before { content: attr(data-empty); color: var(--muted); }
-#agentlog > * { margin-bottom: var(--s2); white-space: pre-wrap; overflow-wrap: anywhere; }
-#agentlog .you { padding: var(--s2) var(--s3); border-radius: var(--radius-lg); background: var(--accent-soft); }
-#agentlog .tool { color: var(--muted); font: 12px/1.5 var(--mono); }
-#agentform { flex: none; padding: var(--s3); border-top: 1px solid var(--border); }
-#agentform .row { display: flex; gap: var(--s2); margin: var(--s2) 0 0; }
-#agentmsg { display: block; width: 100%; padding: var(--s2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: inherit; font: inherit; resize: vertical; }
-#agentmodel { flex: 1; }
-#agentsel { flex: 0 1 auto; }
-#agentform label { display: inline-flex; gap: 6px; align-items: center; margin-top: var(--s2); }
-#agenthint { margin-top: var(--s2); font-size: 12px; }
-#agenthint:empty { display: none; }
-/* its edits marked in the PDF: the tint lets the pointer through, so the text under it can still be selected and double-clicked */
+/* ---- an agent's edits, marked in the PDF ----
+   The tint lets the pointer through, so the text under it can still be selected and double-clicked */
 #pdf .marks .tint { pointer-events: none; }
 #agentmarks { display: inline-flex; align-items: center; }
 #agentnext { color: var(--ok); }

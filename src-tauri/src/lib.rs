@@ -7,9 +7,9 @@ use std::{
     process::Command,
 };
 
-mod agent;
 mod backlog;
 mod plugins;
+mod programs;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Project {
@@ -3169,10 +3169,7 @@ pub fn run() {
             open_token_page,
             overleaf_versions,
             overleaf_version_commit,
-            agent::agent_list,
-            agent::agent_run,
-            agent::agent_snapshot,
-            agent::agent_stop,
+            programs::edit_snapshot,
             backlog::backlog_read,
             backlog::backlog_write,
             backlog::backlog_history,
@@ -3190,6 +3187,8 @@ pub fn run() {
             plugins::plugin_write,
             plugins::plugin_run,
             plugins::plugin_stop,
+            plugins::plugin_programs,
+            plugins::plugin_install_program,
             plugins::plugin_storage_get,
             plugins::plugin_storage_set
         ])
@@ -3197,7 +3196,7 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|_, e| {
             if let tauri::RunEvent::Exit = e {
-                agent::kill_on_exit();
+                programs::kill_on_exit();
             }
         });
 }

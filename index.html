@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <!-- no frame of this window (a plugin's) may go to an address: that would carry project text out. A plugin's own page is not an address. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>overtree</title>
     <script type="module" src="/src/main.ts" defer></script>
@@ -84,7 +86,6 @@
         </div>
         <div class="group">
           <span id="pluginbtns" class="edit-only"></span>
-          <button id="agentbtn" class="edit-only" aria-pressed="false" title="Ask an agent installed on this computer (Claude Code, Codex, Antigravity or OpenCode) to work on this project">Agent</button>
           <button id="backlogbtn" class="edit-only" title="What this project is about, its goals, facts, to-dos, decisions and what was dropped. Read at a glance; agents keep it current.">Backlog</button>
           <button id="cmpbtn" title="See what changed between two versions, in the source and in the PDF">Compare</button>
         </div>
@@ -134,25 +135,6 @@
             <ul id="hllist"></ul>
           </div>
           <div id="pdf" class="pdfcol" role="region" aria-label="PDF preview" data-empty="No PDF yet. Press Compile (⌘↵) to build it. Then double-click a word in the PDF, or ⌘-click it, to open that place in the source. Select text to highlight it or leave a note."></div>
-        </div>
-        <div class="pane" id="agentpane" hidden>
-          <h3 class="panehead">
-            <span class="ptitle">Agent</span><i class="sp"></i>
-            <button id="agentnew" class="quiet" title="Forget this conversation and start another">New chat</button>
-          </h3>
-          <div id="agentlog" role="log" aria-label="Conversation with the agent" data-empty="Ask for a change in this project. The agent edits the files here; nothing is published until you Sync, and Compare shows what it changed. It gets no shell (Codex runs commands in a sandbox of its own), and it sends what it reads to its provider."></div>
-          <form id="agentform">
-            <textarea id="agentmsg" rows="3" placeholder="What should be done? (Enter sends, ⇧Enter starts a line)" aria-label="Message to the agent" required></textarea>
-            <div class="row">
-              <select id="agentmode" aria-label="What the agent may do" title="Plan: it reads the project and says what it would do, and cannot change a file. Build: it edits the files."><option value="build">Build</option><option value="plan">Plan</option></select>
-              <select id="agentsel" aria-label="Agent"></select>
-              <input id="agentmodel" aria-label="Model" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" />
-              <button id="agentsend" class="primary">Send</button>
-              <button id="agentstop" type="button" hidden>Stop</button>
-            </div>
-            <label title="Off: the PDF stays as it is until you press Compile. The agent's edits are marked then."><input type="checkbox" id="agentbuild" checked /> Rebuild the PDF as it edits</label>
-            <p id="agenthint" class="muted"></p>
-          </form>
         </div>
         <div class="pane" id="pluginpane" hidden>
           <h3 class="panehead">
