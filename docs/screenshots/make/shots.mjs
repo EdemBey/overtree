@@ -161,7 +161,7 @@ for (const [scheme, shot] of schemes.flatMap((s) => SHOTS.map((shot) => [s, shot
   } catch (e) {
     failed++;
     console.log(`FAIL ${scheme} ${shot.name}: ${e?.stack ?? e}\n     console errors: ${w.errors.join(" | ")}`);
-    await w.page.screenshot({ path: join(scratch, `fail-${shot.name}.png`) }).catch(() => {});
+    await w.page.screenshot({ path: join(scratch, `fail-${scheme}-${shot.name}.png`) }).catch(() => {});
   } finally {
     await w.close();
   }

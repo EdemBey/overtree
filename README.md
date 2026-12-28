@@ -131,7 +131,7 @@ Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵, Ct
   <img alt="A bar that says which engine the document needs, with a button to switch" src="site/shots/light/engine.png">
 </picture>
 
-**Every file is in the list.** Create, rename and delete files and folders there, with a right click or by keys. Pictures, PDFs and data files open in the app.
+**The files of your paper are in the list.** Create, rename and delete files and folders there, with a right click or by keys. Pictures, PDFs and data files open in the app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/file-menu.png">
@@ -155,7 +155,7 @@ Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵, Ct
 Ask an AI agent about your paper, or let it edit. It is a [plugin](#plugins) that runs the agent you already have on your computer, with your own account: Claude Code, Codex, Antigravity, or OpenCode with an API key of any provider. An agent sends what it reads to its provider.
 
 - **Build** changes your files. Each edit of the text is marked in the PDF, *Review changes* shows them word by word, and auto-sync waits until you press Sync yourself.
-- **Plan** reads and answers, without touching the paper.
+- **Plan** reads and answers, without touching the paper. In the `/` tasks, Codex and Antigravity are only told not to ([the limits](https://edembey.github.io/overtree/docs.html#assistant-safe)).
 - **It is told never to invent** a source, a number or a result, and to leave placeholders alone.
 - **It gets no shell:** Claude Code, Antigravity and OpenCode cannot run commands. Codex can, inside its own sandbox without network.
 
@@ -189,7 +189,7 @@ One page for each project: goals, what is true now, to-dos, decisions and droppe
 
 ### Tables and plots from data files
 
-Click a CSV file to see its table, and fill in the form over it. OverTree writes the command for you: `\datatable{runs.csv}`, `\plot{runs.csv}`, or `\datastat` for a number in the text.
+Click a CSV file to see its table, and fill in the form over it. OverTree writes the command for you: `\datatable{runs.csv}` or `\plot{runs.csv}`. For a number in the text, type `\datastat`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/data.png">
