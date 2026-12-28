@@ -220,5 +220,5 @@ function paint() {
   );
 }
 
-$("plugbtn").onclick = () => void openPlugins();
+$("plugbtn").onclick = $("plugbtn2").onclick = () => void openPlugins();
 dailyCheck();
