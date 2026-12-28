@@ -1485,11 +1485,16 @@ fn the_tree_makes_and_renames_files_but_never_over_another() {
     assert!(files::rename(&p, "parts/a.tex", "parts/b.tex").unwrap_err().contains("already there"));
     files::rename(&p, "parts", "chapters").unwrap();
     assert_eq!(fs::read_to_string(p.join("chapters/a.tex")).unwrap(), "text");
-    for bad in ["", "../out.tex", ".git", ".git/x", "builds/x", "Builds", "chapters/.x", "a:b.tex", "aux.tex", "COM1", "x.", "x ", "no/x.tex", "/x"] {
+    for bad in ["", "../out.tex", ".git", ".git/x", "builds/x", "Builds", "chapters/.x", "a:b.tex", "aux.tex", "COM1", "x.", "x ", "no/x.tex", "/x", "chapters\\x.tex", "x.log", "node_modules"] {
         assert!(files::create(&p, bad, false).is_err(), "{bad}");
         assert!(files::rename(&p, "chapters/a.tex", bad).is_err(), "{bad}");
         assert!(bad == "a:b.tex" || files::delete(&p, bad).is_err(), "{bad}");
     }
+    // a merge that stopped: a renamed file would lose its conflict, and its marks would be published
+    g(&p, &["init", "-q"]);
+    fs::write(p.join(".git/MERGE_HEAD"), format!("{}\n", "0".repeat(40))).unwrap();
+    assert!(files::rename(&p, "chapters/a.tex", "chapters/c.tex").unwrap_err().contains("merge") && files::delete(&p, "chapters").is_err());
+    fs::remove_dir_all(p.join(".git")).unwrap();
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&t.0, p.join("up")).unwrap();

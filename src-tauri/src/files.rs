@@ -1,5 +1,5 @@
 //! Creating, renaming and deleting the files and folders of a project, as the tree on the left asks for it.
-use crate::{git, plugins, run_git};
+use crate::{git, merging, plugins, run_git, skipped, tex_output};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -22,6 +22,12 @@ fn place(project: &Path, rel: &str, new: bool) -> Result<PathBuf, String> {
     }).collect::<Result<_, _>>()?;
     let hidden = |parts: &[String]| parts.iter().any(|p| p.starts_with('.')) || parts.first().is_some_and(|p| p.eq_ignore_ascii_case("builds"));
     let Some(name) = parts.last() else { return Err(format!("bad path: {rel}")) };
+    if new && rel.contains('\\') {
+        return Err(format!("{rel}: a name has no \\ in it")); // on Windows it would be a folder's, and the app would not know
+    }
+    if new && (skipped(name, parts.len() == 1) || tex_output(Path::new(name))) {
+        return Err(format!("“{name}” would not be seen in this list: it leaves out what TeX makes on the side, such as .log and .out"));
+    }
     if hidden(&parts) {
         return Err(format!("{rel}: names that start with a dot, and the folder builds, are not for this list"));
     }
@@ -52,6 +58,11 @@ pub(crate) fn create(project: &Path, rel: &str, folder: bool) -> Result<(), Stri
     })
 }
 
+/// A conflicted file that is gone from its place counts as settled: the next sync would publish its marks under the new name.
+fn not_merging(project: &Path) -> Result<(), String> {
+    if merging(project) { Err("nothing was changed: finish or undo the merge first".into()) } else { Ok(()) }
+}
+
 /// Renames a file or a folder. Never over one that is there.
 #[tauri::command(async)]
 pub(crate) fn rename_entry(path: PathBuf, from: String, to: String) -> Result<(), String> {
@@ -59,6 +70,7 @@ pub(crate) fn rename_entry(path: PathBuf, from: String, to: String) -> Result<()
     rename(&path, &from, &to)
 }
 pub(crate) fn rename(project: &Path, from: &str, to: &str) -> Result<(), String> {
+    not_merging(project)?;
     let (a, b) = (place(project, from, false)?, place(project, to, true)?);
     // on a disk that ignores case Intro.tex "is there" when intro.tex becomes it; the folder's list tells the two apart
     let case_only = a.parent() == b.parent() && from.to_lowercase() == to.to_lowercase();
@@ -82,6 +94,7 @@ pub(crate) fn delete_entry(path: PathBuf, rel: String) -> Result<(), String> {
     delete(&path, &rel)
 }
 pub(crate) fn delete(project: &Path, rel: &str) -> Result<(), String> {
+    not_merging(project)?;
     let at = place(project, rel, false)?;
     fs::symlink_metadata(&at).map_err(|e| format!("{rel}: {e}"))?;
     trash(&at).map_err(|e| format!("{rel} was not deleted, it could not be moved to the Trash: {e}"))

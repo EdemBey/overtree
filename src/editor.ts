@@ -142,7 +142,8 @@ let others: string[] = []; // the project's files that are not TeX's: pictures, 
 export const listed = () => [...texFiles, ...others];
 export async function readOthers() {
   const p = project;
-  const now = await invoke<string[] | null>("list_others", { path: p!.path }).catch(() => null);
+  if (!p) return;
+  const now = await invoke<string[] | null>("list_others", { path: p.path }).catch(() => null);
   if (p !== project || !now || String(now) === String(others)) return;
   others = now;
   drawTree(texFiles);
@@ -169,12 +170,17 @@ export async function follow(p: Project, moved: (f: string) => string) {
   if (main) setMain(main);
   for (const d of $("tree").querySelectorAll("details")) d.dataset.dir = moved(d.dataset.dir!); // they stay open
   nameFile();
+  errors = errors.map((e) => ({ ...e, file: moved(e.file) || e.file }));
+  if (errors.length) showErrors();
   await renameInNotes(moved).catch(fail);
   await renameBib(p, moved).catch(fail);
 }
 
 function drawTree(files: string[]) {
   stopNaming();
+  const nameOf = (r: HTMLElement) => r.dataset.file ?? r.parentElement!.dataset.dir;
+  const had = document.activeElement?.closest<HTMLElement>("#tree .tfile, #tree summary");
+  const focused = had && nameOf(had);
   const open = new Set([...$("tree").querySelectorAll<HTMLElement>("details[open]")].map((d) => d.dataset.dir));
   const root: Dir = { dirs: new Map(), files: [] };
   for (const f of [...files, ...others].sort()) {
@@ -202,6 +208,8 @@ function drawTree(files: string[]) {
     }),
   ];
   $("tree").replaceChildren(...render(root));
+  // the keys of the tree go by the row that has the focus: it keeps it
+  if (focused) [...$("tree").querySelectorAll<HTMLElement>(".tfile, summary")].find((r) => nameOf(r) === focused)?.focus();
 }
 
 export function markActive() {
@@ -936,6 +944,7 @@ $("back").onclick = async () => {
     dirty = false;
   }
   await flushNotes(); // the note being typed, before the lists in memory are another project's
+  await inTurn(async () => {}); // a file being renamed or deleted: what goes by its name is this project's
   showCompare(false);
   setCmpRun(cmpRun + 1); // a build still running has nowhere to show its result
   $("work").hidden = true;
