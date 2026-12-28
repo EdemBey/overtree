@@ -172,7 +172,7 @@ input.addtag:focus { border-style: solid; }
 #va, #vb { max-width: 22vw; }
 /* compare is a mode: the toolbar is tinted and trades its file and Compile controls for the two versions */
 #work.comparing .bar { background: linear-gradient(var(--accent-soft), var(--accent-soft)); }
-#work.comparing .edit-only, #work:not(.comparing) .cmp-only { display: none; }
+#work.comparing .edit-only, #work:not(.comparing) .cmp-only, .menubar :is(#backlogbtn, #plugbtn2) { display: none; }
 .mode { color: var(--accent-fg); font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 
 .split { display: flex; flex: 1; min-height: 0; }

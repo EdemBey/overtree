@@ -1092,7 +1092,8 @@ export async function openBacklog() {
   const p = project;
   if (!p || !$("work") || $("work").hidden) return;
   ensureOverlay();
-  opener = $<HTMLButtonElement>("backlogbtn") ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  const b = $<HTMLButtonElement>("backlogbtn");
+  opener = b?.offsetParent ? b : (document.activeElement instanceof HTMLElement ? document.activeElement : null); // on macOS the menu opens it: there is no button to go back to
   const same = view?.p.path === p.path;
   if (!same) {
     view = {

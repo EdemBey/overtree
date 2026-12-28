@@ -3124,8 +3124,21 @@ pub fn run() {
         use objc2_foundation::{ns_string, NSUserDefaults};
         NSUserDefaults::standardUserDefaults().setBool_forKey(true, ns_string!("WebContinuousSpellCheckingEnabled"));
     }
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let app = tauri::Builder::default();
+    // macOS has a menu bar, so Backlog and Plugins live there; elsewhere they are buttons (src/main.ts)
+    #[cfg(target_os = "macos")]
+    let app = app
+        .menu(|h| {
+            use tauri::menu::{Menu, MenuItem, Submenu};
+            let tools = Submenu::with_items(h, "Tools", true, &[&MenuItem::with_id(h, "backlog", "Backlog", true, None::<&str>)?, &MenuItem::with_id(h, "plugins", "Plugins…", true, None::<&str>)?])?;
+            let menu = Menu::default(h)?;
+            menu.insert(&tools, 4)?; // after overtree, File, Edit, View: before Window
+            Ok(menu)
+        })
+        .on_menu_event(|h, e| {
+            let _ = tauri::Emitter::emit(h, "menu", e.id().as_ref());
+        });
+    app.plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             list_projects,
             add_project,
