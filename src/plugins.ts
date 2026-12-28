@@ -4,7 +4,7 @@
 import "./plugins.css";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
-import { $, el, say } from "./util";
+import { el, say } from "./util";
 import { sync, reload, type Installed, type Manifest } from "./pluginHost";
 import { capabilitiesOf, compareVersions, describe, ordered } from "./pluginRpc";
 
@@ -24,19 +24,13 @@ const newer = (e: Entry | undefined, p: Installed | undefined) => !!e && !!p?.ma
 
 // ---- the daily check: it only tells ----
 const DAY = 86_400_000;
-function badge(n: number) {
-  const b = $("plugbtn");
-  b.textContent = n ? `Plugins · ${n}` : "Plugins";
-  b.title = n ? `${n === 1 ? "A plugin has" : `${n} plugins have`} an update. Open Plugins to see it.` : "Install, update and remove plugins";
-}
 async function dailyCheck() {
   try {
     if (Date.now() - Number(localStorage.getItem("plugins-checked") ?? 0) < DAY) return;
     const [have, entries] = await Promise.all([sync(), invoke<Entry[]>("plugins_registry")]);
     localStorage.setItem("plugins-checked", String(Date.now()));
     const n = have.filter((p) => newer(entries.find((e) => e.id === p.id), p)).length;
-    badge(n);
-    if (n) say(`${n === 1 ? "A plugin has" : `${n} plugins have`} an update: open Plugins to install it.`);
+    if (n) say(`${n === 1 ? "A plugin has" : `${n} plugins have`} an update: open Tools > Plugins to install it.`);
   } catch {
     // offline, or storage off: it asks again next start
   }
@@ -60,7 +54,6 @@ async function load() {
     offline = String(e);
   }
   busy = "";
-  badge(offered ? list.filter((p) => newer(offered!.find((e) => e.id === p.id), p)).length : 0);
   paint();
 }
 
@@ -220,5 +213,4 @@ function paint() {
   );
 }
 
-$("plugbtn").onclick = $("plugbtn2").onclick = () => void openPlugins();
 dailyCheck();

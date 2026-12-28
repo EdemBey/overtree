@@ -3115,6 +3115,33 @@ fn parse_synctex(out: &str) -> Vec<Rect> {
     rects
 }
 
+/// The menu bar, where Backlog and Plugins live: the system's on macOS, at the top of the main window elsewhere (not of
+/// the Overleaf sign-in window). There it has no shortcuts: Ctrl+W and Ctrl+Y are the editor's.
+fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, Submenu};
+    let item = |id: &str, text: &str| MenuItem::with_id(h, id, text, true, None::<&str>);
+    let tools = Submenu::with_items(h, "&Tools", true, &[&item("backlog", "&Backlog")?, &item("plugins", "&Plugins…")?])?;
+    #[cfg(target_os = "macos")]
+    {
+        let menu = Menu::default(h)?;
+        menu.insert(&tools, 4)?; // after overtree, File, Edit, View: before Window
+        h.set_menu(menu)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri::menu::{AboutMetadata, PredefinedMenuItem};
+        use tauri::Manager;
+        let info = h.package_info();
+        let about = AboutMetadata { name: Some(info.name.clone()), version: Some(info.version.to_string()), ..Default::default() };
+        let file = Submenu::with_items(h, "&File", true, &[&item("close", "&Close")?])?;
+        let help = Submenu::with_items(h, "&Help", true, &[&PredefinedMenuItem::about(h, Some("&About overtree"), Some(about))?])?;
+        if let Some(w) = h.get_webview_window("main") {
+            w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // WebKit spell-checks editable text only when the app's "Check Spelling While Typing" default is on, and an
@@ -3124,21 +3151,17 @@ pub fn run() {
         use objc2_foundation::{ns_string, NSUserDefaults};
         NSUserDefaults::standardUserDefaults().setBool_forKey(true, ns_string!("WebContinuousSpellCheckingEnabled"));
     }
-    let app = tauri::Builder::default();
-    // macOS has a menu bar, so Backlog and Plugins live there; elsewhere they are buttons (src/main.ts)
-    #[cfg(target_os = "macos")]
-    let app = app
-        .menu(|h| {
-            use tauri::menu::{Menu, MenuItem, Submenu};
-            let tools = Submenu::with_items(h, "Tools", true, &[&MenuItem::with_id(h, "backlog", "Backlog", true, None::<&str>)?, &MenuItem::with_id(h, "plugins", "Plugins…", true, None::<&str>)?])?;
-            let menu = Menu::default(h)?;
-            menu.insert(&tools, 4)?; // after overtree, File, Edit, View: before Window
-            Ok(menu)
+    tauri::Builder::default()
+        .setup(|app| Ok(set_menu(app.handle())?))
+        .on_menu_event(|h, e| match e.id().as_ref() {
+            "close" => {
+                let _ = tauri::Manager::get_webview_window(h, "main").map(|w| w.close());
+            }
+            id => {
+                let _ = tauri::Emitter::emit(h, "menu", id); // src/main.ts opens the window it names
+            }
         })
-        .on_menu_event(|h, e| {
-            let _ = tauri::Emitter::emit(h, "menu", e.id().as_ref());
-        });
-    app.plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             list_projects,
             add_project,

@@ -1092,8 +1092,7 @@ export async function openBacklog() {
   const p = project;
   if (!p || !$("work") || $("work").hidden) return;
   ensureOverlay();
-  const b = $<HTMLButtonElement>("backlogbtn");
-  opener = b?.offsetParent ? b : (document.activeElement instanceof HTMLElement ? document.activeElement : null); // on macOS the menu opens it: there is no button to go back to
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const same = view?.p.path === p.path;
   if (!same) {
     view = {
@@ -1138,8 +1137,7 @@ function closeBacklog() {
   overlay.hidden = true;
   window.removeEventListener("keydown", onKeyDown, true);
   note("");
-  const back = opener && opener.isConnected ? opener : $<HTMLButtonElement>("backlogbtn");
-  if (back && !$("work").hidden) back.focus();
+  if (opener?.isConnected && !$("work").hidden) opener.focus();
   opener = null;
 }
 
@@ -1214,7 +1212,3 @@ export async function noteBacklogChange(p: Project, who: "agent" | "file") {
     if (view && view.p.path === p.path && overlay && !overlay.hidden) note(`Could not record the backlog change: ${String(e)}`, true);
   }
 }
-
-// The project's toolbar button opens the window. main.ts imports this module for this and for the export.
-const btn = $<HTMLButtonElement>("backlogbtn");
-if (btn) btn.onclick = () => void openBacklog();
