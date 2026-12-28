@@ -71,6 +71,7 @@
   kbd { padding: 1px 6px; border-radius: 6px; background: var(--surface-3); font: 13px/1.5 system-ui, sans-serif; white-space: nowrap; }
   .shot img { display: block; width: 100%; height: auto; border: 1px solid var(--outline-variant); border-radius: 16px; }
   :root[data-theme="dark"] .shot-light, :root:not([data-theme="dark"]) .shot-dark { display: none !important; }
+  h4 { margin: 24px 0 8px; font-size: 16px; font-weight: 500; }
   td pre { margin: 8px 0; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .ex { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: center; margin: 16px 0; }
   .ex pre { margin: 0; }
@@ -105,13 +106,13 @@
     <a href="#start">First steps</a>
     <a href="#accounts">Accounts and tokens</a>
     <a href="#projects">Projects</a>
-    <a href="#files">Files</a>
-    <a href="#build">Building the PDF</a>
+    <a href="#files">Files and the viewer</a>
+    <a href="#build">Build and PDF</a>
     <a href="#editor">The editor</a>
-    <a href="#jump">From the source to the PDF and back</a>
+    <a href="#jump">Jump between source and PDF</a>
     <a href="#notes">Highlights and notes</a>
     <a href="#search">Search</a>
-    <a href="#data">Tables and plots from CSV files</a>
+    <a href="#data">Tables and plots from data files</a>
     <a href="#sync">Sync</a>
     <a href="#compare">Compare and restore</a>
     <a href="#zotero">Zotero</a>
@@ -159,301 +160,1264 @@
   <p>OverTree says when there is a newer version, and how to get it. It does not install it by itself: run the same command again or take the new file. With Homebrew: <code>brew upgrade --cask overtree</code>. Your projects and settings stay.</p>
 
   <h2 id="start">First steps</h2>
+  <p>OverTree is an editor for LaTeX papers that are kept in git. You write on your own computer, build the PDF beside the text, and share the work with your co-authors through the server the project came from: Overleaf, GitHub, GitLab or your own.</p>
+  <p>You need two programs besides OverTree: <b>git</b>, and a <b>TeX</b> system that has <code>latexmk</code>. <a href="#install">Install</a> tells you which and how.</p>
+
+  <h3 id="start-clone">Add your first project</h3>
   <ol>
-    <li><b><a href="#install">Install OverTree</a></b> and the TeX it works with.</li>
-    <li><b>Clone a project:</b> paste an Overleaf link (<code>overleaf.com/project/…</code>) or any git address at the top of the window, choose the folder beside it, and press <b>Clone</b>.</li>
-    <li>If the server wants a <b>token</b>, OverTree asks for it. <b>Get a token</b> opens the page that makes one.</li>
-    <li>Click the project, press <b>Compile</b> (<kbd>⌘↵</kbd>), and the PDF appears beside the source.</li>
+    <li><b>Open OverTree.</b> The first screen has one line at the top: <b>Clone a project</b>.</li>
+    <li><b>Paste the address</b> of the project into the field. Two kinds work:
+      <ul>
+        <li>An Overleaf link, as you see it in the browser: <code>https://www.overleaf.com/project/…</code>. OverTree turns it into the git address of the project by itself.</li>
+        <li>Any git address that starts with <code>https://</code>, for example <code>https://github.com/you/paper.git</code>.</li>
+      </ul>
+    </li>
+    <li><b>Choose the folder.</b> The button after the word <i>into</i> says <b>Choose folder…</b> the first time. Pick the folder where your projects should live. OverTree remembers it for the next clone. The project goes into a new folder inside it, named like the project on the server.</li>
+    <li>Press <b>Clone</b>.</li>
+    <li>If the server asks for a <b>token</b>, a small form opens. See <a href="#accounts-git">Git tokens</a>. Paste the token and press <b>Save &amp; retry</b>.</li>
+    <li>Click the name of the new project in the list. The text opens on the left. OverTree builds the PDF at once and shows it on the right. After that, <b>Compile</b> (<kbd>⌘↵</kbd>) builds it again. More in <a href="#build">Building the PDF</a>.</li>
   </ol>
-  <p class="note">Overleaf gives git access to projects whose owner has a paid plan. Projects from GitHub, GitLab or your own server need nothing from Overleaf.</p>
+  <p class="note">Overleaf gives git access to a project when its owner has a paid plan. Projects on GitHub, GitLab or your own server need nothing from Overleaf. SSH addresses (<code>git@host:…</code>) are not supported: OverTree clones only over <code>https://</code>.</p>
+
+  <h3 id="start-window">The window</h3>
+  <p>OverTree has two screens.</p>
+  <p><b>The project list</b> is the first screen. It shows all your projects, what is new in them, and the buttons to sort, group and clone them. See <a href="#projects">Projects</a>.</p>
+  <p><b>The project screen</b> opens when you click a project. From left to right it has:</p>
+  <ul>
+    <li><b>Files.</b> Every file of the project. See <a href="#files">Files</a>.</li>
+    <li><b>The editor.</b> The text of the open file. See <a href="#editor">The editor</a>.</li>
+    <li><b>The PDF.</b> The paper as TeX builds it. See <a href="#build">Building the PDF</a>.</li>
+    <li>A fourth pane appears when a <a href="#plugins">plugin</a> shows something.</li>
+  </ul>
+  <p>The bar at the top has <b>‹ Projects</b> (back to the list), the name of the project, the <a href="#sync">Sync</a> button with its state, <b>Compile</b> and <b>Full</b>, and <b>Compare</b>. The bar at the bottom is the status bar. It shows messages on the left, and on the right <b>Zotero</b>, <b>Auto-sync</b>, <b>Main file</b> and the TeX engine.</p>
+  <p>OverTree saves a file one second after you stop typing, and when you leave the window. <b>‹ Projects</b> saves too. If a file cannot be saved, you are asked whether to leave without it.</p>
+
+  <h3 id="start-panes">Make room: resize and fold panes</h3>
+  <ul>
+    <li><b>Resize.</b> Drag the thin bar between two panes. A pane is never narrower than 120 pixels.</li>
+    <li><b>Fold.</b> The <b>−</b> button at the right end of a pane's title folds the pane into a thin strip. Click the strip, or the <b>+</b>, to open it again. <kbd>⌥⌘1</kbd>, <kbd>⌥⌘2</kbd> and <kbd>⌥⌘3</kbd> fold or open the first, second and third pane that you see.</li>
+    <li>One pane always stays open. OverTree says so if you try to fold the last one.</li>
+    <li>The widths and the folded panes are remembered. The editor screen and the Compare screen (with and without the old PDF) each remember their own.</li>
+  </ul>
+
+  <h3 id="start-menu">The menu</h3>
+  <p>On a Mac the menu is at the top of the screen. On Windows and Linux it is at the top of the OverTree window.</p>
+  <table>
+    <tr><th>Menu</th><th>Items</th></tr>
+    <tr><td>Mac: <b>OverTree</b></td><td><b>About OverTree</b>, <b>Check for Updates…</b>, <b>Settings…</b> (<kbd>⌘,</kbd>)</td></tr>
+    <tr><td>Windows, Linux: <b>File</b></td><td><b>Settings…</b> (<kbd>Ctrl+,</kbd>), <b>Close</b></td></tr>
+    <tr><td><b>Tools</b></td><td><b>Project notes</b> (<kbd>⇧⌘B</kbd>), grey until a project is open. <b>Plugins…</b> (<kbd>⇧⌘X</kbd>)</td></tr>
+    <tr><td>Windows, Linux: <b>Help</b></td><td><b>Check for Updates…</b>, <b>About OverTree</b></td></tr>
+  </table>
+  <p>The <b>⋯</b> button on the project list opens a small menu with <b>Settings…</b>, <b>Plugins…</b> and <b>Check for updates</b>. See <a href="#settings">Settings</a>.</p>
 
   <h2 id="accounts">Accounts and tokens</h2>
-  <p>Each is asked for only when it is first needed. All of them are in <b>Settings</b> (<kbd>⌘,</kbd>), where you can replace, forget or disconnect them.</p>
+  <p>OverTree can hold up to four kinds of sign-in. None of them is needed to open a project that is already on your disk. Each is asked for only when something needs it, and all of them are listed in <a href="#settings">Settings</a>, where you can add, replace, forget or disconnect them.</p>
   <table>
-    <tr><th>What</th><th>What it is for, and where to get it</th></tr>
-    <tr><td>Git token</td><td>To clone, fetch and sync. One for each server. Overleaf: <a href="https://www.overleaf.com/user/settings">Account settings</a>, the Git integration part. GitHub: a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with <i>Contents: Read and write</i>. GitLab: a token with <code>read_repository</code> and <code>write_repository</code>.</td></tr>
-    <tr><td>Overleaf account</td><td>Optional. Shows who wrote each change, and Overleaf's own versions in Compare. Press <b>Connect Overleaf</b> over the project list and sign in on Overleaf's own page. OverTree keeps the sign-in, not your password.</td></tr>
-    <tr><td>Zotero key</td><td>Optional, for the <a href="#zotero">Zotero</a> button. Allow library access, and write access if you want to add and edit sources from OverTree.</td></tr>
+    <tr><th>What</th><th>What it is for</th><th>Needed?</th></tr>
+    <tr><td>Git token</td><td>To clone, fetch and sync. One for each server.</td><td>When the server asks for one</td></tr>
+    <tr><td>Overleaf account</td><td>Who wrote each change, the real last edit time, and Overleaf's own versions in Compare.</td><td>No</td></tr>
+    <tr><td>Zotero key</td><td>The <a href="#zotero">Zotero</a> button.</td><td>No</td></tr>
+    <tr><td>AI agents</td><td>The <a href="#assistant">AI assistant</a>. Each agent has its own sign-in; OverTree only shows its state.</td><td>No</td></tr>
   </table>
-  <p>A token you forget in OverTree stays valid on the server until you revoke it there.</p>
+
+  <h3 id="accounts-git">Git tokens</h3>
+  <p>A token is a long password that one program may use instead of your own. It is made on the website of the server, and it can be taken back there at any time.</p>
+  <h4>How OverTree asks</h4>
+  <ul>
+    <li><b>When you clone:</b> a form <b>Token for</b> and the name of the server opens under the clone line. Paste the token and press <b>Save &amp; retry</b>. The clone runs again by itself. <b>Cancel</b> closes the form. The message above it says either <i>Repository needs a token (saved locally)</i> or <i>Server rejected the saved token — paste a new one</i>.</li>
+    <li><b>When you sync:</b> the same happens in the top bar of the project: a field and <b>Save &amp; sync</b>. When you fetch on the project list, the form opens there, with <b>Save &amp; retry</b>. The status line says <i>the server wants a token</i>, <i>the server rejected the saved token</i>, or, if the server says 403, <i>the server refused access: the project may be read-only for you, or the token may not be allowed to write</i>.</li>
+    <li><b>Get a token</b> next to the field opens the right page in your browser. For a server OverTree does not know, it opens the <a href="https://github.com/EdemBey/overtree#signing-in">Signing in</a> part of the README.</li>
+  </ul>
+  <h4>Where to make one</h4>
+  <table>
+    <tr><th>Server</th><th>How</th></tr>
+    <tr><td>Overleaf</td><td><a href="https://www.overleaf.com/user/settings">Account settings</a>, the Git integration part, <b>Generate token</b>. The plan of the project owner counts.</td></tr>
+    <tr><td>GitHub</td><td>A <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with access to the repository and <i>Contents: Read and write</i>.</td></tr>
+    <tr><td>GitLab</td><td><a href="https://gitlab.com/-/user_settings/personal_access_tokens">Personal access tokens</a> with <code>read_repository</code> and <code>write_repository</code>. On your own GitLab, the same page of your server.</td></tr>
+  </table>
+  <h4>How it is used</h4>
+  <ul>
+    <li>A token belongs to a <b>host</b>, the name of the server, such as <code>git.overleaf.com</code> or <code>github.com</code>. One token serves all projects on that host.</li>
+    <li>It is sent only to that host, and only for the commands of that project. Other servers and other programs never see it.</li>
+    <li><b>Fetch</b> and <b>Sync</b> also work when you have no token saved but git itself knows how to sign in to the server (for example through a credential manager). <b>Clone</b> always uses the saved token.</li>
+    <li>To replace or forget a token, open <a href="#settings-accounts">Settings</a>. <b>Forget…</b> removes it from this computer only. It stays valid on the server until you revoke it there.</li>
+  </ul>
+
+  <h3 id="accounts-overleaf">Your Overleaf account</h3>
+  <p>The git link of Overleaf shows less than the Overleaf website does. It books a whole group's edits on one person and keeps little history. When you connect your account, OverTree reads the rest from Overleaf's own pages:</p>
+  <ul>
+    <li><b>All the authors</b> of a project: everyone invited to it and everyone in its history. They appear on the cards, in the filters and in the graph.</li>
+    <li><b>The real time of the last edit</b>, for sorting. Without it a fresh clone looks as if it was changed just now.</li>
+    <li><b>Who edited on the site</b> since you last looked. The <i>N new</i> chip names them.</li>
+    <li><b>Overleaf's own versions</b> in <a href="#compare">Compare</a>.</li>
+  </ul>
+  <p>It works only for projects whose address is <code>git.overleaf.com</code>. Other projects are not touched.</p>
+  <h4>Connect</h4>
+  <ol>
+    <li>Press <b>Connect Overleaf</b> over the project list (or <b>Connect</b> in <a href="#settings-accounts">Settings</a>).</li>
+    <li>A window titled <i>Sign in to Overleaf</i> opens with Overleaf's own sign-in page. Sign in as you do in the browser: password, Google or your institution.</li>
+    <li>When your project list on Overleaf has loaded, the window closes by itself. The button now reads <b>✓ Overleaf connected</b>, and OverTree reads the history of your projects. This can take a while for many projects.</li>
+  </ol>
+  <p>If you never finish, the window closes itself after 30 minutes. If you are already signed in, it closes at once.</p>
+  <h4>Afterwards</h4>
+  <ul>
+    <li>Click <b>✓ Overleaf connected</b> to read all the histories again from the start. The status line says <i>Overleaf history: N people across your projects</i>.</li>
+    <li>The history is also read after every check of the projects, but only for the projects that got new commits.</li>
+    <li>If Overleaf ends your session, the button goes back to <b>Connect Overleaf</b> and the status line says <i>Overleaf signed you out</i>. Press the button to sign in again.</li>
+    <li><b>Sign out…</b> in Settings makes OverTree forget the sign-in and delete Overleaf's cookies from the sign-in window. Git tokens stay.</li>
+    <li>OverTree keeps the cookies of your session, never your password. They go to Overleaf and nowhere else. They are on this computer, in the <a href="#where">settings folder</a>.</li>
+    <li>Overleaf allows only a limited number of version downloads: about 30 an hour. Compare therefore downloads a version only when you press <b>Compare</b>.</li>
+  </ul>
+
+  <h3 id="accounts-others">Zotero and AI agents</h3>
+  <ul>
+    <li><b>Zotero.</b> The key is asked for by the <b>Zotero</b> button in a project, or added in Settings. <b>Disconnect</b> forgets it on this computer; the key stays valid on zotero.org until you delete it there. A key that does not work is not kept. See <a href="#zotero">Zotero</a>.</li>
+    <li><b>AI agents.</b> Claude Code, Codex, Antigravity and OpenCode keep their own sign-in, for every program on your computer. OverTree does not see their keys. Settings shows which are installed and signed in, and gives the command to sign in. See <a href="#assistant">AI assistant</a>.</li>
+  </ul>
+
+  <h3 id="accounts-safe">How they are stored</h3>
+  <ul>
+    <li>Tokens, the Overleaf cookies and the Zotero key are in one file, <code>tokens.toml</code>, in OverTree's settings folder. On a Mac and on Linux only you can read it.</li>
+    <li>They are never inside a project, never in git, and never shown again: Settings lists names only.</li>
+    <li>A token reaches git through the environment of the git program, never on a command line where other programs could read it. The Overleaf cookies reach <code>curl</code> through its input, not its command line.</li>
+    <li>If <code>tokens.toml</code> is damaged, OverTree refuses to change it and says <i>tokens.toml is broken, fix or delete it</i>. Open the file in a text editor, or delete it and sign in again.</li>
+  </ul>
 
   <h2 id="projects">Projects</h2>
-  <p>The first screen lists your projects. Every one is checked for new commits when OverTree starts; <b>Fetch all</b> checks again.</p>
+  <p>The first screen is the list of your projects. It keeps them in one place, shows what is new in each, and lets you sort them in your own way.</p>
+
+  <h3 id="projects-clone">Clone a project</h3>
+  <p>The steps are in <a href="#start-clone">First steps</a>. These are the details.</p>
   <ul>
-    <li><b>What is new.</b> A chip on the card and a line over the list name the co-authors whose commits you have not seen. Click the chip to compare what you last saw with the newest version.</li>
-    <li><b>Groups.</b> <b>New group</b> makes one. Drag a card onto a group's header, or use the card's <b>Group</b> menu.</li>
-    <li><b>Tags.</b> Add them on a card; click one to see only its projects.</li>
-    <li><b>Order.</b> By last edit, by name, or your own: choose <i>My order</i> and drag the cards.</li>
-    <li><b>Graph.</b> Projects and the people they were written with. A shared person pulls projects together.</li>
-    <li><b>Forget</b> takes a project off the list. Its files stay on your disk.</li>
+    <li><b>Which addresses.</b> An Overleaf project link (<code>overleaf.com/project/…</code> or <code>www.overleaf.com/project/…</code>) or any <code>https://</code> git address. A link to another page of Overleaf, such as the project list, is refused with <i>this Overleaf link isn't a project: open the project and copy its address</i>. If the address holds a user name or a password, they are dropped.</li>
+    <li><b>The folder.</b> The button after <i>into</i> shows the chosen folder, shortened to its last two folders when it is long. Hold the pointer on it to see the whole path. Press it to choose another folder. If you press <b>Clone</b> before choosing, OverTree asks for a folder first.</li>
+    <li><b>The name.</b> The project folder is named like the repository. An Overleaf project is first named by its long number. As long as a project has the name of its repository, OverTree reads the title of the paper (<code>\title</code>, or else the biggest text on the title page) and uses it as the name in the list.</li>
+    <li><b>A folder with that name is already there.</b> If it is a clone of the same address, OverTree just adds it to the list. This is how you add a project you cloned earlier, or one you forgot. If it is something else, you see <i>… already exists</i>.</li>
+    <li><b>If the clone fails,</b> the half-made folder is removed and the message says why. A bad address gives a short message, such as <i>not a valid URL</i>. What you typed stays in the field.</li>
+    <li>While a clone runs, the button is grey and the message line says <i>Cloning…</i>. A big project can take a while.</li>
   </ul>
+
+  <h3 id="projects-news">What is new</h3>
+  <p>OverTree asks the server of every project for new commits when it starts, four projects at a time. The line over the list tells how it goes:</p>
+  <ul>
+    <li><i>Checking N projects for new commits…</i> while it runs.</li>
+    <li><i>New since you last looked:</i> and one chip for each project that has news, with the names of the co-authors.</li>
+    <li><i>No new commits · checked 14:05</i> when there is none.</li>
+    <li><i>N not checked: the reason</i> when a server could not be reached or wants a token. Hold the pointer on it to see which projects. The card of such a project says <i>not checked</i> and the reason.</li>
+  </ul>
+  <p>A card with news has a chip such as <b>3 new · Anna, Ben</b>. Hold the pointer on it to read the first eight commits. Click it, and OverTree opens the project in <a href="#compare">Compare</a>, with what you last saw on the left and the newest version on the server on the right. Nothing is merged yet: you read first and press Sync when you want the changes. Opening them this way marks them as seen. The <b>×</b> beside the chip marks them as seen without opening.</p>
+  <h4>Details</h4>
+  <ul>
+    <li><b>Fetch all</b> checks all projects again. <b>Fetch</b> on a card (it appears when you point at the card) checks only that one. A card in the middle of a check has its <b>Fetch</b> button greyed.</li>
+    <li>The list is checked again when you come back to it after more than half an hour, and when you return to the window after that time.</li>
+    <li>Your own commits are not news once your copy has them. At most 50 new commits are counted for a project.</li>
+    <li>A project listed for the first time starts with nothing new. When the only new commits are your own, they are marked as seen by themselves.</li>
+    <li>The first fetch of a big project can be slow. A transfer that gets no data at all for five minutes is given up.</li>
+    <li>Without a network, the projects show <i>not checked</i>, and everything else still works.</li>
+  </ul>
+
+  <h3 id="projects-card">The card</h3>
+  <p>Each card has two lines. The first has the name of the project, what is new in it, and when it was last changed (<i>just now</i>, <i>5 h ago</i>, <i>yesterday</i>, <i>12 days ago</i>, then the date). The second has the authors and tags, and the path of the folder.</p>
+  <p>Point at a card, or move the keyboard focus into it, to see its tools:</p>
+  <table>
+    <tr><th>Tool</th><th>What it does</th></tr>
+    <tr><td><b>Name</b></td><td>Opens the project.</td></tr>
+    <tr><td><b>✎</b> beside the name</td><td>Renames the project. Enter saves, Esc cancels. The new name is only in OverTree: the folder and the server keep theirs.</td></tr>
+    <tr><td><b>+ tag</b></td><td>Type a word and press Enter to add a tag.</td></tr>
+    <tr><td><b>Group ▾</b></td><td>Moves the project to a group. Right-click on the card opens the same menu.</td></tr>
+    <tr><td><b>Fetch</b></td><td>Asks this project's server for new commits.</td></tr>
+    <tr><td><b>Forget</b></td><td>Takes the project off the list, after you confirm. Its files stay on your disk. Its name in the list, its tags and its group are lost. To get it back, clone the same address into the same folder.</td></tr>
+  </table>
+
+  <h3 id="projects-tags">Tags and authors</h3>
+  <ul>
+    <li><b>Authors</b> are chips made from the git history, and from Overleaf's history if you are <a href="#accounts-overleaf">connected</a>. Of the names used with one e-mail address the longest wins. Two spellings that differ by an accent show as two chips, but the filter and the graph take them as one person.</li>
+    <li><b>Tags</b> are your own words. Add one with <b>+ tag</b>. The <b>×</b> on a tag removes it from that project.</li>
+    <li>Click an author or a tag, and the list shows only the projects that have it. <b>Filter:</b> and the word appear over the list. Click the chip again, or the <b>×</b> there, to show all. While a filter is on, groups with no matching project are hidden.</li>
+  </ul>
+
+  <h3 id="projects-order">Order</h3>
+  <p>The menu over the list has three choices. OverTree remembers your choice.</p>
+  <table>
+    <tr><th>Choice</th><th>Order</th></tr>
+    <tr><td><b>Last edited</b></td><td>The newest change first. For Overleaf projects the time comes from Overleaf's history when you are connected.</td></tr>
+    <tr><td><b>Name</b></td><td>A to Z. Numbers count as numbers, so <i>Paper 2</i> comes before <i>Paper 10</i>.</td></tr>
+    <tr><td><b>My order</b></td><td>The order you made by dragging.</td></tr>
+  </table>
+  <p>To drag, press a card anywhere except on its buttons and fields, and move it up or down. The other cards make room. Letting go saves the new place and switches the list to <b>My order</b>. While the groups are on, dragging a card into another group changes its group and keeps the sort.</p>
+
+  <h3 id="projects-groups">Groups</h3>
+  <p>A group is a section of the list with a name you choose, such as <i>Thesis</i> or <i>Teaching</i>. A project is in one group at most.</p>
+  <ol>
+    <li>Press <b>New group</b>. A row opens at the top for the name. Enter makes the group; Esc, or an empty name, does not.</li>
+    <li>Put projects in it: drag a card past the header of the group, or use the card's <b>Group ▾</b> menu (or right-click). The menu lists <b>No group</b>, each group with a tick on the current one, and <b>New group…</b>.</li>
+  </ol>
+  <ul>
+    <li><b>Header.</b> It shows an arrow, the name and the number of projects. Click it to fold the group. OverTree remembers which are folded.</li>
+    <li><b>The ⋯ menu</b> of a group: <b>Rename</b>, <b>Move up</b>, <b>Move down</b> and <b>Delete group…</b>. Deleting asks first, and no project is deleted: its projects move out of the group.</li>
+    <li>Projects with no group are under a header called <b>No group</b>. That header appears once you have a group.</li>
+    <li>Names are cut at both ends and must not be empty. Two groups cannot have the same name, even if only the capital letters differ.</li>
+    <li>Sorting works inside each group. An empty group stays, so you can drop cards on it.</li>
+    <li>Groups, tags and the order are saved in <code>config.toml</code> in OverTree's settings folder, not in the projects and not on any server.</li>
+  </ul>
+
+  <h3 id="projects-graph">The graph</h3>
+  <p>The <b>Graph</b> button shows how your projects are linked by the people who wrote them. Press it again to go back to the list.</p>
+  <ul>
+    <li><b>Squares</b> are projects. <b>Circles</b> are co-authors. A person in several projects is bigger and bold, and pulls those projects together.</li>
+    <li>The person who is in more projects than anyone else is taken to be you. You are left out, and so are projects with no co-author. A line under the graph says what was left out. If two people are tied for the most, nobody is left out.</li>
+    <li><b>Point</b> at a node to light it and the nodes linked to it; a line under the graph names the person or the project and the projects they share.</li>
+    <li><b>Click a project</b> to open it. <b>Click a person</b> to filter the list by them, as an author chip does. Click again to clear it.</li>
+    <li><b>Move the nodes</b> by dragging, <b>pan</b> by dragging the empty space, and <b>zoom</b> with Ctrl and the scroll wheel (a plain scroll moves the page). Your layout is remembered. A new node is placed next to the nodes it is linked to.</li>
+    <li><b>Reset layout</b> (it shows while the graph is open) forgets all places and lays everything out again.</li>
+    <li>Without any co-author in your projects, the graph says <i>Nothing to link yet</i>.</li>
+  </ul>
+
   <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/groups.png" alt="The project list in groups" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/groups.png" alt="The project list in groups" width="2880" height="1800"></p>
 
-  <h2 id="files">Files</h2>
-  <p>The left pane shows every file of the project. TeX files, scripts and notes open as text. Others open in a viewer:</p>
-  <ul>
-    <li><b>Pictures</b> (PNG, JPEG, GIF, WebP, SVG) and <b>PDFs</b>.</li>
-    <li><b>Tables of data</b> (CSV, TSV), with a form that makes a table or a plot of them: see <a href="#data">Tables and plots from CSV files</a>.</li>
-  </ul>
-  <p>The star marks the main file, the one TeX starts with. Change it with <b>Main file</b> in the status bar. Files are saved as you type.</p>
+<h2 id="files">Files and the viewer</h2>
+<p>The project window has three panes: the file list on the left, the editor in the middle and the PDF on the right. A fourth pane shows a <a href="#plugins">plugin</a> when you open one.</p>
 
-  <h2 id="build">Building the PDF</h2>
-  <table>
-    <tr><th>Button</th><th></th></tr>
-    <tr><td><b>Compile</b> <kbd>⌘↵</kbd></td><td>One quick pass. References and the table of contents may be one build behind. The first build is always a full one.</td></tr>
-    <tr><td><b>Full</b> <kbd>⇧⌘↵</kbd></td><td>Runs latexmk until references and the bibliography settle.</td></tr>
-    <tr><td><b>This file only</b></td><td>Over the PDF, when a chapter or another part is open. Builds and shows that file alone, with the preamble of the project. References take their numbers from the last build of the whole document; chapters and pages count from 1. <b>Whole document</b> goes back. It works with pdfLaTeX, XeLaTeX and LuaLaTeX.</td></tr>
-  </table>
-  <p><b>The engine</b> is chosen in the status bar: pdfLaTeX, LaTeX, XeLaTeX or LuaLaTeX. When the project seems to need another one than is set, a bar over the PDF asks whether to switch.</p>
-  <p><b>Errors</b> are listed under the editor. Click one to go to its line. If nothing has changed since the last build, TeX does not run again.</p>
+<h3 id="files-tree">The file list</h3>
+<p>The list shows the whole project folder. The files of the paper are normal: <code>.tex</code>, <code>.bib</code>, <code>.sty</code> and <code>.cls</code>. Other files, such as pictures and data, are grey. You can click them too.</p>
+<ul>
+  <li>Click a folder to fold or open it.</li>
+  <li>The open file is in bold. A dot (<b>●</b>) before a name means you typed something that is not saved yet.</li>
+  <li>A star (<b>★</b>) marks the main file. See <a href="#build-main">The main file</a>.</li>
+  <li>The list hides what you do not need: files that start with a dot, <code>.git</code>, <code>node_modules</code>, the folders <code>builds</code>, <code>.cache</code> and <code>.overtree</code> at the top, and the files TeX makes on the side (<code>.aux</code>, <code>.log</code>, <code>.out</code>, <code>.toc</code>, <code>.fls</code>, <code>.fdb_latexmk</code>, <code>.blg</code>, <code>.lof</code>, <code>.lot</code>, <code>.synctex.gz</code>).</li>
+  <li>The list shows at most 5000 other files.</li>
+</ul>
+<p>OverTree has no button to make, rename or delete a file. Do that in your file manager. The list updates after a <a href="#sync">sync</a>, when an <a href="#assistant">agent</a> finishes, and when <a href="#zotero">Zotero</a> makes a <code>.bib</code> file. To see a file you added yourself, go back to the project list and open the project again.</p>
+<p>To search all files, press <kbd>⇧⌘F</kbd>. See <a href="#search">Search</a>.</p>
 
-  <h2 id="editor">The editor</h2>
-  <p><b>Completion.</b> Type <code>\</code> for commands, those most used first and those of your project too. Inside the braces it offers what belongs there:</p>
-  <table>
-    <tr><th>After</th><th>It offers</th></tr>
-    <tr><td><code>\cite{</code></td><td>The keys of your <code>.bib</code>, with titles</td></tr>
-    <tr><td><code>\ref{</code>, <code>\eqref{</code>, <code>\cref{</code></td><td>The labels of the project</td></tr>
-    <tr><td><code>\begin{</code></td><td>Environments; the <code>\end</code> is written with it</td></tr>
-    <tr><td><code>\input{</code>, <code>\includegraphics{</code></td><td>The files that fit</td></tr>
-    <tr><td><code>\usepackage{</code>, <code>\documentclass{</code></td><td>Common packages and classes</td></tr>
-    <tr><td><code>\plot{</code>, <code>\datatable{</code></td><td>Your CSV files; in the brackets, options and column names</td></tr>
-  </table>
-  <p><b>Comments.</b> <kbd>⌘/</kbd> comments lines out and in again. <kbd>⇧⌘C</kbd> starts a comment for your co-authors: a <code>%</code> line with your name and the date.</p>
-  <p><b>Bold and italic:</b> <kbd>⌘B</kbd> and <kbd>⌘I</kbd> put the selected text in <code>\textbf</code> or <code>\textit</code>.</p>
-  <p><b>Right-click</b> for the same actions. With Shift you get the system's menu instead, with its spelling suggestions.</p>
-  <p><b>Vim.</b> The <b>Vim Mode</b> button over the editor turns it on. <code>:w</code> compiles.</p>
+<h3 id="files-viewer">Pictures, PDFs and data files</h3>
+<p>Click a picture, a PDF or a data file, and the middle pane shows it instead of the editor.</p>
+<table>
+  <tr><th>File</th><th>What you see</th></tr>
+  <tr><td><code>.png</code> <code>.jpg</code> <code>.jpeg</code> <code>.gif</code> <code>.webp</code></td><td>The picture, with its size in bytes and its width and height.</td></tr>
+  <tr><td><code>.svg</code></td><td>The picture. It is shown as an image, so a script inside it never runs.</td></tr>
+  <tr><td><code>.pdf</code></td><td>The pages. At most 30 pages are shown, with the text "N pages" and the size.</td></tr>
+  <tr><td><code>.csv</code> <code>.tsv</code></td><td>A table of the data, and a form to put it in your paper. See <a href="#data">Tables and plots from data files</a>.</td></tr>
+</table>
+<p>For a CSV file the table is a preview, not the whole file. OverTree reads at most 2000 rows and 4 MB. It shows at most 200 columns and 500 characters in a cell. A line under the table says "The first N rows, C columns" when it cut something. The form appears only when the file has more than a header line.</p>
+<p>Any other text file, such as <code>.txt</code> or <code>.py</code>, opens in the editor, and you can change it there. A file that is not text in UTF-8 is not opened. A file bigger than 100 MB says "is bigger than 100 MB: open it in another program".</p>
 
-  <h2 id="jump">From the source to the PDF and back</h2>
-  <ul>
-    <li><b>Source to PDF:</b> text you select in the source is marked in the PDF. <b>Show in PDF</b> (<kbd>⌥⌘J</kbd>) goes to the line of the cursor.</li>
-    <li><b>PDF to source:</b> double-click a word, or ⌘-click it, and the editor goes to that place, in whichever file it is.</li>
-    <li><b>A whole passage:</b> select text in the PDF and the same passage is selected in the source. When it is in another file, the status bar names the file, and <b>Show in source</b> by the selection opens it. Where the place is not certain, nothing is selected.</li>
-  </ul>
-  <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/selection.png" alt="A sentence selected in the source and marked in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/selection.png" alt="A sentence selected in the source and marked in the PDF" width="2880" height="1800"></p>
+<h3 id="files-save">Saving</h3>
+<p>You do not need to save. OverTree saves one second after you stop typing, and when you press <kbd>⌘S</kbd> (the status bar says "Saved" and the file name). It writes a temporary file first and then swaps it in, so a crash cannot leave half a file.</p>
+<ul>
+  <li><b>Another program changed the file.</b> If you have unsaved typing, a box asks "The file changed on disk". Choose <b>Keep mine</b> or <b>Load theirs</b>. If you typed nothing, the editor loads the new text by itself when you come back to the window.</li>
+  <li><b>Not saved.</b> If a save fails and you leave the project, a box says "Not saved" and offers <b>Leave without saving</b> or <b>Stay</b>.</li>
+  <li><b>Read-only file.</b> You get the message "&lt;file&gt; is read-only".</li>
+  <li><b>Not UTF-8.</b> OverTree edits only text in UTF-8. Another file says "is not text in UTF-8, so it can't be edited here". For a TeX file it adds "convert it to UTF-8".</li>
+  <li><b>Too big.</b> A text file over 20 MB says "is bigger than 20 MB".</li>
+  <li>A file with Windows line ends (CRLF) keeps them.</li>
+</ul>
+<p class="note">If you quit within a second of your last key, that last bit of typing can be lost. Press <kbd>⌘S</kbd> first if you are in a hurry.</p>
 
-  <h2 id="notes">Highlights and notes</h2>
-  <p>Select text in the PDF and choose <b>Highlight</b> (<kbd>⇧⌘H</kbd>) or <b>Note</b>. With ⌥ held, a double-click anywhere on the page leaves a note there. <b>Highlights</b> over the PDF lists them all; <b>Copy all</b> gives them as text.</p>
-  <p>They are yours: they stay on this computer and are never sent with a sync.</p>
+<h3 id="files-panes">Panes</h3>
+<p>Each pane has a <b>−</b> button in its header. It folds the pane to a thin strip, and <b>+</b> opens it again. The keys <kbd>⌥⌘1</kbd>, <kbd>⌥⌘2</kbd> and <kbd>⌥⌘3</kbd> fold the files, the editor and the PDF. One pane always stays open, and the status bar says "One pane always stays open" if you try to fold the last one.</p>
+<p>To change the widths, see <a href="#start-panes">Make room</a>.</p>
 
-  <h2 id="search">Search</h2>
-  <ul>
-    <li><kbd>⇧⌘F</kbd> searches every text file of the project.</li>
-    <li><kbd>⌘F</kbd> searches the open file, or the PDF when the pointer is on it.</li>
-  </ul>
+<h2 id="build">Build and PDF</h2>
+<p>A build turns your <code>.tex</code> files into a PDF. OverTree runs TeX on your computer. It never sends your text anywhere for this. TeX must be installed: MacTeX on a Mac, MiKTeX or TeX Live on Windows, TeX Live on Linux. If it is not, the status bar says "cannot run … is TeX installed (MacTeX, TeX Live or MiKTeX)?".</p>
 
-  <h2 id="data">Tables and plots from CSV files</h2>
-  <p>Write a command in your text, and OverTree makes a table, a plot or a number from a CSV file. When the file changes, the paper changes with the next build.</p>
-  <pre>\plot{training.csv}
-\datatable{runs.csv}
-The mean accuracy is \datastat{runs.csv}{accuracy}{mean}.</pre>
-  <p><b>Nothing to install.</b> With the first such command OverTree adds the file <code>overtree-data.sty</code> beside your main file and the line <code>\usepackage{overtree-data}</code> to its preamble. It is an ordinary LaTeX package, so the paper also builds on Overleaf and for co-authors who do not use OverTree.</p>
-  <p><b>Without writing it yourself:</b> open the CSV file from the list of files, choose what to make and which columns, and press <b>Insert</b>. The command goes where the cursor is in your <code>.tex</code> file.</p>
+<h3 id="build-compile">Compile and Full</h3>
+<table>
+  <tr><th>Button</th><th>Keys</th><th>What it does</th></tr>
+  <tr><td><b>Compile</b></td><td><kbd>⌘↵</kbd></td><td>A quick pass: TeX runs once. It is fast. References and citations can be one step behind. The status says "Quick pass (refs may lag — Full for final)".</td></tr>
+  <tr><td><b>Full</b></td><td><kbd>⇧⌘↵</kbd></td><td>Runs TeX as many times as needed (with <code>latexmk</code>), and BibTeX or Biber when you cite. Use it for the final PDF.</td></tr>
+</table>
+<p>A quick pass needs the files from an earlier full build. So the first build of a project is always full. With the engine <b>LaTeX</b> there is no quick pass: every build is full.</p>
+<p>While TeX runs, the status bar says "Compiling…". When it ends you see "Compiled", or "Build failed", or the number of errors.</p>
+<p>If nothing in the project changed since the last build, OverTree shows the old PDF and says "Nothing changed since the last build · showing it". It compares every file except <code>.git</code>, <code>builds</code>, <code>.cache</code>, <code>.overtree</code> and the TeX output. Files up to 1 MB are compared by their content, bigger ones by size and date.</p>
+<p>A build stops after 10 minutes. The status says "TeX ran for more than 10 minutes". On a Mac, TeX runs in a sandbox. See <a href="#safety">Safety</a>.</p>
+<p>The project's own <code>latexmkrc</code> file is never read. OverTree always runs <code>latexmk</code> with its own settings, so commands in that file never run. The document itself is still a program: see <a href="#safety">Projects from other people</a>.</p>
+<p>If the project is saved in git and has no unsaved change, OverTree also keeps the PDF of each full build in the folder <code>builds</code>. It keeps the 20 most recently used.</p>
 
-  <h3 id="data-commands">The four commands</h3>
-  <table>
-    <tr><th>Command</th><th>What it gives</th></tr>
-    <tr><td><code>\datatable[options]{file}</code></td><td>A table</td></tr>
-    <tr><td><code>\plot[options]{file}</code></td><td>A plot. <code>\dataplot</code> is the same, for when another package has a <code>\plot</code></td></tr>
-    <tr><td><code>\datastat[options]{file}{column}{mean}</code></td><td>A number in the text: <code>mean</code>, <code>sd</code>, <code>median</code>, <code>min</code>, <code>max</code>, <code>sum</code> or <code>count</code></td></tr>
-    <tr><td><code>\datacell[options]{file}{column}{3}</code></td><td>One cell, here the one in the third row</td></tr>
-  </table>
-  <p>Options go in the brackets, with commas between them. A value that has a comma itself goes in braces: <code>y={train, test}</code>. The path of the file starts at the folder of the main file. A column is its name in the first line of the file, or its number.</p>
+<h3 id="build-engine">The engine</h3>
+<p>The engine is the TeX program. Pick it in the status bar. OverTree remembers your choice for each project.</p>
+<table>
+  <tr><th>Engine</th><th>Use it for</th></tr>
+  <tr><td><b>pdfLaTeX</b></td><td>Most papers. The default.</td></tr>
+  <tr><td><b>XeLaTeX</b></td><td>Fonts from your computer, and languages with other scripts.</td></tr>
+  <tr><td><b>LuaLaTeX</b></td><td>The same as XeLaTeX, and Lua code.</td></tr>
+  <tr><td><b>LaTeX</b></td><td>The old way, through DVI. Always a full build.</td></tr>
+</table>
+<p>If you never chose an engine for a project, OverTree looks at the document and may show a bar over the PDF with the buttons <b>Switch to …</b> and <b>Keep …</b>. It reads these signs:</p>
+<ul>
+  <li>A line <code>% !TEX program = lualatex</code> in the first 20 lines. This decides first.</li>
+  <li>The package <code>luacode</code> or <code>luatexja</code> means LuaLaTeX.</li>
+  <li>The package <code>xeCJK</code>, <code>xltxtra</code> or <code>mathspec</code> means XeLaTeX.</li>
+  <li>The package <code>fontspec</code>, <code>unicode-math</code> or <code>polyglossia</code> means LuaLaTeX or XeLaTeX.</li>
+</ul>
+<p>If the preamble tests the engine itself (for example with <code>\ifluatex</code>), OverTree does not ask. Your answer is remembered for the project.</p>
+<p>Nothing is built until you answer, and Compare does not open. The status says "Not built yet: choose the TeX engine over the PDF".</p>
 
-  <h3 id="data-examples">Examples</h3>
-  <p>These use three made-up files. <code>runs.csv</code> has the columns model, task, accuracy, sd and loss; <code>training.csv</code> has epoch, train and test; <code>scores.csv</code> has a method and a score for each task.</p>
-  <div class="ex"><pre>\datatable[
+<h3 id="build-main">The main file</h3>
+<p>The main file is the one TeX starts from. A <b>★</b> marks it in the file list. Change it with the <b>Main file</b> menu in the status bar. The menu lists the <code>.tex</code> files. The status says "&lt;file&gt; is now the main file".</p>
+<p>OverTree picks a main file for you: <code>main.tex</code> if it has <code>\begin{document}</code>; if not, the first <code>.tex</code> file that has it; if there is none, the first <code>.tex</code> file.</p>
+
+<h3 id="build-part">This file only</h3>
+<p>In a long paper you can build one file alone. Open a <code>.tex</code> file that is not the main file. A button <b>This file only</b> appears. Press it and the PDF title becomes "PDF · only &lt;file&gt;". OverTree builds the preamble of the main file and then your file, so it is much faster.</p>
+<ul>
+  <li>Numbers of references come from your last whole build. Chapters and pages count from 1.</li>
+  <li>Press <b>Whole document</b> to go back. A <b>Full</b> build also goes back.</li>
+  <li>It works with pdfLaTeX, XeLaTeX and LuaLaTeX. With LaTeX you get "A single file can be shown with pdfLaTeX, XeLaTeX or LuaLaTeX, not with LaTeX".</li>
+  <li>A file that has its own <code>\documentclass</code> is built as a document, in any engine.</li>
+  <li>A file name with one of <code>% # $ &amp; ^ ~ \ { } "</code> is refused.</li>
+</ul>
+
+<h3 id="build-errors">Errors</h3>
+<p>When a build fails, a panel lists the errors as <code>file:line message</code>. Click one to open the line in the editor. If TeX failed but gave no error OverTree could read, the panel shows the last 30 lines of the TeX output.</p>
+<p>The status "N errors" means the PDF may still be there, from the last good build, or a partial one. Read the first error first: later ones often come from it.</p>
+
+<h3 id="build-pdf">The PDF pane</h3>
+<ul>
+  <li><b>Zoom.</b> Hold <kbd>⌘</kbd> (Ctrl on Windows and Linux) and use the mouse wheel, or pinch on a trackpad. The range is 40% to 400%.</li>
+  <li><b>Big papers.</b> Pages are drawn only when they are close to the view (within 1500 pixels), so a long paper opens fast.</li>
+  <li><b>Search.</b> See <a href="#search-pdf">Search in the PDF</a>.</li>
+  <li><b>Highlights and notes.</b> See <a href="#notes">Highlights and notes</a>.</li>
+  <li><b>Jump to the source.</b> See <a href="#jump">Jump between source and PDF</a>.</li>
+  <li><b>An agent is editing.</b> The PDF follows the edits and marks them. See <a href="#assistant-marks">What the agent changed</a>.</li>
+</ul>
+<p>If you change the engine or the main file, the old PDF stays until the next build ends. If a build makes no PDF, the pages on screen stay, unless you changed the main file. A build with errors can replace them with a partial PDF.</p>
+
+<h2 id="editor">The editor</h2>
+<p>The editor is made for LaTeX. It colours the code, wraps long lines, marks errors in a strip at the left edge, and checks spelling with your system's spell checker. It follows the light or dark look of your system. Automatic correction is off, so it never changes a word under you.</p>
+
+<h3 id="editor-complete">Completion</h3>
+<p>Type a backslash and a list of commands opens (a few hundred). The common ones come first. Commands that you defined in the project are marked "in this project". Press <kbd>↵</kbd> to take one. Some commands fill in a shape with fields. <kbd>Tab</kbd> moves to the next field.</p>
+<p>Inside the braces of some commands, OverTree offers what fits there:</p>
+<table>
+  <tr><th>After</th><th>The list</th></tr>
+  <tr><td><code>\cite</code> and every command with "cite" in its name</td><td>Keys from your <code>.bib</code> files, each with its title, and from <code>\bibitem</code> lines.</td></tr>
+  <tr><td><code>\ref</code> <code>\eqref</code> <code>\autoref</code> <code>\pageref</code> <code>\nameref</code> <code>\cref</code> <code>\Cref</code> <code>\vref</code> <code>\Vref</code> <code>\crefrange</code></td><td>The labels in the project. A <code>label=</code> you gave to a <code>\plot</code> or <code>\datatable</code> is included.</td></tr>
+  <tr><td><code>\begin{</code></td><td>About 60 environments, and the ones the project defines. OverTree also writes the matching <code>\end{…}</code>, and the arguments for <code>tabular</code>, <code>minipage</code> and the like. A list gets a first <code>\item</code>.</td></tr>
+  <tr><td><code>\end{</code></td><td>The environment that is still open.</td></tr>
+  <tr><td><code>\input</code> <code>\include</code> <code>\subfile</code></td><td>The <code>.tex</code> files, with paths from the folder of the main file.</td></tr>
+  <tr><td><code>\includegraphics</code> <code>\includepdf</code></td><td>Pictures and PDFs in the project (<code>png</code>, <code>jpg</code>, <code>jpeg</code>, <code>pdf</code>).</td></tr>
+  <tr><td><code>\bibliography</code> <code>\addbibresource</code></td><td>The <code>.bib</code> files.</td></tr>
+  <tr><td><code>\usepackage</code> <code>\RequirePackage</code></td><td>About 60 common packages, and the <code>.sty</code> files of the project.</td></tr>
+  <tr><td><code>\documentclass</code></td><td><code>article</code>, <code>report</code>, <code>book</code>, <code>letter</code>, <code>beamer</code>, <code>memoir</code>, <code>scrartcl</code>, <code>scrreprt</code>, <code>scrbook</code>, <code>standalone</code>, <code>IEEEtran</code>, <code>acmart</code>, <code>llncs</code>, <code>elsarticle</code>, and the <code>.cls</code> files of the project.</td></tr>
+  <tr><td><code>\plot</code> <code>\datatable</code> <code>\datastat</code> <code>\datacell</code></td><td>The options and their values, the CSV files, the column names and the statistics. See <a href="#data">Tables and plots from data files</a>.</td></tr>
+</table>
+<p>After you pick a <code>\cite</code>, <code>\ref</code>, <code>\begin</code>, <code>\end</code>, <code>\input</code>, <code>\include</code>, <code>\includegraphics</code>, <code>\usepackage</code>, <code>\documentclass</code>, <code>\bibliography</code> or <code>\addbibresource</code> command (or a data command), the list for its argument opens by itself.</p>
+
+<h3 id="editor-keys">Keys and menu</h3>
+<table>
+  <tr><th>Keys</th><th>What it does</th></tr>
+  <tr><td><kbd>⌘B</kbd></td><td>Puts the selected text in <code>\textbf{…}</code>.</td></tr>
+  <tr><td><kbd>⌘I</kbd></td><td>Puts the selected text in <code>\textit{…}</code>.</td></tr>
+  <tr><td><kbd>⌘/</kbd></td><td>Turns the lines you selected into comments, or back. It works on keyboards with other alphabets too.</td></tr>
+  <tr><td><kbd>⇧⌘C</kbd></td><td>Adds a signed comment for your co-authors. See below.</td></tr>
+  <tr><td><kbd>⌥⌘J</kbd></td><td>Show in PDF. See <a href="#jump">Jump between source and PDF</a>.</td></tr>
+  <tr><td><kbd>⌘F</kbd></td><td>Search in this file.</td></tr>
+  <tr><td><kbd>⇧⌘F</kbd></td><td>Search in all files. See <a href="#search">Search</a>.</td></tr>
+  <tr><td><kbd>⌘S</kbd></td><td>Save now.</td></tr>
+</table>
+<p>The full list of keys is in <a href="#keys">Keyboard shortcuts</a>.</p>
+<p>Right-click in the text to get a menu with <b>Comment for co-authors</b>, <b>Comment out</b>, <b>Show in PDF</b>, <b>Cut</b>, <b>Copy</b> and <b>Paste</b>. On Linux, and in Vim mode on Windows, you get the system menu. Hold <kbd>⇧</kbd> while you right-click to get the system menu anywhere, for example to see spelling suggestions.</p>
+
+<h3 id="editor-comment">Comments for co-authors</h3>
+<p>Press <kbd>⇧⌘C</kbd> (or use the right-click menu). OverTree adds a line above the cursor line:</p>
+<pre>% [Anna, 2026-12-28] 
+</pre>
+<p>The name is the one set for git on your computer (<code>git config user.name</code>). The cursor is at the end of the line: type your note there. The line starts with <code>%</code>, so it never shows in the PDF. Your co-authors see it in the source, with your name and the day.</p>
+
+<h3 id="editor-vim">Vim mode</h3>
+<p>The button <b>Vim Mode</b> turns on Vim keys. The button stays pressed while it is on, and OverTree remembers it. In Vim mode <code>:w</code> compiles, and <code>j</code> and <code>k</code> move by screen line, so wrapped lines work as you expect.</p>
+
+<h3 id="editor-merge">While a sync is merging</h3>
+<p>While a <a href="#sync">sync</a> merges a file, the editor is read-only for a moment. <kbd>⌘B</kbd> and <kbd>⌘I</kbd> do nothing then. If you add a comment, the status bar says "A sync is merging this file: comment in a moment". Try again after a second. To fix a conflict, see <a href="#sync">Sync</a>.</p>
+
+<h2 id="jump">Jump between source and PDF</h2>
+<p>OverTree links each place in the PDF to its line in the source. This uses SyncTeX, a part of TeX. You need a build without errors first. If the last build failed, or one is still running, you see "This PDF is not linked to the source: the last build failed, or one is still running. Compile again without errors first."</p>
+<p class="note">The jump needs the <code>synctex</code> program. It comes with MacTeX, TeX Live and MiKTeX.</p>
+
+<h3 id="jump-forward">From the source to the PDF</h3>
+<ul>
+  <li><b>By selecting.</b> Select some text in the editor. About a quarter of a second later, the same words are marked in the PDF.</li>
+  <li><b>With a key.</b> Put the cursor in a line and press <kbd>⌥⌘J</kbd>, or use the <b>Show in PDF</b> button or the right-click menu. The PDF scrolls to the place and flashes it for one and a half seconds.</li>
+</ul>
+<p>Two messages can appear. "Compile first: there is no PDF to find the line in" means you have not built yet. "Line N of &lt;file&gt; prints nothing in the PDF" means the line has no text that shows, for example a comment.</p>
+
+<h3 id="jump-back">From the PDF to the source</h3>
+<ul>
+  <li><b>Double-click a word</b> in the PDF, or <b>click it while you hold</b> <kbd>⌘</kbd> (Ctrl on Windows and Linux). The editor opens the file, flashes the line and selects the word.</li>
+  <li><b>Select text</b> in the PDF. OverTree selects the same passage in the source, when it is sure which one it is. If it is not sure, nothing is selected. If the passage is in another file, the status bar says "This text is in &lt;file&gt;: ⌥⌘J opens it". Press <kbd>⌥⌘J</kbd>, or use <b>Show in source</b> in the bar that appears under your selection: this also works when it was not sure, and then goes to the first word.</li>
+</ul>
+<p>Some parts of a page are made by TeX and not by you, for example a page number or a number in a list. For those you get "No source line for this spot: TeX made this part itself".</p>
+<p>TeX is not exact about where a word came from, so OverTree asks several times along the line and takes the answer that comes most. If the word is not in that line, it searches your files for the words around it. A footnote mark that sticks to a word (like "simulator2") is ignored.</p>
+
+<p class="shot"><img loading="lazy" class="shot-light" src="shots/light/selection.png" alt="A sentence selected in the source and marked in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/selection.png" alt="A sentence selected in the source and marked in the PDF" width="2880" height="1800"></p>
+
+<h2 id="notes">Highlights and notes</h2>
+<p>You can mark text in the PDF with a yellow highlight, and write notes on it. This is for you while you read and revise. Highlights and notes are saved only on this computer, in the file <code>.overtree/notes.json</code> in the project. They are never committed and never synced, so your co-authors do not see them. For notes that you want them to see, use a <a href="#editor-comment">comment in the source</a>.</p>
+
+<h3 id="notes-make">Make a highlight or a note</h3>
+<ol>
+  <li>Select text in the PDF and let go of the mouse. A small bar appears with <b>Highlight</b>, <b>Show in source</b> and <b>Note</b>.</li>
+  <li>Press <b>Highlight</b> (<kbd>⇧⌘H</kbd>) to mark the text. A passage over two pages makes one highlight for each page.</li>
+  <li>Press <b>Note</b> to write a note on it. For a note on a place without text, hold <kbd>⌥</kbd> and double-click it.</li>
+</ol>
+<p>The right-click menu on the PDF has <b>Show in source</b> (<kbd>⌥⌘J</kbd>), <b>Highlight</b> (<kbd>⇧⌘H</kbd>, grey without a selection), <b>Note</b> and <b>Copy</b>. Hold <kbd>⇧</kbd> for the system menu.</p>
+
+<h3 id="notes-edit">Change or remove one</h3>
+<p>Click a highlight to open a small box with the quoted text and the buttons <b>Add note</b>, <b>Remove</b> and <b>Done</b>. A note shows as a pin in the PDF. Click the pin to open the box with the text field "Your note (only on this computer)" and the buttons <b>To source</b>, <b>Delete</b> and <b>Done</b>.</p>
+<ul>
+  <li><kbd>⌘↵</kbd> or <kbd>Esc</kbd> closes the box. A note with no text is deleted.</li>
+  <li><b>To source</b> turns the note into a signed comment line in the source, at the line the note points to, and then removes the note. The button shows only when the note knows its line.</li>
+</ul>
+
+<h3 id="notes-list">The list</h3>
+<p>The <b>Highlights</b> button over the PDF opens a list. A number on the button counts the entries. The list has a filter with three choices: <b>Highlights and notes</b>, <b>Highlights only</b> and <b>Notes only</b>.</p>
+<ul>
+  <li>Each row says "Highlight", the page and the date, and shows the note under it.</li>
+  <li>Click a row to scroll to it. It flashes.</li>
+  <li>The row buttons are <b>Edit note</b> or <b>Add note</b>, <b>Edit</b>, and <b>Remove</b>.</li>
+  <li><b>Copy all</b> puts everything in your clipboard as text. There is a heading for each page, the quote of each highlight, and "Note:" lines. The status says "Copied N highlights and notes as text".</li>
+  <li>When the list is empty it says "Nothing yet. Select text in the PDF, then choose Highlight (⇧⌘H) or Note." With a filter that hides everything it says "Nothing of this kind."</li>
+</ul>
+
+<h3 id="notes-after">After you build again</h3>
+<p>Text moves when you edit. After each build, OverTree finds your highlights again by their words. If the text is gone, the mark stays where it was. A note follows the number of its source line: if you add or delete lines above it, it can end up beside other text. Notes you make on a "This file only" view belong to that file.</p>
+<p class="note">If <code>notes.json</code> is damaged, the list says "notes.json is broken: …" and new notes are not saved ("notes.json could not be read, so new notes are not saved"). Fix or delete the file, then reopen the project.</p>
+
+<p class="shot"><img loading="lazy" class="shot-light" src="shots/light/highlights.png" alt="The list of highlights and notes over the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/highlights.png" alt="The list of highlights and notes over the PDF" width="2880" height="1800"></p>
+
+<h2 id="search">Search</h2>
+
+<h3 id="search-project">Search in all files</h3>
+<p>Press <kbd>⇧⌘F</kbd>, or press the <b>Search</b> button above the file list. Type, and the results appear after a short pause (0.2 seconds). OverTree saves your open file first, so the results are up to date.</p>
+<ul>
+  <li>It looks for the exact letters you type. Capitals do not matter.</li>
+  <li>Each result shows the file and line, and the text with your match marked.</li>
+  <li><kbd>↑</kbd> and <kbd>↓</kbd> move through the results. <kbd>↵</kbd> opens one in the editor. <kbd>Esc</kbd> closes the panel (the close button says "Close (Esc)").</li>
+  <li>If text was selected on one line (up to 100 characters), it is put in the box for you.</li>
+  <li>The count says "No matches" or "N lines in M files".</li>
+</ul>
+<p>It shows at most 500 lines ("First 500 matches; more are not shown"). It skips files over 4 MB, files that are not text in UTF-8, and the folders the file list hides.</p>
+
+<h3 id="search-pdf">Search in the PDF</h3>
+<p>Click in the PDF and press <kbd>⌘F</kbd>. A bar "Find in PDF" opens. Pointing at the PDF is enough when the cursor is not in the editor.</p>
+<ul>
+  <li><kbd>↵</kbd> goes to the next match (button "Next match (↵)"). <kbd>⇧↵</kbd> goes to the one before (button "Previous match (⇧↵)").</li>
+  <li><kbd>Esc</kbd> or the <b>×</b> button closes the bar.</li>
+  <li>The count says "n / N". While OverTree reads the text it says "Reading text…". With no match it says "No matches". It counts up to 5000: after that you see "n / 5000+".</li>
+  <li>Capitals do not matter. A ligature such as "ﬁ" matches "fi". A word split by a hyphen at the end of a line (like "detec- tor") is found as one word. Several spaces, or a line break, count as one space.</li>
+  <li>If text was selected in the PDF (up to 100 characters), it is put in the box.</li>
+</ul>
+<p>This search also works in the old and new PDF of <a href="#compare">Compare</a>. If there is no PDF yet, the status says "There is no PDF here to search yet".</p>
+<p>With the cursor in the editor, <kbd>⌘F</kbd> is the editor's own search, for the open file.</p>
+
+<p class="shot"><img loading="lazy" class="shot-light" src="shots/light/search.png" alt="Search in all files of a project" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/search.png" alt="Search in all files of a project" width="2880" height="1800"></p>
+
+<h2 id="data">Tables and plots from data files</h2>
+<p>If your results are in a CSV file, you do not have to type them again. OverTree gives you four commands. They read the file when TeX runs, and draw a table or a plot, so the paper always shows the file as it is now. Change a number in the file, build again, and the figure changes.</p>
+<p>A CSV file is a text file with one row per line and the cells split by commas. The first line holds the names of the columns. Excel and R can save as CSV. A TSV file is the same with tabs.</p>
+<table>
+  <tr><th>Command</th><th>What it gives</th></tr>
+  <tr><td><code>\datatable[options]{file}</code></td><td>A table</td></tr>
+  <tr><td><code>\plot[options]{file}</code></td><td>A plot. <code>\dataplot</code> is the same, for when another package has a <code>\plot</code></td></tr>
+  <tr><td><code>\datastat[options]{file}{column}{mean}</code></td><td>A number in the text: <code>mean</code>, <code>sd</code>, <code>median</code>, <code>min</code>, <code>max</code>, <code>sum</code> or <code>count</code></td></tr>
+  <tr><td><code>\datacell[options]{file}{column}{3}</code></td><td>One cell, here the one in the third row</td></tr>
+</table>
+<p>Options go in the brackets, with commas between them. A value that has a comma itself goes in braces: <code>y={train, test}</code>. The path of the file starts at the folder of the main file. A column is its name in the first line of the file, or its number.</p>
+
+<h3 id="data-examples">Examples</h3>
+<p>These use three made-up files. <code>runs.csv</code> has the columns model, task, accuracy, sd and loss; <code>training.csv</code> has epoch, train and test; <code>scores.csv</code> has a method and a score for each task.</p>
+<div class="ex"><pre>\datatable[
   columns={model, task, accuracy, loss},
   bold={accuracy=max, loss=min},
   digits=2
 ]{runs.csv}</pre><img loading="lazy" src="shots/data/table.svg" alt="A table with the best accuracy and the best loss in bold" width="220" height="137"></div>
-  <div class="ex"><pre>\plot[
+<div class="ex"><pre>\plot[
   xlabel=Epoch, ylabel=Loss,
   names={Train, Test}
 ]{training.csv}</pre><img loading="lazy" src="shots/data/line.svg" alt="Two lines, the loss in training and in the test by epoch" width="285" height="194"></div>
-  <div class="ex"><pre>\plot[
+<div class="ex"><pre>\plot[
   x=task, y=accuracy, group=model,
   error=sd, ylabel=Accuracy
 ]{runs.csv}</pre><img loading="lazy" src="shots/data/bar.svg" alt="Bars for two models on three tasks, with error bars" width="287" height="196"></div>
-  <div class="ex"><pre>\plot[type=heatmap, digits=2]{scores.csv}</pre><img loading="lazy" src="shots/data/heat.svg" alt="A heat map of three methods by three tasks" width="291" height="155"></div>
-  <div class="ex"><pre>\plot[
+<div class="ex"><pre>\plot[type=heatmap, digits=2]{scores.csv}</pre><img loading="lazy" src="shots/data/heat.svg" alt="A heat map of three methods by three tasks" width="291" height="155"></div>
+<div class="ex"><pre>\plot[
   type=scatter, x=accuracy, y=loss,
   trend
 ]{runs.csv}</pre><img loading="lazy" src="shots/data/scatter.svg" alt="Points with a straight trend line" width="285" height="169"></div>
-  <div class="ex"><pre>\plot[
+<div class="ex"><pre>\plot[
   type=box, y={Day, Night, Rain}
 ]{scores.csv}</pre><img loading="lazy" src="shots/data/box.svg" alt="Three box plots side by side" width="268" height="155"></div>
 
-  <h3 id="data-types">Types of plot</h3>
-  <table>
-    <tr><th><code>type=</code></th><th></th></tr>
-    <tr><td><code>line</code></td><td>Lines with markers. The default when x is a number</td></tr>
-    <tr><td><code>bar</code>, <code>hbar</code></td><td>Upright bars, and bars that lie. <code>bar</code> is the default when x is text</td></tr>
-    <tr><td><code>stacked</code>, <code>area</code></td><td>Bars or areas on top of each other. A missing value counts as 0</td></tr>
-    <tr><td><code>scatter</code></td><td>Points</td></tr>
-    <tr><td><code>step</code></td><td>A line that goes in steps</td></tr>
-    <tr><td><code>hist</code></td><td>A histogram of a column; <code>bins=20</code> sets the number of bars</td></tr>
-    <tr><td><code>box</code></td><td>A box plot for each column</td></tr>
-    <tr><td><code>heatmap</code></td><td>A coloured square for each number. It needs two rows and two columns or more</td></tr>
-  </table>
+<h3 id="data-walk">From an empty document to a figure</h3>
+<p>This walk starts with a project that has only a main file and a data file <code>results.csv</code> in the same folder. The file looks like this:</p>
+<pre>epoch,train,test
+1,0.92,0.95
+2,0.61,0.70
+3,0.44,0.58
+4,0.35,0.52
+</pre>
+<ol>
+  <li><b>Start the paper.</b> In <code>main.tex</code> write a minimal document:
+<pre>\documentclass{article}
+\begin{document}
 
-  <h3 id="data-options">Options for all four commands</h3>
-  <table>
-    <tr><th>Option</th><th></th></tr>
-    <tr><td><code>where={model=A, epoch&gt;10}</code></td><td>Only these rows. All conditions have to hold. Signs: <code>= != &lt; &gt; &lt;= &gt;=</code></td></tr>
-    <tr><td><code>rows=1-20</code>, <code>every=10</code></td><td>A part of the rows; every tenth row</td></tr>
-    <tr><td><code>sort=acc</code>, <code>sort=-acc</code></td><td>From low to high; from high to low</td></tr>
-    <tr><td><code>digits=2</code></td><td>Digits after the point</td></tr>
-    <tr><td><code>sep=;</code></td><td>The sign between the cells. It is found by itself when it is a comma, a semicolon, a bar or a tab; <code>sep=tab</code> names a tab</td></tr>
-    <tr><td><code>header=false</code></td><td>The first line is data too. Columns then go by number</td></tr>
-    <tr><td><code>tex</code></td><td>The cells hold LaTeX, such as <code>$x^2$</code>. Otherwise they are printed as plain text</td></tr>
-  </table>
+\section{Results}
 
-  <h3>Options for tables and plots</h3>
-  <table>
-    <tr><th>Option</th><th></th></tr>
-    <tr><td><code>caption={…}</code></td><td>Makes it a numbered table or figure that floats. Without a caption it stands where you write it</td></tr>
-    <tr><td><code>label=fig:loss</code></td><td>For <code>\ref</code>. It needs a caption</td></tr>
-    <tr><td><code>place=t</code></td><td>Where it may float, as in <code>\begin{figure}[t]</code></td></tr>
-    <tr><td><code>names={A, B}</code></td><td>Other names for the columns, or for the lines in the legend. An empty one keeps the name in the file</td></tr>
-  </table>
+\end{document}</pre></li>
+  <li><b>Put the cursor.</b> In <code>main.tex</code>, click on the empty line under the section.</li>
+  <li><b>Look at the data.</b> Click <code>results.csv</code> in the file list. A table of the data appears, with a form over it. The editor keeps your cursor. If you open the <code>.tex</code> file again before you insert, the form starts empty the next time.</li>
+  <li><b>Fill in the form.</b> Choose what to make in <b>Make</b>: <b>Table</b>, <b>Line</b>, <b>Points</b>, <b>Bars</b>, <b>Bars, lying</b>, <b>Bars, stacked</b>, <b>Areas</b>, <b>Steps</b>, <b>Histogram</b>, <b>Box plot</b> or <b>Heat map</b>. Here choose <b>Line</b>. Under <b>Across</b> choose the column for the x axis (<b>First column</b> is the default). Under <b>Numbers</b> choose <b>All columns of numbers</b>, or one column. <b>A series for each</b> splits the data by the values of a column, and stays at "—" here. Type a title in <b>Caption (optional)</b>, for example <code>Loss in training and in the test</code>.</li>
+  <li><b>Insert.</b> Click <b>Insert</b>. The editor comes back with the code of the preview at the cursor, on its own line. If the cursor was not in the text, the status bar tells you: "Open the .tex file it belongs in, and put the cursor there" or "Put the cursor in the text, after \begin{document}, and insert again".</li>
+  <li><b>Let OverTree add the package.</b> The first time, OverTree writes the file <code>overtree-data.sty</code> next to your main file, and adds this line before <code>\begin{document}</code>:
+<pre>\usepackage{overtree-data} % tables and plots from CSV files</pre>
+The status bar says "Added …". An existing <code>overtree-data.sty</code> is never overwritten. If the main file has no <code>\begin{document}</code> line, add the <code>\usepackage</code> line yourself.</li>
+  <li><b>Read what was inserted.</b> With a caption, you get a figure with a label:
+<pre>\plot[type=line, caption={Loss in training and in the test}, label=fig:results]{results.csv}</pre>
+The label is <code>fig:</code> and the name of the file. For a table it is <code>tab:</code>. If the label exists already, OverTree makes <code>fig:results-2</code>. Without a caption you get the plot alone, centred in <code>\begin{center}</code>.</li>
+  <li><b>Refer to it.</b> In your text write:
+<pre>Figure~\ref{fig:results} shows that the test loss stays above the training loss.</pre>
+When you type <code>\ref{</code> the label is in the list.</li>
+  <li><b>Build.</b> Press <b>Full</b> (<kbd>⇧⌘↵</kbd>). A quick pass can show "??" for a reference that is new. The full build gives the number.</li>
+</ol>
+<p>You can also type the command yourself. The completion list helps with the options, the file names and the column names.</p>
+<p class="note">A file name with one of <code>% # $ &amp; ^ ~ \ { } "</code> cannot be used in TeX. The form says so and asks you to rename the file. In the inserted command the path starts at the folder of the main file, also when your <code>.tex</code> file is in a sub-folder.</p>
 
-  <h3>Options for tables</h3>
-  <table>
-    <tr><th>Option</th><th></th></tr>
-    <tr><td><code>columns={a, b}</code></td><td>Which columns, and in what order</td></tr>
-    <tr><td><code>bold=max</code>, <code>bold={acc=max, loss=min}</code></td><td>The best number of each column in bold</td></tr>
-    <tr><td><code>align=lrr</code></td><td>Left, right or centred. By itself numbers go right and text left</td></tr>
-    <tr><td><code>font=\small</code>, <code>fit</code></td><td>Smaller type; shrink the table to the width of the text</td></tr>
-    <tr><td><code>long</code>, <code>long=false</code></td><td>Over several pages, or not. By itself a table does this when it has more than 45 rows, except in two columns, inside a float and on slides</td></tr>
-  </table>
+<h3 id="data-types">Types of plot</h3>
+<table>
+  <tr><th><code>type=</code></th><th>What it is</th></tr>
+  <tr><td><code>line</code></td><td>Lines with markers. The default when x is a number.</td></tr>
+  <tr><td><code>scatter</code></td><td>Points only.</td></tr>
+  <tr><td><code>bar</code></td><td>Bars side by side. The default when x is text.</td></tr>
+  <tr><td><code>hbar</code></td><td>Bars lying down. The first row is on top.</td></tr>
+  <tr><td><code>stacked</code></td><td>Bars piled on each other. A missing value counts as 0.</td></tr>
+  <tr><td><code>area</code></td><td>Filled areas, piled on each other.</td></tr>
+  <tr><td><code>step</code></td><td>A line in steps.</td></tr>
+  <tr><td><code>hist</code></td><td>A histogram: it counts how many values fall in each range. With more than one column, each has its own, half see-through. There is no x.</td></tr>
+  <tr><td><code>box</code></td><td>One box plot for each series. The boxes carry the names of the series. There is no x.</td></tr>
+  <tr><td><code>heatmap</code></td><td>A grid of colours, white to blue, with the number in each box. It needs at least two rows and two columns of numbers. The rows are named by x, the columns by their names in the file.</td></tr>
+</table>
+<p>A bar, lying bar or stacked plot always takes x as names (categories), also when they are numbers. Bars start at zero, unless a value is negative or the axis is logarithmic.</p>
+<p>A wrong type gives an error that lists the types.</p>
 
-  <h3>Options for plots</h3>
-  <table>
-    <tr><th>Option</th><th></th></tr>
-    <tr><td><code>x=epoch</code>, <code>y={train, test}</code></td><td>Which columns. By itself x is the first column, and y all the others that hold numbers</td></tr>
-    <tr><td><code>group=model</code></td><td>One line, or one colour of bars, for each value of that column</td></tr>
-    <tr><td><code>error=sd</code></td><td>Error bars from a column</td></tr>
-    <tr><td><code>trend</code></td><td>The straight line nearest to the points</td></tr>
-    <tr><td><code>xlabel</code>, <code>ylabel</code>, <code>title</code></td><td>Texts. By itself an axis has the name of its column</td></tr>
-    <tr><td><code>legend=south east</code></td><td>Where the legend stands; also <code>outside</code> and <code>none</code></td></tr>
-    <tr><td><code>xmin</code>, <code>xmax</code>, <code>ymin</code>, <code>ymax</code></td><td>The ends of the axes</td></tr>
-    <tr><td><code>log=y</code></td><td>A logarithmic axis: <code>x</code>, <code>y</code> or <code>xy</code></td></tr>
-    <tr><td><code>values</code></td><td>Write the numbers on the plot</td></tr>
-    <tr><td><code>markers=false</code>, <code>smooth</code>, <code>grid=false</code></td><td>No markers; rounded lines; no grid</td></tr>
-    <tr><td><code>width=8cm</code>, <code>height=5cm</code></td><td>The size. By itself 0.8 of the width of the text</td></tr>
-    <tr><td><code>axis={…}</code>, <code>style={…}</code></td><td>Anything else that <a href="https://ctan.org/pkg/pgfplots">pgfplots</a> knows, for the axis or for the lines</td></tr>
-  </table>
+<h3 id="data-options">Options for all four commands</h3>
+<p>These pick and prepare the data. Every option has a default, so you write only what you change.</p>
+<table>
+  <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
+  <tr><td><code>where={…}</code></td><td>all rows</td><td>Keep the rows that fit. Signs: <code>=</code> <code>!=</code> <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code>. Several conditions go with commas, and all must fit. Example: <code>where={model=A, epoch&gt;10}</code>. A number compares as a number when the column is made of numbers. For text only <code>=</code> and <code>!=</code> work.</td></tr>
+  <tr><td><code>sort=col</code></td><td>file order</td><td>Sort by a column. Put a minus before the name for the other way: <code>sort=-accuracy</code>. Numbers sort as numbers, text as text (this needs TeX from mid-2021). In a column of numbers, empty cells go last.</td></tr>
+  <tr><td><code>rows=a-b</code></td><td>all rows</td><td>Keep rows a to b. <code>rows=5</code> is row 5 only. <code>rows=5-</code> goes to the end. Example: <code>rows=1-20</code>.</td></tr>
+  <tr><td><code>every=n</code></td><td>1</td><td>Keep every n-th row, starting with the first. <code>every=10</code> keeps rows 1, 11, 21 and so on.</td></tr>
+  <tr><td><code>sep=…</code></td><td>found by itself</td><td>The sign between cells: <code>sep=;</code> or <code>sep=tab</code>. OverTree looks at the first line and picks among comma, semicolon, tab and bar. A <code>.tsv</code> file uses tabs.</td></tr>
+  <tr><td><code>header=false</code></td><td>true</td><td>The file has no line of names. Columns are then called 1, 2, 3 and so on.</td></tr>
+  <tr><td><code>tex</code></td><td>off</td><td>Cells hold LaTeX code, like <code>$\alpha$</code>. Without it, a cell is plain text: signs such as <code>%</code> and <code>&amp;</code> are made safe for you.</td></tr>
+  <tr><td><code>digits=n</code></td><td>as in the file</td><td>Round numbers to n places after the point, and fill with zeros: 0.5 becomes 0.50. In a table only the columns with decimals change. A column of whole numbers stays as it is. For <code>\datastat</code> it sets the places of the result.</td></tr>
+  <tr><td><code>caption={…}</code></td><td>none</td><td>A caption. It puts the table or plot in a float, which TeX numbers. Without it the result stands in the text.</td></tr>
+  <tr><td><code>label=…</code></td><td>none</td><td>The name for <code>\ref</code>, for example <code>label=fig:loss</code>. It works only together with <code>caption</code>.</td></tr>
+  <tr><td><code>place=…</code></td><td><code>htbp</code></td><td>Where the float may go (here, top, bottom, page). Example: <code>place=t</code>.</td></tr>
+  <tr><td><code>names={A, B}</code></td><td>names in the file</td><td>Show other names. In a table they are the headers, in a plot the legend entries. They are matched to the columns in order. An empty place keeps the name from the file: <code>names={, Test}</code>. A heat map does not use it.</td></tr>
+</table>
+<p>The rows are handled in this order: <code>where</code>, then <code>sort</code>, then <code>rows</code>, then <code>every</code>. So <code>rows=1-5</code> after <code>sort=-accuracy</code> means the five best.</p>
 
-  <h3 id="data-good">Good to know</h3>
-  <ul>
-    <li><b>Commas in numbers.</b> <code>0,5</code> is read as 0.5. In a file whose cells are parted by commas, <code>"1,234"</code> is 1234, unless the same column also has numbers such as <code>0,5</code>.</li>
-    <li><b>Empty cells</b>, <code>NA</code>, <code>NaN</code>, <code>null</code> and <code>-</code> count as no number and are left out.</li>
-    <li><b><code>sd</code></b> is the standard deviation of a sample (it divides by n − 1), so it needs two numbers or more.</li>
-    <li><b>A name with <code>%</code>, <code>#</code>, <code>&amp;</code> or <code>$</code></b> is written with a backslash: <code>y=acc \%</code>. A name with a comma goes by the number of its column.</li>
-    <li><b>File names</b> with <code>% # $ &amp; ^ ~ \ { }</code> or a quote in them do not work: TeX cannot read them.</li>
-    <li><b>Big files</b> take time: 10,000 rows add a few seconds to each build. Use <code>rows</code> or <code>every</code>, or make a smaller file.</li>
-    <li>The package needs a TeX from the end of 2020 or later, with <code>pgfplots</code>.</li>
-  </ul>
+<h3 id="data-table">Options for tables</h3>
+<table>
+  <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
+  <tr><td><code>columns={a, b}</code></td><td>all columns</td><td>Which columns to show, in this order.</td></tr>
+  <tr><td><code>align=lrr</code></td><td>r for numbers, l for text</td><td>The alignment of each column, as in <code>tabular</code>.</td></tr>
+  <tr><td><code>bold=max</code></td><td>none</td><td>Print the best value of each number column in bold. Use <code>max</code> or <code>min</code>. For a different rule in each column use <code>bold={accuracy=max, loss=min}</code>. It looks at the rows shown, and only at columns of numbers.</td></tr>
+  <tr><td><code>font=\small</code></td><td>the text size</td><td>A size command for the table.</td></tr>
+  <tr><td><code>fit</code></td><td>off</td><td>Shrink the table when it is wider than the line. A table that fits is not changed.</td></tr>
+  <tr><td><code>long</code> or <code>long=false</code></td><td>automatic</td><td>Force or forbid a table that runs over several pages. Automatic: it is used when there are more than 45 rows, but not in two columns, not inside another float, and not in <code>beamer</code>. With a caption it goes first, the header repeats on each page, and a rule closes the table.</td></tr>
+</table>
+<p>A table with a caption is centred and has the caption above, as is usual for tables.</p>
+
+<h3 id="data-plot">Options for plots</h3>
+<table>
+  <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
+  <tr><td><code>type=…</code></td><td>line, or bar for text x</td><td>See <a href="#data-types">Types of plot</a>.</td></tr>
+  <tr><td><code>x=col</code></td><td>the first column</td><td>The column for the x axis. If the first column is the group, the second is used. With one column, or for <code>hist</code> and <code>box</code>, the row number is used.</td></tr>
+  <tr><td><code>y={a, b}</code></td><td>every column of numbers</td><td>The columns to draw, except x, the group and the error columns. A column with text in it gives an error that quotes the bad cell.</td></tr>
+  <tr><td><code>group=col</code></td><td>none</td><td>One series for each value in this column. The legend shows the value, and adds ", column" when there are several y columns.</td></tr>
+  <tr><td><code>error=col</code></td><td>none</td><td>Error bars (black, a little see-through). The column holds the size of the bar, up and down. Several columns go with commas, one for each y column in order. The last one is used again if there are fewer. Works for <code>bar</code>, <code>hbar</code>, <code>line</code>, <code>scatter</code> and <code>stacked</code>.</td></tr>
+  <tr><td><code>trend</code></td><td>off</td><td>A dashed straight line, the best fit, in the colour of the series. It is not in the legend. It does not work for text x, <code>hist</code>, <code>box</code> and <code>area</code>.</td></tr>
+  <tr><td><code>xlabel=…</code> <code>ylabel=…</code> <code>title=…</code></td><td>the column names</td><td>Text on the axes and over the plot. With several y columns the y label is empty.</td></tr>
+  <tr><td><code>legend=…</code></td><td>above the plot</td><td>One of <code>north west</code>, <code>north east</code>, <code>south west</code>, <code>south east</code>, <code>outside</code>, <code>none</code>. A single series, a box plot and a heat map have no legend by default.</td></tr>
+  <tr><td><code>xmin</code> <code>xmax</code> <code>ymin</code> <code>ymax</code></td><td>automatic</td><td>The limits of the axes. Example: <code>ymin=0, ymax=1</code>.</td></tr>
+  <tr><td><code>log=x</code>, <code>log=y</code> or <code>log=xy</code></td><td>none</td><td>A logarithmic axis.</td></tr>
+  <tr><td><code>bins=n</code></td><td>10</td><td>The number of ranges in a histogram.</td></tr>
+  <tr><td><code>values</code></td><td>off</td><td>Print the number on each bar or point. Always on for a heat map. It follows <code>digits</code>.</td></tr>
+  <tr><td><code>markers=false</code></td><td>on</td><td>Markers on a line. They are off by themselves when a series has more than 30 points.</td></tr>
+  <tr><td><code>smooth</code></td><td>off</td><td>A smooth curve instead of straight pieces.</td></tr>
+  <tr><td><code>grid=false</code></td><td>on</td><td>The light grid.</td></tr>
+  <tr><td><code>width=…</code> <code>height=…</code></td><td><code>0.8\linewidth</code> and <code>0.5\linewidth</code></td><td>The size of the plot.</td></tr>
+  <tr><td><code>axis={…}</code></td><td>none</td><td>Extra settings for the plot's axis, passed to pgfplots (the plot package). For experts.</td></tr>
+  <tr><td><code>style={…}</code></td><td>none</td><td>Extra settings for each line of the plot, passed to pgfplots.</td></tr>
+</table>
+<p>The plots use 8 colours that people with colour blindness can tell apart, and 8 marker shapes. With more than 8 series they repeat. With more than 20 names on the x axis, only some are printed. Names with more than 50 letters in all are turned by 45 degrees. A plot with a caption is centred and has the caption below, as is usual for figures.</p>
+
+<h3 id="data-stats">Numbers for the text</h3>
+<p><code>\datastat</code> and <code>\datacell</code> give one number, so you can write it in a sentence. The numbers then always match the file.</p>
+<pre>The mean accuracy was \datastat[digits=1]{runs.csv}{accuracy}{mean}.
+The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
+<table>
+  <tr><th>Statistic</th><th>What it gives</th></tr>
+  <tr><td><code>mean</code></td><td>The average.</td></tr>
+  <tr><td><code>sd</code></td><td>The standard deviation of a sample (divided by n minus 1). It needs two numbers or more.</td></tr>
+  <tr><td><code>median</code></td><td>The middle value.</td></tr>
+  <tr><td><code>min</code> <code>max</code></td><td>The smallest and the largest.</td></tr>
+  <tr><td><code>sum</code></td><td>The total.</td></tr>
+  <tr><td><code>count</code></td><td>How many cells have something in them. It works with text columns too.</td></tr>
+</table>
+<p>Without <code>digits</code>, mean, sd and median show four significant figures. <code>where</code>, <code>sort</code>, <code>rows</code> and <code>every</code> work here too. In <code>\datacell</code> the row number counts among the rows that are left after them.</p>
+
+<h3 id="data-recipes">Recipes</h3>
+<p><b>The best value in bold.</b> Use <code>bold=max</code> for scores where more is better, and <code>min</code> for errors. For both in one table:</p>
+<pre>\datatable[bold={accuracy=max, loss=min}, digits=2]{runs.csv}</pre>
+
+<p><b>Only some rows.</b> Keep the rows of one model, only after epoch 10, and only the 20 first:</p>
+<pre>\datatable[where={model=A, epoch&gt;10}, rows=1-20]{runs.csv}</pre>
+<p>The five best runs:</p>
+<pre>\datatable[sort=-accuracy, rows=1-5]{runs.csv}</pre>
+<p>A file with 1000 points, one in every 50:</p>
+<pre>\plot[every=50]{long.csv}</pre>
+
+<p><b>Two files.</b> One command reads one file. For two files, use two commands. Two plots that stand one after the other:</p>
+<pre>\plot[caption={Model A}, label=fig:a]{a.csv}
+\plot[caption={Model B}, label=fig:b]{b.csv}</pre>
+<p>To have both in the same plot, put the rows in one file with a column that says which file they came from, and use <code>group=</code>.</p>
+
+<p><b>Error bars.</b> The file has a column with the size of the bar (here <code>sd</code>):</p>
+<pre>\plot[x=task, y=accuracy, group=model, error=sd]{runs.csv}</pre>
+
+<p><b>A histogram.</b> It counts the values of one column. Choose the number of ranges with <code>bins</code>:</p>
+<pre>\plot[type=hist, y=loss, bins=15, xlabel=Loss, ylabel=Runs]{runs.csv}</pre>
+
+<p><b>A log axis.</b> Good when values differ by factors of ten:</p>
+<pre>\plot[log=y, ylabel=Loss (log scale)]{training.csv}</pre>
+<p>A value of 0 or less cannot be drawn on a log axis.</p>
+
+<p><b>Side by side in minipages.</b> A minipage is a box of a set width. Put two plots in two boxes, and give each plot the width of its box. Do not give a caption to the plots: a float cannot stand inside a minipage. Use <code>\captionof</code> (from the <code>caption</code> package) under each, in a figure that you open yourself:</p>
+<pre>\begin{figure}[t]
+  \centering
+  \begin{minipage}{0.48\textwidth}
+    \plot[width=\linewidth, ylabel=Loss]{training.csv}
+    \captionof{figure}{Training}\label{fig:train}
+  \end{minipage}\hfill
+  \begin{minipage}{0.48\textwidth}
+    \plot[width=\linewidth, type=scatter, x=accuracy, y=loss]{runs.csv}
+    \captionof{figure}{Accuracy and loss}\label{fig:acc}
+  \end{minipage}
+\end{figure}</pre>
+<p>Add <code>\usepackage{caption}</code> to the preamble.</p>
+
+<h3 id="data-good">Good to know</h3>
+<ul>
+  <li><b>What is a number.</b> A column holds numbers when every cell that is not empty is one. The words <code>NA</code>, <code>N/A</code>, <code>nan</code>, <code>NaN</code>, <code>null</code> and <code>-</code>, and empty cells, mean "no number". They are left out of plots and sums.</li>
+  <li><b>Decimal comma.</b> <code>0,5</code> is read as 0.5. A cell <code>"1,234"</code> in a comma file is read as 1234, unless another cell in the column looks like <code>0,5</code> or <code>12,75</code>.</li>
+  <li><b>Quotes.</b> A cell in double quotes can hold commas and line breaks. Two quotes in a row mean one quote. A byte-order mark at the start of the file is ignored.</li>
+  <li><b>Column names.</b> A column is its name or its number (1 to 9999). If a name looks like a number and also matches a column, the name wins. A backslash in a name is dropped, so you can write <code>\%</code>.</li>
+  <li><b>Names that do not work as text.</b> In the form, a name with a comma, or twice in the file, is used by its number. A name with <code>% # &amp; $</code> is made safe.</li>
+  <li><b>Another <code>\plot</code> in the project.</b> If your preamble defines a <code>\plot</code> of its own, it stays yours: typing it adds no package, and the form writes <code>\dataplot</code>, which is the same command as ours. If a package you load has a <code>\plot</code>, TeX writes the warning "Another package has \plot: use \dataplot instead" in its log.</li>
+  <li><b>Big files.</b> TeX draws every point itself. A few thousand rows can take many seconds, and 10,000 rows can stop the build with "TeX capacity exceeded". Take fewer points with <code>every=10</code>, or a part with <code>rows=1-2000</code>. <code>area</code> is the slowest type.</li>
+  <li><b>What it needs.</b> TeX from October 2020 or later (from mid-2021 to <code>sort</code> by a column of text). It loads <code>booktabs</code>, <code>longtable</code>, <code>graphicx</code> and <code>pgfplots</code> (all are in a full TeX install).</li>
+</ul>
+<p>Mistakes appear in the <a href="#build-errors">list of errors</a> in plain words. The most common:</p>
+<table>
+  <tr><th>Message</th><th>What to do</th></tr>
+  <tr><td>There is no file "…". Its path starts at the folder of the main .tex file.</td><td>Check the name, and the folder it is in.</td></tr>
+  <tr><td>"file" has no column "x". It has: a, b, c.</td><td>Use one of the names in the list.</td></tr>
+  <tr><td>"…" is not a condition like acc&gt;0.5 or model=A.</td><td>Check your <code>where</code>.</td></tr>
+  <tr><td>"file" has no rows to show.</td><td>Your <code>where</code> or <code>rows</code> kept nothing.</td></tr>
+  <tr><td>Column "…" of "…" is not all numbers: it has "…"</td><td>Remove that text from the file, or leave the column out of <code>y</code>.</td></tr>
+  <tr><td>"…" has no column of numbers to plot.</td><td>Name a <code>y</code> column.</td></tr>
+  <tr><td>A heat map needs two rows and two columns of numbers</td><td>Your file has fewer.</td></tr>
+  <tr><td>sd needs two numbers or more</td><td>The column has only one number.</td></tr>
+  <tr><td>… has no row N here</td><td>The row number in <code>\datacell</code> is too big.</td></tr>
+</table>
 
   <h2 id="sync">Sync</h2>
-  <p>One button: it commits what you changed, brings the commits of your co-authors, merges, and pushes. The commit message is written from the changes; click the state beside the button to read or change it.</p>
+  <p>Sync makes your copy and the server the same. It is one button, <b>Sync</b>, in the top bar of a project. One press does everything:</p>
+  <ol>
+    <li>It saves the open file.</li>
+    <li>It <b>commits</b> what you changed. A commit is a saved step in the history of the project.</li>
+    <li>It asks the server for the commits of your co-authors.</li>
+    <li>It <b>merges</b> them with yours. While files are rewritten, the editor is read-only for a moment, then the open file is read again from the disk.</li>
+    <li>It <b>pushes</b> your commits to the server, if it lacks any.</li>
+    <li>It builds the PDF again, so you see what came in.</li>
+  </ol>
+  <p>The status line says what was done, for example <i>Committed “Results” · got 2 commits from the server · pushed</i>, or <i>Up to date with the server</i>. Whatever you type while OverTree waits for the server is included in the commit before the merge. If a file is saved at the very moment of the merge, the sync stops with <i>a file was saved while syncing: Sync again</i> and nothing is lost.</p>
+
+  <h3 id="sync-state">The state beside the button</h3>
+  <p>Beside <b>Sync</b> is a small button with the state of the project, for example <b>main · ↑1 ↓2 · 3 changed</b>.</p>
+  <table>
+    <tr><th>Part</th><th>Meaning</th></tr>
+    <tr><td><code>main</code></td><td>The branch you work on.</td></tr>
+    <tr><td><b>↑1</b></td><td>Commits of yours that the server does not have yet.</td></tr>
+    <tr><td><b>↓2</b></td><td>Commits of your co-authors that you do not have. This is as of the last time OverTree asked the server. It asks when you open the project, when you come back to the window after five minutes, and when you press Sync.</td></tr>
+    <tr><td><b>3 changed</b></td><td>Files you changed and have not committed.</td></tr>
+    <tr><td><b>local only</b></td><td>This branch has no branch on the server. A sync commits, but cannot merge or push.</td></tr>
+    <tr><td><b>up to date</b></td><td>Nothing to do.</td></tr>
+    <tr><td><b>unfinished merge</b></td><td>A merge stopped at a conflict. See below.</td></tr>
+  </table>
+
+  <h3 id="sync-message">The commit message</h3>
+  <p>You do not have to write one. Sync writes it from the changes: the subject names the sections you edited, in the order of the paper, then the files added, removed or renamed. Under it is one line for each file, with the words added and removed, for example <code>main.tex: Results (+12 −3 words)</code>. When it cannot tell what changed, it says <i>Update</i>.</p>
+  <p>To read or change the message first, click the state beside the button while it says <i>changed</i>. A field opens with the message. Type your own subject, then press Enter or <b>Sync</b>. Esc or <b>Cancel</b> goes back. An empty field means the written message.</p>
+
+  <h3 id="sync-conflict">When you and a co-author changed the same text</h3>
+  <p>Two kinds of changes are merged by themselves:</p>
   <ul>
-    <li><b>Same paragraph, different words:</b> such edits merge by themselves.</li>
-    <li><b>A real conflict</b> stops the sync before anything is pushed. Over each conflict in the editor choose <b>Keep mine</b>, <b>Keep theirs</b> or <b>Keep both</b>, then press Sync. Or undo the merge, and your files are as they were before.</li>
-    <li><b>Auto-sync</b> (status bar) syncs one minute after you stop typing, and when co-authors push. Unfinished text is published too, as on Overleaf. It waits when a conflict is open or an AI agent has changed files you have not looked at.</li>
-    <li><b>Never published:</b> new files that look like keys or passwords (<code>.env</code>, <code>.pem</code>, SSH keys), and what TeX leaves beside the source.</li>
+    <li>Changes in different places.</li>
+    <li>Changes to <b>different words of the same paragraph</b>. Git works with lines, and a paragraph is often one line, so it sees a clash. OverTree looks at the words and merges them when it is safe. It does not merge when the changes overlap or touch, when one person deleted what the other edited, or when a change adds or removes a <code>%</code>, a <code>$</code>, a <code>\begin</code>, <code>\end</code>, <code>\[</code>, <code>\]</code>, <code>\(</code>, <code>\)</code> or a line break. The status line says <i>Merged your and your co-authors' edits in the same paragraph</i> and names the file.</li>
   </ul>
+  <p>All other clashes are real conflicts. The sync stops before it pushes anything, and the state shows <b>unfinished merge</b> in red.</p>
+  <h4>Settle a conflict</h4>
+  <ol>
+    <li>The first file with a conflict opens, with the cursor on the first one. Every conflict has a bar above it that says <i>Conflict: both of you changed this</i>. The two versions are marked <b>Yours</b> and <b>Overleaf / co-authors</b>, and only the words that differ are lit. If git kept the original, it shows as <b>Before either of you</b>.</li>
+    <li>Press one of the buttons in the bar:
+      <ul>
+        <li><b>Keep mine</b> keeps only your version.</li>
+        <li><b>Keep theirs</b> keeps only the version of the others.</li>
+        <li><b>Keep both</b> keeps both, yours first, one under the other.</li>
+      </ul>
+      Or edit the text by hand and delete the lines <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code>, <code>=======</code> and <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code>.</li>
+    <li>When the last conflict of a file is settled, the status line says so, and names the files still to do.</li>
+    <li>Press <b>Sync</b>. It finishes the merge (<i>Finished the merge · pushed</i>). If a mark is left in a file, Sync stops again and names the file.</li>
+  </ol>
+  <p>Some conflicts have no text to edit: a picture both of you changed, or a file one of you deleted and the other changed. The status line names them, and the next Sync keeps what is on your disk now. When one of you deleted a file and the other edited it, the edited file stays.</p>
+  <p><b>To give up,</b> click <b>unfinished merge</b> and choose <b>Undo merge</b>. Your files go back to how they were before the sync. The changes of your co-authors stay on the server for the next sync. If you changed a file again after it was settled, the undo can refuse; it says which file.</p>
+  <p>You cannot restore a version while a merge is open. The AI assistant is not stopped by an open merge: finish or undo the merge before you let it edit.</p>
+
+  <h3 id="sync-auto">Auto-sync</h3>
+  <p>Auto-sync presses Sync for you. It is <b>off</b> at first. Switch it on with <b>Auto-sync</b> in the status bar. It is on or off for each project, and OverTree remembers it. A badge <b>auto</b> beside the Sync button shows that it is on.</p>
+  <p>It runs when both are true: you have not typed for <b>one minute</b>, and there is something to do. That is either work of yours that the server lacks, or commits of your co-authors waiting for you. While a project is open, OverTree asks the server for news every <b>two minutes</b>. Your unfinished text is published too, as on Overleaf. The project needs a branch on a server.</p>
+  <p>The badge says <b>auto · paused</b>, and its tooltip says why, when:</p>
+  <ul>
+    <li>A conflict waits for you.</li>
+    <li>An AI agent changed files that you have not looked at. Look at them, then press Sync yourself. See <a href="#assistant">AI assistant</a>.</li>
+    <li>You are offline.</li>
+    <li>The last sync failed. OverTree tries again after 2 minutes, then 5, then 15 for every later failure. A sync that works, by hand too, ends the waiting.</li>
+  </ul>
+  <p>It also does not run while the window is hidden, while a build or another sync is running, or while a token or a commit message is being asked for. When you come back to the window, or the network returns, it looks at once. Errors show in the status line, never in a dialog.</p>
+
+  <h3 id="sync-never">What is never published</h3>
+  <p>Sync works with everything in the project folder. It never commits:</p>
+  <ul>
+    <li><b>Keys and passwords</b>, when they are new files: names starting with <code>.env</code>, <code>id_rsa</code>, <code>id_ed25519</code> or <code>id_ecdsa</code>, <code>.netrc</code>, <code>tokens.toml</code>, and files ending in <code>.pem</code>, <code>.key</code> or <code>.p12</code>.</li>
+    <li><b>What TeX leaves beside the source</b> when it is run in a terminal: files ending in <code>.aux</code>, <code>.log</code>, <code>.fls</code>, <code>.fdb_latexmk</code>, <code>.blg</code>, <code>.out</code>, <code>.toc</code>, <code>.lof</code>, <code>.lot</code>, <code>.xdv</code>, <code>.bcf</code>, <code>.nav</code>, <code>.snm</code>, <code>.idx</code>, <code>.synctex.gz</code> and <code>.run.xml</code>. PDFs are allowed, so a figure or a <code>main.pdf</code> you want to share goes out.</li>
+    <li><b>The files of AI agents:</b> the folders <code>.claude</code>, <code>.codex</code>, <code>.opencode</code>, <code>.gemini</code>, <code>.agents</code>, <code>.agent</code> and <code>.antigravity</code>, and the files <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>GEMINI.md</code>, <code>.mcp.json</code>, <code>opencode.json</code> and <code>opencode.jsonc</code>. Files of these names that are in git already stay there.</li>
+    <li><b>OverTree's own folders</b> <code>.cache/</code>, <code>builds/</code> and <code>.overtree/</code>, and <code>.DS_Store</code>. They are hidden from git on this computer only. The project's own <code>.gitignore</code> is never changed.</li>
+  </ul>
+  <p>If a <b>new file</b> looks like a key or like TeX output, the sync stops before it commits anything and names the file: <i>these new files look private or built, so nothing was published</i>. Delete the file, or list it in <code>.gitignore</code>. A folder that holds a git repository of its own also stops it, because git would publish only an empty pointer to it. Move the folder out of the project or list it in <code>.gitignore</code>.</p>
+  <p>If a co-author published one of OverTree's folders (<code>.cache</code> or <code>.overtree</code>), or a file of an agent where you have one of your own, the sync refuses to overwrite yours and says so. Ask the co-author to delete it from the project, or move your file away.</p>
+
+  <h3 id="sync-errors">Messages and what to do</h3>
+  <table>
+    <tr><th>The status line says</th><th>What it means</th></tr>
+    <tr><td><i>Not synced: the server wants a token</i>, <i>… rejected the saved token</i></td><td>A form for the token opens. See <a href="#accounts-git">Git tokens</a>.</td></tr>
+    <tr><td><i>… refused access (403)</i></td><td>The token is known, but not allowed to write, or the project is read-only for you.</td></tr>
+    <tr><td><i>Committed “…”. Not synced: …</i></td><td>Your work is committed and safe. The server could not be reached, or refused. Sync again later.</td></tr>
+    <tr><td><i>the server got new commits in the meantime: Sync again</i></td><td>A co-author pushed while you synced. Press Sync once more.</td></tr>
+    <tr><td><i>the server refused the push (…)</i></td><td>The reason the server gave follows.</td></tr>
+    <tr><td><i>Conflict, nothing was pushed.</i></td><td>See <a href="#sync-conflict">above</a>.</td></tr>
+    <tr><td><i>this branch has no branch on the server</i></td><td>You work on a branch that exists only here. Make it on the server with git in a terminal.</td></tr>
+    <tr><td><i>no branch is checked out</i></td><td>Git is in a detached state. Check out a branch in a terminal first.</td></tr>
+    <tr><td><i>The agent is still working</i></td><td>Wait for the AI assistant, or stop it.</td></tr>
+    <tr><td><i>a co-author published …, which is private to each computer</i></td><td>See the end of <a href="#sync-never">What is never published</a>.</td></tr>
+  </table>
+  <p>A file that Sync or a co-author deleted while it is open is closed in the editor, so that a key press cannot bring it back. The main file opens instead, and the status line says what happened.</p>
+
   <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/conflict.png" alt="A conflict in the editor with Keep mine, Keep theirs and Keep both above it" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/conflict.png" alt="A conflict in the editor with Keep mine, Keep theirs and Keep both above it" width="2880" height="1800"></p>
 
   <h2 id="compare">Compare and restore</h2>
-  <p>Press <b>Compare</b> and choose an old and a new version: commits, Overleaf's own versions, or your work that is not committed yet. The changes are listed word by word under their sections and marked in the new PDF. <kbd>J</kbd> and <kbd>K</kbd> go to the next and the previous one; <b>Old PDF</b> shows the old version beside the new.</p>
-  <p><b>Restore this version</b> makes all your files the old version; a single file can be restored from the list. This changes only your copy. What was there is kept in the history, and nothing is published until you sync.</p>
+  <p>Compare shows what changed between two versions of the paper: word by word in the text, and as marks in the PDF. Use it to read what a co-author did, to check your own edits, or to find an old text.</p>
+
+  <h3 id="compare-open">Open Compare</h3>
+  <ol>
+    <li>Press <b>Compare</b> at the right end of the top bar. The button now says <b>Done</b>. Press it to go back to the editor.</li>
+    <li>Choose <b>Old</b> and <b>New</b> in the two menus. When you choose, OverTree compares at once.</li>
+    <li>Read the list of <b>Changes</b>, and look at the marks in the PDF.</li>
+  </ol>
+  <p>You need at least two versions. A project with one commit, and nothing changed since, says <i>Need at least two versions to compare</i>.</p>
+  <p>Another way in: click the <b>N new</b> chip of a project on the list. See <a href="#projects-news">What is new</a>.</p>
+
+  <h3 id="compare-versions">The versions</h3>
+  <p>Each menu lists, newest first, with a date, an author and a short name:</p>
+  <ul>
+    <li><b>Commits.</b> Written as date · author · the message (the first characters of its id). They include commits you fetched but have not merged yet, so you can read what a co-author did before you sync. At most the last 5000 commits are listed.</li>
+    <li><b>Overleaf versions</b> (<i>Overleaf v12</i>), when you are <a href="#accounts-overleaf">connected</a>. A project cloned from Overleaf often has very few commits, because the git link gives its past as one commit. The versions that Overleaf keeps fill the gap. They are fetched in the background and join the menus when they arrive; the newest 1000 or so are listed.</li>
+    <li><b>Working tree.</b> Only in the <b>New</b> menu: <i>Working tree · 3 files not committed</i>. It is your text as it is on the disk now, with everything you have not committed yet.</li>
+  </ul>
+  <p>At first Compare picks your uncommitted changes against the last commit. If there are none, it picks the two newest versions.</p>
+  <p>An Overleaf version has to be downloaded first. OverTree does not do it when you choose, because the site allows only a limited number of downloads. Choose, then press <b>Compare</b> (<kbd>⌘↵</kbd>). The version is kept in the git folder of the project as a commit of its own, outside your branches.</p>
+
+  <h3 id="compare-read">Read the changes</h3>
+  <p>The left pane is the list of changes, in the order of the paper. The top says how many there are and how many words were added (green) and removed (red).</p>
+  <ul>
+    <li>Above the list: who worked between the two versions (for example <i>3 commits by Anna, Ben + edits not committed yet</i>), and, when there is more than one part, a short list of the parts with their numbers. Click a part to go to its first change.</li>
+    <li>Changes are under the <b>headings</b> of the paper and the file they are in (<i>Results › Detection range</i>). A file that was added, removed or renamed is named so.</li>
+    <li>Each <b>card</b> shows the new text. Removed words are struck through, added words are marked. <b>line 40</b> opens that place in the editor, and leaves Compare. <i>not in the PDF</i> means that the change prints nothing, such as a comment or a label.</li>
+    <li>A stretch of lines where only the line breaks differ is not a change. A line says how many there are.</li>
+    <li><b>Other files</b> lists pictures, data and other non-text files that differ, as <i>new</i>, <i>removed</i> or <i>changed</i>. Up to 200 are listed. Words are compared only in <code>.tex</code> and <code>.bib</code> files.</li>
+  </ul>
+  <h4>Move through them</h4>
+  <ul>
+    <li><b>‹</b> and <b>›</b> over the list, or <kbd>K</kbd> and <kbd>J</kbd>, go to the previous and the next change. <kbd>P</kbd> and <kbd>N</kbd> do the same. The counter shows <i>3 / 17</i>.</li>
+    <li>Click a card, or a bar in the PDF, and both show the same change.</li>
+  </ul>
+  <h4>The PDFs</h4>
+  <ul>
+    <li>OverTree builds the new version (and the old, if you want it) in a separate copy of the project, so your own files are not touched. The status line gives the times. A version that built with errors is still shown. One that did not build at all shows its errors instead.</li>
+    <li>A <b>green bar</b> in the margin of the new PDF marks a change, with a tint on the changed words. In the old PDF the bars are <b>red</b>. A small <b>caret</b> marks where the other version has words that this one lacks. Hold the pointer on a mark to read what was there.</li>
+    <li><b>Old PDF</b> shows the old version beside the new one. It is remembered, and it makes the comparison take longer, since another version must be built.</li>
+    <li>Past 80 words in one change, the PDF gets the bar and no tint. A very large rewrite can be shown as all new text.</li>
+  </ul>
+  <p><b>Compare</b> in the bar (<kbd>⌘↵</kbd>) compares again. This is useful after you changed a file. While a build runs, a new choice waits for it to end.</p>
+
+  <h3 id="compare-restore">Restore an old version</h3>
+  <p>To bring back text you lost, choose the old version in <b>Old</b> and use one of two buttons:</p>
+  <ul>
+    <li><b>Restore this version</b> (in the bar) makes all your files as they were in that version.</li>
+    <li><b>Restore this file</b> (beside a file's heading in the list, or in <b>Other files</b>) brings back one file and leaves the others as they are.</li>
+  </ul>
+  <p>OverTree first asks you to confirm. Then:</p>
+  <ol>
+    <li>What you have not committed yet is committed as <i>Before restoring …</i>. So a restore can itself be undone: restore that commit.</li>
+    <li>The files become the old version. Files that the old version did not have are removed.</li>
+    <li>Compare closes and the PDF is built again. The status line says <i>Restored … Sync publishes it</i>.</li>
+  </ol>
+  <p>Nothing is published and no history is rewritten. Your next Sync commits the restored files (<i>Restore …</i>) and pushes. With Auto-sync on, that happens when you next pause.</p>
+  <ul>
+    <li>Files you never committed, files that git ignores, <code>.cache</code>, <code>builds</code> and <code>.overtree</code> are left alone. Your current <code>.gitignore</code> stays.</li>
+    <li>It does not run while a sync, an unfinished merge or an AI agent is at work. A new file that looks like a key stops it before anything changes, as it stops Sync.</li>
+  </ul>
+
   <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/compare-fetch.png" alt="Changes of co-authors listed word by word and marked in the new PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/compare-fetch.png" alt="Changes of co-authors listed word by word and marked in the new PDF" width="2880" height="1800"></p>
 
-  <h2 id="zotero">Zotero</h2>
-  <ol>
-    <li>Press <b>Zotero</b> in the status bar, paste a key, and choose a collection and the <code>.bib</code> file it goes into.</li>
-    <li><b>Update</b> in the same menu brings the papers of the collection into the file. The next sync publishes them.</li>
-    <li><b>Find, cite or add a source…</b> searches your library. Click a source to cite it at the cursor. Paste a DOI or an arXiv link to add a new paper.</li>
-  </ol>
-  <p>Entries that did not come from your collection are never changed or removed, and a paper that is already in the file keeps its key, so no <code>\cite</code> breaks. Papers in subcollections are not included, and a paper you remove from Zotero stays in the <code>.bib</code>.</p>
+<h2 id="zotero">Zotero</h2>
+<p>Zotero is a program to collect papers you read. OverTree can read your Zotero library, put the papers in a <code>.bib</code> file, and cite them from the editor. You can also add and edit sources in Zotero from OverTree. You need a Zotero account and a key from zotero.org. OverTree reads Zotero on the internet, so Zotero need not be open.</p>
 
-  <h2 id="assistant">AI assistant</h2>
-  <p>A plugin that puts a coding agent beside your paper. Install <b>AI assistant</b> in the Plugins window (<kbd>⇧⌘X</kbd>). It works with an agent on your computer: Claude Code, Codex, Antigravity, or OpenCode, which takes an API key of any provider. If you have none, it offers to install OpenCode.</p>
-  <table>
-    <tr><th>Mode</th><th></th></tr>
-    <tr><td><b>Plan</b></td><td>Reads the project and says what it would do. It cannot change the paper.</td></tr>
-    <tr><td><b>Build</b></td><td>Edits the files. Its edits are marked in the PDF, auto-sync waits until you have looked, and nothing is published until you sync.</td></tr>
-  </table>
-  <p>Type <code>@</code> to name a file, or <code>/</code> at the start of a message for a skill:</p>
-  <table>
-    <tr><th>Skill</th><th></th></tr>
-    <tr><td><code>/analyze</code></td><td>Reads the whole project and writes down what it is</td></tr>
-    <tr><td><code>/interview</code></td><td>Asks about your goals and writes them down</td></tr>
-    <tr><td><code>/next</code></td><td>Where you stopped, and what to do next</td></tr>
-    <tr><td><code>/review</code></td><td>Reads the paper as a strict reviewer would</td></tr>
-    <tr><td><code>/check</code></td><td>Looks for slips before you submit</td></tr>
-    <tr><td><code>/cite</code></td><td>Finds claims that need a source</td></tr>
-    <tr><td><code>/polish</code></td><td>Corrects the language of the selected text</td></tr>
-    <tr><td><code>/rebuttal</code></td><td>Plans the answer to reviewers; paste the reviews after it</td></tr>
-  </table>
-  <p>In its answers, files, lines and pictures of the project are links: click one to open it.</p>
-  <p class="note">What the agent reads goes to its provider, under your own account there. It gets no shell. Codex can also read files outside the project: in a project you do not trust, use Claude Code.</p>
+<h3 id="zotero-connect">Connect</h3>
+<ol>
+  <li>Press the <b>Zotero</b> button in the status bar.</li>
+  <li>The first time, a form asks for a key. Press <b>Get a key</b>. It opens zotero.org. Make a key and tick "Allow library access" and "Allow write access" (also for groups, if you use them). Write access is needed to add and change sources from OverTree. A key with read access only still works for citing.</li>
+  <li>Paste the key in the box ("Zotero API key (with write access, to add and edit sources from here)") and press <b>Connect</b>. <b>Cancel</b> closes the form.</li>
+  <li>The list of your collections opens by itself. (If you connected in Settings, press <b>Zotero</b> and choose <b>Choose a collection…</b>.) The list starts with <b>My library (everything)</b>, then your collections (as "My library / Collection / Sub"), then each group library your key can read.</li>
+  <li>If the project has more than one <code>.bib</code> file, a menu asks which one, with entries like "Into &lt;file&gt;". If there is none, OverTree makes <code>references.bib</code>. Then name it in your paper with <code>\bibliography{references}</code> or <code>\addbibresource{references.bib}</code>. The status bar reminds you.</li>
+</ol>
+<p>The key stays on your computer, in the settings file. It is not shown again, and it is only sent to Zotero. A key that has letters or digits only is accepted.</p>
 
-  <h2 id="backlog">Project notes</h2>
-  <p><b>Tools → Project notes</b> (<kbd>⇧⌘B</kbd>): one short page for each project, with its goals, what is true now, what is left to do, decisions, and ideas that were dropped. The assistant reads it before it works and keeps it up to date. The page is a plain file, <code>.overtree/backlog.md</code>, that stays on this computer.</p>
+<h3 id="zotero-menu">The Zotero menu</h3>
+<table>
+  <tr><th>Item</th><th>What it does</th></tr>
+  <tr><td><b>Find, cite or add a source…</b></td><td>Opens the search panel. Only when a collection is linked.</td></tr>
+  <tr><td><b>Update &lt;file&gt; from “&lt;collection&gt;”</b></td><td>Brings new papers into the <code>.bib</code> file. Only when a collection is linked.</td></tr>
+  <tr><td><b>Choose a collection…</b> or <b>Choose another collection…</b></td><td>Links a collection, or changes it.</td></tr>
+  <tr><td><b>Disconnect Zotero</b></td><td>Forgets the key. The project stays linked to its collection, so it works again when you connect a key. The <code>.bib</code> stays as it is. The status says "Zotero is disconnected. The .bib stays as it is."</td></tr>
+</table>
 
-  <h2 id="plugins">Plugins</h2>
-  <p><b>Tools → Plugins…</b> (<kbd>⇧⌘X</kbd>) installs, updates, switches off and removes them. Before a plugin is installed you see what it will be able to do. There are two now: the AI assistant, and a word count by section. You can also <a href="plugins.html">write your own</a>.</p>
+<h3 id="zotero-update">Update the .bib file</h3>
+<p>Press <b>Update</b>. OverTree reads the collection and changes the <code>.bib</code> file in your working copy. It writes the file only when something changed. The status says "&lt;file&gt;: N added, M updated. Sync publishes it", or "is up to date with “name” (N papers)". Your co-authors get the file at your next <a href="#sync">sync</a>.</p>
+<p>The rules are made to keep your work safe:</p>
+<ul>
+  <li>A paper that is already in the file keeps its key. It is found by its DOI, or by title, year and first author (by the link when there is no year). Its text stays until the paper changes in Zotero after your last update. Then the whole entry is replaced, also if a co-author wrote it or you corrected it in the file. So make corrections in Zotero.</li>
+  <li>Entries for papers that are not in your collection are never changed or deleted.</li>
+  <li>New entries go in alphabetic place by key. If a key is taken, OverTree adds <code>-1</code>, <code>-2</code>.</li>
+  <li>A paper you remove from Zotero stays in the <code>.bib</code> file.</li>
+  <li>Papers of the sub-collections of a collection are not included. A project is linked to one collection at a time. To get everything, choose <b>My library (everything)</b>.</li>
+  <li>A paper that Zotero sends in a broken form (a brace that does not close) is skipped. The status counts the skipped ones.</li>
+  <li>Notes and annotations are not read.</li>
+</ul>
+<p class="note">If a merge or a conflict is open, you get "&lt;file&gt; is not updated yet: finish or undo the merge, then choose Update…". Fix the conflict in <a href="#sync">Sync</a> first. If Overleaf made the <code>.bib</code> from Zotero, that link may be lost when OverTree publishes.</p>
+<p>OverTree also writes <code>.overtree/sources.json</code> in the project, with the title, authors, date, DOI, link and abstract of every paper, and the path of the PDF if it is in <code>~/Zotero/storage</code>. It is for <a href="#assistant">coding agents</a>, so they can read your sources. It is never committed or synced.</p>
+
+<h3 id="zotero-find">Find, cite or add a source</h3>
+<p>Open the panel from the menu. The box says "Title, author, year; or a DOI or arXiv link to add".</p>
+<ul>
+  <li><b>Search.</b> Type words. A paper is shown when it has all your words in its key, title, date, DOI or authors. At most 100 rows are shown, then "N more: type to narrow them down".</li>
+  <li><b>Cite.</b> Click a row, or press <kbd>↵</kbd> for the first row. OverTree writes <code>\cite{key}</code> at the cursor. If the cursor is inside a <code>\cite{…}</code>, it adds <code>, key</code>. A <code>.tex</code> file must be open, or you see "Open the .tex file to cite in, and put the cursor there".</li>
+  <li><b>Edit.</b> The <b>Edit</b> button on a row opens the form below and saves your changes in Zotero. If someone changed the source in Zotero meanwhile, nothing is saved and you see "This source was changed in Zotero meanwhile, so nothing was saved: open it again".</li>
+  <li><b>The rest of your library.</b> After 3 letters, when a collection is linked, OverTree also searches the whole library (up to 25 results) and shows them under "Elsewhere in this Zotero library: a click adds it to “name”".</li>
+  <li><b>Add by DOI or arXiv.</b> Paste a DOI, a DOI link, or an arXiv number or link. An <b>Add</b> row appears. OverTree reads the details from doi.org ("Reading … from doi.org…"). If the paper is already in your library, it is only added to the collection. If not, a form opens with "Check the details, then add it".</li>
+  <li><b>New.</b> The <b>New</b> button opens the same form empty, to type a source by hand.</li>
+  <li><b>×</b> or <kbd>Esc</kbd> closes the panel.</li>
+</ul>
+<p>The form has, for a new source, a <b>Type</b> menu (Journal article, Conference paper, Preprint, Book, Book chapter, Thesis, Report, Web page, Other) and these fields: Title, Authors, Journal, Proceedings, Book, Website, Repository, Publisher, University, Institution, Date, Volume, Issue, Pages, Edition, DOI, ISBN, URL and Abstract. Fields that do not fit the type are hidden. Write one author on each line as "Last, First". Add "(editor)" after a name for an editor. The buttons are <b>Save to Zotero</b> (for an edit) or <b>Add to Zotero</b>, and <b>Cancel</b>.</p>
+<p>After you add or change a source, OverTree updates the <code>.bib</code> file by itself.</p>
+
+<h3 id="zotero-good">Good to know</h3>
+<ul>
+  <li><b>Offline.</b> You need the internet for every Zotero action, except to cite a source that is already in the list. A call takes at most 60 seconds (30 for doi.org). Nothing changes if it fails. Your old <code>.bib</code> still builds.</li>
+  <li><b>Errors in words.</b> "Zotero refused the key, or the key may not read this library". For a write: "nothing was saved, this key may not write to this library. Make one with write access to change sources from here". "Zotero has no such collection or source any more" means it was removed in Zotero. "Zotero did not take it: …" gives Zotero's reason.</li>
+  <li><b>No double entries.</b> If a connection breaks while you add a source, you can press the button again. Zotero ignores the second try.</li>
+  <li><b>Privacy.</b> OverTree sends your key only to api.zotero.org, and never shows it in the window. For a DOI it asks doi.org, which passes the question on to the service that registered the DOI.</li>
+</ul>
+
+<h2 id="assistant">AI assistant</h2>
+<p>The assistant is a plugin. It is a chat pane where you ask a coding agent that runs on your computer to read your paper, make a plan, or change the text. OverTree does not include an agent. You use one you have already installed and signed in to. To install and turn on plugins, see <a href="#plugins">Plugins</a>. The plugin is called <b>AI assistant</b>.</p>
+<p class="note">An agent sends what it reads to its own company (its provider). Do not use it on a paper that must stay private if you do not trust that provider. See <a href="#safety">Safety</a> for what OverTree itself never does.</p>
+
+<h3 id="assistant-agents">The agents</h3>
+<table>
+  <tr><th>Name</th><th>Program</th><th>Sign in with</th></tr>
+  <tr><td><b>Claude Code</b></td><td><code>claude</code></td><td><code>claude auth login</code></td></tr>
+  <tr><td><b>Codex</b></td><td><code>codex</code></td><td><code>codex login</code></td></tr>
+  <tr><td><b>Antigravity</b></td><td><code>agy</code></td><td><code>agy</code></td></tr>
+  <tr><td><b>OpenCode (any API)</b></td><td><code>opencode</code></td><td><code>opencode auth login</code></td></tr>
+</table>
+<p>Run the sign-in command once in a terminal. If OverTree installed OpenCode, use the full path that the pane shows, for example <code>~/.opencode/bin/opencode auth login</code>. The pane lists only the agents it finds on your computer. It looks in the usual places for programs and also in <code>~/.local/bin</code>, <code>~/.opencode/bin</code>, <code>~/.bun/bin</code> and <code>~/.npm-global/bin</code>.</p>
+<p>If it finds none, it offers <b>Install OpenCode</b>. This downloads about 130 MB from GitHub, checks it against GitHub's checksum, and puts it in <code>~/.opencode/bin</code>. After you install an agent yourself, press <b>Look again</b>. On NixOS the pane shows the command <code>nix profile install nixpkgs#opencode</code> instead. OpenCode works with an API key from many providers.</p>
+
+<h3 id="assistant-use">Ask it something</h3>
+<ol>
+  <li>Press the button of the assistant in the toolbar, next to <b>Compare</b>. The pane opens.</li>
+  <li>Choose a mode under the message box: <b>Build</b> (the default) lets the agent change your files. <b>Plan</b> lets it read and answer, but not change your paper (see <a href="#assistant-safe">the limits</a>).</li>
+  <li>Type your request and press <kbd>↵</kbd> or the <b>↑</b> button. <kbd>⇧↵</kbd> starts a new line.</li>
+  <li>Press <b>■</b> to stop it. The program is stopped after a grace of 5 seconds. There is no time limit on a run.</li>
+  <li>Press <b>+</b> for a new chat.</li>
+</ol>
+<p>Each message also tells the agent your mode, the rule "Never invent a source, a number or a result", the rule to leave placeholders alone unless you ask for that very one, your <a href="#backlog">project notes</a>, and where your cursor is (the file, and the line or the selected text). So "fix this sentence" works on the sentence you selected.</p>
+<p>In the message, type <code>@</code> and a file name to point at a file. Type <code>/</code> at the start to pick a ready-made task:</p>
+<table>
+  <tr><th>Task</th><th>What it does</th></tr>
+  <tr><td><code>/analyze</code></td><td>Read the whole project and write down what it is</td></tr>
+  <tr><td><code>/interview</code></td><td>Answer questions about your goals; it writes them down</td></tr>
+  <tr><td><code>/next</code></td><td>Where I stopped, and what to do next</td></tr>
+  <tr><td><code>/review</code></td><td>Read it as a strict reviewer would</td></tr>
+  <tr><td><code>/check</code></td><td>Look for slips before submission</td></tr>
+  <tr><td><code>/cite</code></td><td>Find claims that need a source</td></tr>
+  <tr><td><code>/polish</code></td><td>Correct the language of the selected text</td></tr>
+  <tr><td><code>/rebuttal</code></td><td>Plan the answer to reviewers (paste the reviews)</td></tr>
+</table>
+<p>Only <code>/polish</code> changes your files. The others write an answer. In a project with no notes, the pane shows two buttons: <b>Analyze this project</b> and <b>Tell it your goals</b>.</p>
+<p>In a list of picks (files or tasks) use <kbd>↑</kbd> and <kbd>↓</kbd>, and <kbd>Tab</kbd> or <kbd>↵</kbd> to take one. In an answer, file names, <code>file:line</code> and pictures can be clicked. A web link asks "Open the link?" before it opens.</p>
+
+<h3 id="assistant-options">Agent, model and level</h3>
+<p>The options button shows the agent, the model and the level. It opens these choices:</p>
+<ul>
+  <li><b>Agent.</b> One of the four above.</li>
+  <li><b>Model.</b> <b>Default</b>, the list the agent gives (OverTree asks the agent, which can take up to 20 seconds), or <b>Other…</b> to type a name.</li>
+  <li><b>Thinking.</b> How hard the agent thinks: Default, Low, Medium, High, <b>Extra high</b> or Max, as far as the model has them. Claude Code takes low to max. Codex takes low to extra high. OpenCode takes low to max, when you set a model. Antigravity has no such choice.</li>
+  <li><b>Rebuild the PDF as it edits.</b> A tick box, on by default. When it is off, the PDF stays as it is until you press <b>Compile</b>. The agent's edits are marked then.</li>
+</ul>
+<p>OverTree remembers your mode, agent, model and level.</p>
+
+<h3 id="assistant-after">After the answer</h3>
+<ul>
+  <li>After a <b>Plan</b> answer, <b>Carry out the plan</b> switches to Build and starts it.</li>
+  <li>After the agent changed files, <b>Review changes</b> opens <a href="#compare">Compare</a>: everything that is not committed yet, against your last commit. Your own edits since that commit are in it too.</li>
+  <li>If the agent updated your <a href="#backlog">project notes</a>, you see "Project notes updated (Tools &gt; Project notes)".</li>
+</ul>
+
+<h3 id="assistant-marks">What the agent changed</h3>
+<p>Before the agent starts, OverTree saves a copy of your <code>.tex</code> and <code>.bib</code> files in git (a commit named "Before the agent"). Then it marks in the PDF what the agent changed, with green bars. A bar says "Agent's edits N" (or "n / N" when you walk through them). Use <kbd>↑</kbd> and <kbd>↓</kbd> in the bar to go from one to the next. The <b>×</b> button ("Hide the marks") hides them. The edits stay.</p>
+<p class="note">Other files, such as <code>.sty</code> or data files, are not in this copy, and changes in them are not marked. Press Sync before you let an agent change them.</p>
+<p>The marks stay, also after you close the project, until you <b>sync</b> or press <b>×</b>. <a href="#sync-auto">Auto-sync</a> waits until you press Sync yourself; <b>×</b> does not start it again. While the agent works, sync and restore are refused with "The agent is still working: sync when it is done, or stop it". Only one agent run can go at a time in the whole app.</p>
+<p>While the agent works and <b>Rebuild</b> is on, the PDF is rebuilt about every 1.5 seconds with the first pages, and the status says "The agent is working · pages 1 to N are new (…s), the rest follow when it is done".</p>
+
+<h3 id="assistant-safe">What the agent can and cannot do</h3>
+<ul>
+  <li>Claude Code, Antigravity and OpenCode get no shell: they cannot run commands. Codex can, inside its own sandbox.</li>
+  <li><b>Claude Code</b> can only read, edit, write, find files and search text. In Plan mode it can only read, search and edit the notes file. It cannot read <code>.env</code> files.</li>
+  <li><b>Codex</b> runs commands in its own sandbox, which has no network: it may only read in Plan, and write only in the project in Build. It can read files outside the project too.</li>
+  <li><b>Antigravity</b> runs in its sandbox, with no commands, no extra tools and no web reading. Plan denies writing.</li>
+  <li><b>OpenCode</b> runs alone, with shell, web and the like denied. It cannot edit files whose name starts with a dot, and cannot open <code>.env</code> files, but a search can still show a line of one.</li>
+  <li>OverTree refuses to start an agent if its safety settings could be changed by the project: Antigravity when the project has a folder <code>.agents</code>, <code>.agent</code>, <code>_agents</code>, <code>_agent</code> or <code>.gemini</code>; Codex when it has <code>.codex</code>; OpenCode or Antigravity when git has a link that leads out of the project.</li>
+</ul>
+<p>In Plan mode, Codex and Antigravity cannot write anything, not even the notes file. There is one exception. The tasks of the <code>/</code> list (all but <code>/polish</code>), and your messages after <code>/interview</code>, have to write in the notes. So these two run them with leave to change files, and are only <b>told</b> not to touch the paper. Look at <b>Review changes</b> afterwards.</p>
+
+<h3 id="assistant-errors">When it goes wrong</h3>
+<p>Errors are shown in plain words, with a button that helps. The cases are: the usage limit is reached (with the time it resets, when known), you are not signed in (with the command to run), the model cannot be used, the level is not supported, the provider is busy, the provider cannot be reached, the chat got too long (start a new one with <b>+</b>), or the session was lost. Buttons you may see: <b>Try again</b>, <b>Choose a model</b>, <b>Change the level</b> and <b>Continue with &lt;other agent&gt;</b>.</p>
+<p>Chats are kept per project only until you close OverTree. Notes the agent wrote in the project notes stay.</p>
+<p>The <a href="#settings">Settings</a> show how much each agent was used.</p>
+
+<h2 id="backlog">Project notes</h2>
+<p>Project notes are a short, shared memory of what the paper is about, where you stopped, and what you decided. You write it, and agents read it before they work and update it as they go. So you do not have to explain the paper again each time. The notes are one plain Markdown file in the project, <code>.overtree/backlog.md</code>. It is never committed or synced. If you use the AI assistant, the notes go to the agent's provider with your message.</p>
+
+<h3 id="backlog-open">Open the notes</h3>
+<p>Choose <b>Tools</b>, then <b>Project notes</b>, or press <kbd>⇧⌘B</kbd>. The menu item is grey until a project is open. Press <kbd>Esc</kbd> or the <b>×</b> button to close.</p>
+<p>A new project has no notes. The window says "No notes for this project yet". Press <b>Start the notes</b> to make the file with all the sections.</p>
+<p>The window has two tabs, <b>Now</b> and <b>History</b>, and a filter box ("Filter notes…" or "Filter history…").</p>
+
+<h3 id="backlog-sections">The sections</h3>
+<table>
+  <tr><th>Section</th><th>What goes in</th></tr>
+  <tr><td><b>Goals</b></td><td>What the paper must do.</td></tr>
+  <tr><td><b>State now: what is true today</b></td><td>Facts and results that are true now.</td></tr>
+  <tr><td><b>To do</b></td><td>Tasks, each with a check box. Done tasks fold into "Done (N)".</td></tr>
+  <tr><td><b>Decisions</b></td><td>What you chose, and why.</td></tr>
+  <tr><td><b>Dropped: ideas not to try again</b></td><td>Ideas that did not work, with the reason.</td></tr>
+  <tr><td><b>Outdated: old facts, now wrong</b></td><td>Facts that were true once, with what is true now.</td></tr>
+</table>
+<p>The last two sit together in a band called "Rejected or out of date". Agents read them so that they do not suggest the same idea again.</p>
+
+<h3 id="backlog-edit">Add and change items</h3>
+<ul>
+  <li><b>Add.</b> Each section has a box ("Add a goal…", "Add a fact or result that is true…", "Add a to-do…", "Add a decision…", "Add a rejected idea…", "Add an old fact that is wrong now…"). Press <kbd>↵</kbd> to add. The day is added. <kbd>Esc</kbd> clears the box.</li>
+  <li><b>Why.</b> After you add to the last two sections, a small box asks "Why was this dropped?" or "What is true instead?". Answer it and press <b>Save</b>, or press <b>Skip</b>.</li>
+  <li><b>Change.</b> Click an item to edit it where it stands. <kbd>↵</kbd> saves and <kbd>Esc</kbd> cancels.</li>
+  <li><b>Done.</b> Tick the box of a to-do.</li>
+  <li><b>The ⋯ menu</b> of each item has: <b>Move to…</b>, <b>Drop with a reason…</b>, <b>Mark outdated…</b> and <b>Delete</b>.</li>
+</ul>
+<p>The file is plain text, so you can also edit it in any editor. OverTree keeps headings and lines it does not know exactly as they are. Items are lines like <code>- text | why: reason | now: replacement | 2026-12-28</code>, and to-dos are <code>- [ ] text</code> and <code>- [x] text</code>.</p>
+
+<h3 id="backlog-history">History</h3>
+<p>The <b>History</b> tab lists every change, by day (Today, Yesterday, then the date). Each entry has a badge that says who made it: <b>you</b>, <b>agent</b>, or <b>file</b> (a change made in another program or by hand), and the time. A change is shown as "+" for added, "−" for removed, old to new for changed, section to section for moved, "✓ marked done" or "↺ marked not done".</p>
+<p>OverTree keeps the newest 1000 changes. A change made outside OverTree appears the next time the file is read. With no change yet the tab says "No changes recorded yet. Edits made here, by an agent, or in a text editor show up here on the next reading of the file."</p>
+
+<h3 id="backlog-good">Good to know</h3>
+<ul>
+  <li><b>Two writers at once.</b> If the file changes on disk while you save (for example an agent wrote to it), OverTree takes the new text and applies your change on top. If it fails 8 times, you see "The notes kept changing on disk; your change was not saved. Press Enter to try again."</li>
+  <li><b>The assistant.</b> The <a href="#assistant">AI assistant</a> reads the notes and is asked to keep them up to date. In Plan mode only Claude Code and OpenCode can write to this file, except for a task from the <code>/</code> list.</li>
+  <li><b>Plugins.</b> A plugin with read permission can read the notes. It cannot change them.</li>
+  <li><b>Co-authors.</b> They do not get the notes. If they should, tell them, or put the same text in a file that you commit.</li>
+</ul>
+
+<h2 id="plugins">Plugins</h2>
+<p>A plugin adds a button and a pane to the project window. Plugins are small programs written by people. OverTree includes none by default. You can install the ones from the official list, or load your own. The two official ones are <b>AI assistant</b> (see <a href="#assistant">AI assistant</a>) and <b>Word count</b>.</p>
+<p>To write one yourself, see <a href="plugins.html">Writing a plugin</a>.</p>
+
+<h3 id="plugins-manage">Install and manage</h3>
+<p>Choose <b>Tools</b>, then <b>Plugins…</b> (or press <kbd>⇧⌘X</kbd>). The window has two lists: <b>Installed</b> and <b>Available</b>. The list is read from OverTree's page on GitHub. The header buttons are:</p>
+<table>
+  <tr><th>Button</th><th>What it does</th></tr>
+  <tr><td><b>Update all (N)</b></td><td>Updates every plugin that has a new version. Shown only when there is one. A plugin that now asks for more permissions is skipped: press <b>Update</b> on it.</td></tr>
+  <tr><td><b>Refresh list</b></td><td>Reads the list again.</td></tr>
+  <tr><td><b>Load from a folder…</b></td><td>Loads a plugin from a folder on your computer. It gets a "not reviewed" tag. This is for developers.</td></tr>
+  <tr><td><b>Close</b></td><td>Closes the window.</td></tr>
+</table>
+<p>Each plugin has a card with its name, version (as "v1 → v2" when an update exists), author, a short text, the address of its home page, and what it may do ("Can: …" or "Asks for no permissions"). The buttons on a card are <b>Install</b>, <b>Update to vX</b>, <b>Reload</b> (for a plugin loaded from a folder) and <b>Remove</b>. A card with "No longer in the list" is a plugin that is no longer in the official list.</p>
+<p>The box <b>On</b> switches a plugin on or off. Switched off, it does not run and has no button in the project. It is on after you install it.</p>
+<p>If you are offline, the window says "The plugin list can't be read (are you offline?). These are the plugins on this computer." and shows the ones installed.</p>
+<p>When OverTree starts, at most once a day, it checks the list and tells you "A plugin has an update: open Tools &gt; Plugins to install it." It never installs by itself.</p>
+
+<h3 id="plugins-ask">What a plugin may do</h3>
+<p>Before an install, a box shows the name, version, author and text, and what the plugin asks for. Each line is one permission:</p>
+<ul>
+  <li>Read the files of the project you have open.</li>
+  <li>Change the files of the project you have open.</li>
+  <li>Start the program “x” in the project's folder, which can then do whatever that program can on this computer.</li>
+  <li>Give the programs it starts the setting NAME.</li>
+</ul>
+<p>The box ends with: "Besides that it can draw in its own pane, write in the status bar, and keep up to 1 MB of its own settings." Read the lines before you press the install button. The permission to start a program is the strongest one.</p>
+<p>When an update asks for more than the old version, a box "&lt;name&gt; asks for more" shows the new rights. Press <b>Allow and update</b> to take them.</p>
+<p>OverTree checks each file of a plugin by its size and its fingerprint (SHA-256) against the list before it installs it. A plugin has at most 40 files and 5 MB in all. Plugins are kept in OverTree's own settings folder, not in your project. <b>Remove</b> deletes the plugin and its saved settings. Your projects are not touched.</p>
+
+<h3 id="plugins-run">How a plugin runs</h3>
+<p>A plugin button appears in the toolbar next to <b>Compare</b>. Press it to open or close the plugin's pane. A <b>Reload</b> button in the pane starts it again. Switching a plugin off or removing it stops it.</p>
+<p>A plugin runs in a closed box. It cannot use the internet, and it cannot reach the rest of OverTree. It can only ask OverTree to do a small set of things, and OverTree checks each one against the permissions you gave:</p>
+<ul>
+  <li>List, read and write the files of the project, and read a picture. A file written by a plugin is at most 4 MB as text. A list holds at most 5000 files. The folders <code>.git</code>, <code>.overtree</code>, <code>.cache</code> and <code>builds</code> are out of reach.</li>
+  <li>Start a program, only by its plain name, only one at a time, only if you allowed that program. Its settings are only those it declared.</li>
+  <li>Open a web link. A box shows the address and asks every time.</li>
+  <li>Write a text in the status bar.</li>
+  <li>Keep up to 1 MB of its own settings.</li>
+  <li>Open the editor at a file and line, read the project notes, and open Compare.</li>
+</ul>
+<p>The keys <kbd>⇧⌘B</kbd>, <kbd>⇧⌘X</kbd> and <kbd>⌘,</kbd> work also while a plugin has the focus.</p>
+
+<h3 id="plugins-wordcount">Word count</h3>
+<p>The <b>Word count</b> plugin counts the words in your paper, one count for each section. It only reads files and asks for no other right.</p>
+<ul>
+  <li>It starts at the main file and follows <code>\input</code> and <code>\include</code>.</li>
+  <li>It counts the words of the text. It does not count comments, the names of commands, headings or the preamble. Words in braces are counted, also the keys in <code>\cite{…}</code> and <code>\ref{…}</code>. Words in math are counted.</li>
+  <li>A row is made for each <code>\chapter</code>, <code>\section</code> and <code>\subsection</code>, and a row "Total". A row "Before the first heading" appears only if there are words there.</li>
+  <li>Click a row to open the file at that line. <b>Count again</b> counts again. It also counts again by itself when the project or the main file changes.</li>
+</ul>
+<p class="note">This is a rough count made by reading the source. A journal's own counter can give another number.</p>
 
   <h2 id="settings">Settings</h2>
-  <p><kbd>⌘,</kbd> or the ⋯ menu on the first screen. Here are the saved git tokens, the Overleaf and Zotero sign-ins, the AI agents on this computer, and how much of each AI plan is used. OverTree looks for a new version once a day; <b>Check for updates</b> in the ⋯ menu does it now.</p>
+  <p>Settings is one window for every sign-in, for the AI agents on your computer, and for what the assistant has used. Open it with <kbd>⌘,</kbd> (<kbd>Ctrl+,</kbd>), with the <b>⋯</b> button on the project list, or from the menu (see <a href="#start-menu">The menu</a>). It has two tabs. <b>Close</b>, a click outside it, or Esc closes it.</p>
 
-  <h2 id="keys">Keyboard shortcuts</h2>
+  <h3 id="settings-accounts">Accounts</h3>
+  <p>This tab has three parts. A name, a state with a tick when connected, and the buttons that fit, are in each row.</p>
   <table>
-    <tr><th>Mac</th><th>Windows, Linux</th><th></th></tr>
-    <tr><td><kbd>⌘↵</kbd></td><td><kbd>Ctrl+Enter</kbd></td><td>Compile; in Compare, compare again</td></tr>
-    <tr><td><kbd>⇧⌘↵</kbd></td><td><kbd>Ctrl+Shift+Enter</kbd></td><td>Full build</td></tr>
-    <tr><td><kbd>⌘S</kbd></td><td><kbd>Ctrl+S</kbd></td><td>Save now</td></tr>
-    <tr><td><kbd>⌥⌘J</kbd></td><td><kbd>Ctrl+Alt+J</kbd></td><td>Show in PDF, or the selected PDF text in the source</td></tr>
-    <tr><td><kbd>⌘F</kbd></td><td><kbd>Ctrl+F</kbd></td><td>Search the open file, or the PDF under the pointer</td></tr>
-    <tr><td><kbd>⇧⌘F</kbd></td><td><kbd>Ctrl+Shift+F</kbd></td><td>Search all files</td></tr>
-    <tr><td><kbd>⌘B</kbd>, <kbd>⌘I</kbd></td><td><kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd></td><td>Bold, italic</td></tr>
-    <tr><td><kbd>⌘/</kbd></td><td><kbd>Ctrl+/</kbd></td><td>Comment out, and back</td></tr>
-    <tr><td><kbd>⇧⌘C</kbd></td><td><kbd>Ctrl+Shift+C</kbd></td><td>Comment for co-authors</td></tr>
-    <tr><td><kbd>⇧⌘H</kbd></td><td><kbd>Ctrl+Shift+H</kbd></td><td>Highlight the selected PDF text</td></tr>
-    <tr><td><kbd>⌥⌘1</kbd>, <kbd>2</kbd>, <kbd>3</kbd></td><td><kbd>Ctrl+Alt+1</kbd>, <kbd>2</kbd>, <kbd>3</kbd></td><td>Fold or open a pane</td></tr>
-    <tr><td><kbd>J</kbd>, <kbd>K</kbd></td><td><kbd>J</kbd>, <kbd>K</kbd></td><td>In Compare: next, previous change</td></tr>
-    <tr><td><kbd>⇧⌘B</kbd></td><td><kbd>Ctrl+Shift+B</kbd></td><td>Project notes</td></tr>
-    <tr><td><kbd>⇧⌘X</kbd></td><td><kbd>Ctrl+Shift+X</kbd></td><td>Plugins</td></tr>
-    <tr><td><kbd>⌘,</kbd></td><td><kbd>Ctrl+,</kbd></td><td>Settings</td></tr>
+    <tr><th>Part</th><th>What it shows and what you can do</th></tr>
+    <tr><td><b>Overleaf and sources</b>: Overleaf</td><td><i>Connected</i>, <i>Sign-in saved</i> (Overleaf has not confirmed it since OverTree started), or <i>Not connected</i>. Buttons: <b>Connect</b>, <b>Sign in again</b>, <b>Sign out…</b>. See <a href="#accounts-overleaf">Your Overleaf account</a>.</td></tr>
+    <tr><td><b>Overleaf and sources</b>: Zotero</td><td><i>Key saved</i> or <i>Not connected</i>. <b>Connect…</b> asks for the key and tries it; a key that does not work is not kept. <b>Disconnect</b> forgets it, and your <code>.bib</code> files stay as they are.</td></tr>
+    <tr><td><b>Git tokens</b></td><td>One row for each server that has a saved token, and for each server of your projects that use <code>https://</code>. It says <i>Token saved</i> or <i>No token here</i>, and how many projects use it. <b>Add a token…</b> or <b>Replace…</b> opens a field and <b>Get a token</b>. <b>Forget…</b> asks first.</td></tr>
+    <tr><td><b>AI agents</b></td><td>Claude Code, Codex, Antigravity and OpenCode, when they are installed: <i>Signed in</i>, <i>Not signed in</i> or <i>Installed</i> (it does not say). For an agent that is not signed in, the row gives the command to run in a terminal and a <b>Copy command</b> button. Agents that are not installed are listed in one line. Each agent keeps its own sign-in, and OverTree does not see its key.</td></tr>
   </table>
+  <p>After each action the window says what happened in a line under its title, and looks at everything again. A token you pasted is kept when an action fails, so you can try again.</p>
+
+  <h3 id="settings-usage">AI usage</h3>
+  <p>The second tab is about the <a href="#assistant">AI assistant</a>.</p>
+  <ul>
+    <li><b>Spent by OverTree.</b> A table for <i>Today</i>, <i>Last 7 days</i>, <i>Last 30 days</i> and <i>Last year</i>: the number of runs, the tokens read and written, and the <b>API price</b>. Only what you asked inside OverTree is counted, from your first message with this version. The price is what the same tokens would cost without a subscription, by the agent's own figure. With a subscription you do not pay it. A dash means that the agent gave no price. A run you stopped can be missing or too low. Hold the pointer on a row to see the tokens read, new and from the provider's cache (cheaper).</li>
+    <li><b>Plan limits.</b> For each agent that can say it, how much of its plan is used (a bar and a percent, marked as full from 90 percent) and when it resets. This comes from the agents, for the whole account, so what you used outside OverTree counts too. It is asked for each time you open the tab.</li>
+    <li><b>What OverTree spent it on.</b> The same numbers by model, by task and by project, for 1 day, 7 days, 30 days or a year, as you choose in the menu. <i>Nothing in these days</i> when it is empty.</li>
+  </ul>
+
+  <h3 id="settings-updates">Updates</h3>
+  <p>When it starts, at most once a day, OverTree asks GitHub whether there is a newer version. The question is one web request for the latest release, with no personal data in it. It uses the <code>curl</code> program, which every supported system has or needs (see <a href="#install">Install</a>). Nothing is installed by itself.</p>
+  <ul>
+    <li>When a newer version exists, a line appears over the project list: <i>OverTree 0.2.0 is available (this is 0.1.9)</i>, with <b>View release</b> and <b>×</b>. If you installed with Homebrew it also shows the command to update, with <b>Copy command</b>. With Nix it says to update the input of your flake or your channel.</li>
+    <li><b>Check for updates</b> in the <b>⋯</b> menu, or <b>Check for Updates…</b> in the menu bar, asks now. It always answers: a dialog says <i>You have the newest version</i>, or offers <b>View release</b>, or says GitHub could not be reached.</li>
+    <li>To update, follow <a href="#install-update">Update</a>.</li>
+  </ul>
+  <p>Where the project list, sort order, folded groups and similar choices are kept is in <a href="#where">Where things are kept</a>.</p>
+
+<h2 id="keys">Keyboard shortcuts</h2>
+<p>On macOS the keys are as written here. On Windows and Linux use Ctrl for <kbd>⌘</kbd>, Alt for <kbd>⌥</kbd> and Shift for <kbd>⇧</kbd>. So <kbd>⇧⌘F</kbd> is Ctrl+Shift+F.</p>
+
+<h3 id="keys-main">Everywhere in a project</h3>
+<table>
+  <tr><th>Keys</th><th>What it does</th></tr>
+  <tr><td><kbd>⌘↵</kbd></td><td>Compile (a quick pass). In <a href="#compare">Compare</a> it compares again. It does nothing inside a note box or a commit box.</td></tr>
+  <tr><td><kbd>⇧⌘↵</kbd></td><td>Full build</td></tr>
+  <tr><td><kbd>⌘S</kbd></td><td>Save</td></tr>
+  <tr><td><kbd>⌘F</kbd></td><td>With the cursor in the editor: search in the open file. After a click in the PDF: search in the PDF</td></tr>
+  <tr><td><kbd>⇧⌘F</kbd></td><td>Search in all files</td></tr>
+  <tr><td><kbd>⌥⌘J</kbd></td><td>Show the line in the PDF, or show the selected PDF text in the source</td></tr>
+  <tr><td><kbd>⌥⌘1</kbd> <kbd>⌥⌘2</kbd> <kbd>⌥⌘3</kbd></td><td>Fold or open the files, the editor and the PDF</td></tr>
+  <tr><td><kbd>⇧⌘B</kbd></td><td>Project notes</td></tr>
+  <tr><td><kbd>⇧⌘X</kbd></td><td>Plugins</td></tr>
+  <tr><td><kbd>⌘,</kbd></td><td>Settings</td></tr>
+</table>
+
+<h3 id="keys-editor">In the editor</h3>
+<table>
+  <tr><th>Keys</th><th>What it does</th></tr>
+  <tr><td><kbd>⌘B</kbd></td><td>Bold: <code>\textbf{…}</code></td></tr>
+  <tr><td><kbd>⌘I</kbd></td><td>Italic: <code>\textit{…}</code></td></tr>
+  <tr><td><kbd>⌘/</kbd></td><td>Comment out, or back</td></tr>
+  <tr><td><kbd>⇧⌘C</kbd></td><td>A signed comment for co-authors</td></tr>
+  <tr><td><kbd>↵</kbd></td><td>In a completion: take the pick</td></tr>
+  <tr><td><kbd>Tab</kbd></td><td>In a shape: go to the next field</td></tr>
+</table>
+
+<h3 id="keys-pdf">In the PDF</h3>
+<table>
+  <tr><th>Keys</th><th>What it does</th></tr>
+  <tr><td><kbd>⇧⌘H</kbd></td><td>Highlight the selected text</td></tr>
+  <tr><td>Double-click, or <kbd>⌘</kbd>-click</td><td>Open that place in the source</td></tr>
+  <tr><td><kbd>⌥</kbd>-double-click</td><td>Leave a note at that place</td></tr>
+  <tr><td><kbd>⌘</kbd> and the wheel, or pinch</td><td>Zoom, from 40% to 400%</td></tr>
+  <tr><td><kbd>↵</kbd> and <kbd>⇧↵</kbd></td><td>In the find bar: next match, and previous match</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Close the find bar</td></tr>
+  <tr><td><kbd>⌘↵</kbd> or <kbd>Esc</kbd></td><td>In a note box: done</td></tr>
+</table>
+
+<h3 id="keys-lists">In lists and panels</h3>
+<table>
+  <tr><th>Keys</th><th>What it does</th></tr>
+  <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>↵</kbd> <kbd>Esc</kbd></td><td>In the project search: move, open, close</td></tr>
+  <tr><td><kbd>↵</kbd> <kbd>Esc</kbd></td><td>In the project notes: add or save, and clear or cancel</td></tr>
+  <tr><td><kbd>↵</kbd> <kbd>⇧↵</kbd></td><td>In the AI assistant: send, and a new line</td></tr>
+  <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Tab</kbd> <kbd>↵</kbd></td><td>In the picks of the AI assistant: move and take</td></tr>
+  <tr><td><kbd>J</kbd> <kbd>K</kbd></td><td>In <a href="#compare">Compare</a>: the next and the previous change</td></tr>
+  <tr><td><kbd>↵</kbd> <kbd>Esc</kbd></td><td>In the Zotero panel: cite the first row, and close</td></tr>
+</table>
 
   <h2 id="where">Where things are kept</h2>
-  <p>A project is an ordinary git folder: you can use it with any other program. OverTree adds three folders that never go into git:</p>
+  <p>A project is an ordinary git folder. You can use it with any other program, and you can move it. OverTree adds three folders to it, and they are kept out of git on this computer only (in <code>.git/info/exclude</code>; the <code>.gitignore</code> of the project is never changed):</p>
   <table>
-    <tr><th>Folder</th><th></th></tr>
-    <tr><td><code>.cache/</code></td><td>What TeX makes while it builds. Safe to delete</td></tr>
-    <tr><td><code>builds/</code></td><td>PDFs of the last 20 committed versions</td></tr>
-    <tr><td><code>.overtree/</code></td><td>Your highlights and notes, the project notes, the link to Zotero</td></tr>
+    <tr><th>Folder in the project</th><th>What is in it</th></tr>
+    <tr><td><code>.cache/</code></td><td>What TeX makes while it builds, the data that links the PDF to the source, and what OverTree read from Overleaf's history (authors, last edit). Safe to delete: it is made again.</td></tr>
+    <tr><td><code>builds/</code></td><td>The PDFs of committed versions, named with the date, the commit and the author. The 20 most recently used are kept; older ones are deleted. A <code>builds</code> folder of your own, with PDFs that OverTree did not make, is not touched.</td></tr>
+    <tr><td><code>.overtree/</code></td><td>Your highlights and notes, the project notes, and the link to Zotero.</td></tr>
   </table>
-  <p>The list of projects, tokens and sign-ins are in OverTree's own settings folder, never in a project. The <a href="https://github.com/EdemBey/overtree#where-things-are-kept">README</a> has the exact paths.</p>
+  <p>The same exclude list also hides, on this computer, the folders and files of AI agents (see <a href="#sync-never">What is never published</a>), <code>.DS_Store</code>, and the PDFs that pdfLaTeX makes from <code>.eps</code> pictures (<code>*-eps-converted-to.pdf</code>).</p>
+
+  <h3 id="where-settings">OverTree's own folders</h3>
+  <p>What belongs to the program, not to a project, is in two folders. They are never inside a project.</p>
+  <table>
+    <tr><th></th><th>Config folder</th><th>Cache folder</th></tr>
+    <tr><td>macOS</td><td><code>~/Library/Application Support/dev.overtree.overtree</code></td><td><code>~/Library/Caches/dev.overtree.overtree</code></td></tr>
+    <tr><td>Linux</td><td><code>~/.config/overtree</code></td><td><code>~/.cache/overtree</code></td></tr>
+    <tr><td>Windows</td><td><code>%APPDATA%\overtree\overtree\config</code></td><td><code>%LOCALAPPDATA%\overtree\overtree\cache</code></td></tr>
+  </table>
+  <table>
+    <tr><th>What</th><th>Where</th></tr>
+    <tr><td>The project list, groups and tags</td><td><code>config.toml</code> in the config folder. Forgetting a project removes its entry only.</td></tr>
+    <tr><td>Git tokens, the Overleaf session, the Zotero key</td><td><code>tokens.toml</code> next to it. Readable only by you on a Mac and on Linux.</td></tr>
+    <tr><td>Plugins</td><td>The folder <code>plugins</code> in the config folder, what you allowed them in <code>plugins-state.json</code>, and their saved settings in <code>plugin-data</code>. The AI usage numbers are there too.</td></tr>
+    <tr><td>A note on the Overleaf sign-in</td><td><code>overleaf.log</code> in the same folder lists the steps of the sign-in window: where it went, and the names, never the values, of cookies. It helps to find out why a sign-in does not finish.</td></tr>
+    <tr><td>TeX's font caches, on a Mac</td><td>The folder <code>tex</code> in the cache folder. The sandbox lets TeX write only there, in the project and in the build folder.</td></tr>
+  </table>
+  <p>Some choices are kept by the window of the app itself, in no project and in no file you would edit: the sort order, the folded groups, the place of the nodes of the graph, the folder of the last clone, the width and folding of panes, Auto-sync for each project, and the main file and engine of each project. Deleting a project's entry does not reset them. They are small and safe to lose.</p>
 
   <h2 id="safety">Projects from other people</h2>
-  <p>A LaTeX file is a program: TeX does what it says. On <b>macOS</b> OverTree runs TeX in a sandbox. It has no network, writes only in the project and in TeX's own cache, and cannot read the rest of your home folder. On <b>Windows and Linux</b> there is no sandbox, only a limit of 10 minutes, so build only projects you trust there.</p>
+  <p>A LaTeX file is a program, and TeX does what it says. A hostile project could try to read your files, to send them over the network or to start other programs. LuaTeX can run code, and OverTree builds a version from the history before you have read it. So treat a project from a stranger as you treat an attachment.</p>
+
+  <h3 id="safety-sandbox">The sandbox on macOS</h3>
+  <p>On a <b>Mac</b>, OverTree runs TeX in a sandbox that the system provides (<code>sandbox-exec</code>). TeX there:</p>
+  <ul>
+    <li>has <b>no network</b>,</li>
+    <li>cannot open apps or web pages on your Mac,</li>
+    <li>can <b>write</b> only in the project, in its build folder and in TeX's own cache folder, and never into a <code>.git</code> folder, whatever its depth,</li>
+    <li>can <b>read</b> almost nothing in your home folder: only the project, the build folder, TeX's cache, <code>Library/texlive</code>, <code>Library/texmf</code>, <code>texmf</code> and <code>Library/Fonts</code>. The system's own files, outside your home folder, stay readable: TeX and its fonts are there. So it cannot see your tokens, your keys, your browser data, the settings of OverTree, or other projects in your home folder. It can read what you keep outside your home folder, for example on an external drive.</li>
+  </ul>
+  <p>This holds for the build of the open project, for builds of old versions in Compare, and for the Overleaf versions you download.</p>
+  <p>The price: a TeX Live that you installed inside your home folder (<code>~/texlive</code>) cannot be read, and a project cannot read a file from elsewhere in your home folder. Use <a href="https://www.tug.org/mactex/">MacTeX</a>, or put the files into the project. If a Mac has no <code>sandbox-exec</code>, TeX runs without the sandbox.</p>
+
+  <h3 id="safety-other">On Windows and Linux</h3>
+  <p>There is <b>no sandbox</b> on Windows and Linux. TeX runs with all your rights. OverTree builds a project as soon as you open it, and after each Sync. So do not open a project there if you do not trust the people who write in it. For a project you doubt, use a Mac, or a computer or a virtual machine that holds nothing you care about.</p>
+
+  <h3 id="safety-all">On every system</h3>
+  <ul>
+    <li><b>Time limit.</b> A TeX run that takes more than 10 minutes is stopped, together with the programs it started. The message is <i>TeX ran for more than 10 minutes</i>. This stops a document that loops for ever.</li>
+    <li><b>No <code>latexmkrc</code>.</b> A <code>latexmkrc</code> file of the project is never run, because it can hold commands.</li>
+    <li><b>Old versions</b> are built in a separate temporary copy of the project, not in your folder.</li>
+    <li><b>Your tokens</b> go only to the server of the project, and are never in a project folder or on a command line.</li>
+    <li><b>Your notes</b> and the cache of a project cannot be replaced by a co-author: Sync refuses to bring a <code>.overtree</code> or <code>.cache</code> that someone published.</li>
+    <li><b>Links.</b> OverTree opens in your browser only web pages (<code>http</code> and <code>https</code>), and, for updates, only the release pages of OverTree.</li>
+  </ul>
 
   <h2 id="trouble">When something does not work</h2>
+  <p>First look at the <b>status line</b> at the bottom left. It usually says what went wrong. The tables below are grouped by what you were doing.</p>
+
+  <h3 id="trouble-start">Starting and installing</h3>
   <table>
     <tr><th>What you see</th><th>What to do</th></tr>
     <tr><td>macOS or Windows does not open the app</td><td>The builds are not signed. macOS: System Settings → Privacy &amp; Security → <b>Open Anyway</b>. Windows: <b>More info</b>, then <b>Run anyway</b>. The one-line install on the <a href="./#download">download page</a> avoids this on macOS.</td></tr>
-    <tr><td>latexmk is not found</td><td>Install a TeX distribution, then start OverTree again. On Windows with MiKTeX, latexmk also needs Perl.</td></tr>
-    <tr><td>Fonts or packages fail to load</td><td>The project may need another engine: try XeLaTeX or LuaLaTeX in the status bar.</td></tr>
-    <tr><td>References show ??</td><td>Press <b>Full</b>.</td></tr>
-    <tr><td>The PDF does not jump to the source</td><td>Build once more: the link between the two is made by the build. Text that TeX makes itself, such as a table of contents, has no place in the source.</td></tr>
-    <tr><td>The server rejected the token</td><td>It has run out or was revoked. Make a new one and paste it in Settings.</td></tr>
-    <tr><td><code>\plot</code> is an undefined command</td><td>Check that the main file has <code>\usepackage{overtree-data}</code> before <code>\begin{document}</code>, and that <code>overtree-data.sty</code> is beside it.</td></tr>
+    <tr><td>latexmk is not found</td><td>Install a TeX system, then start OverTree again. OverTree uses the PATH it was started with. On Windows with MiKTeX, latexmk also needs Perl. On a Mac, TeX in <code>/Library/TeX/texbin</code> is found.</td></tr>
+    <tr><td><i>cannot run git</i></td><td>Install git. See <a href="#install">Install</a>.</td></tr>
+    <tr><td>Overleaf history, Zotero or the update check fails with <i>cannot run curl</i> or <i>cannot unpack</i></td><td>These use <code>curl</code>. Overleaf versions also need an unzip program: <code>unzip</code> on Linux. Windows 10 and later, and macOS, have what is needed.</td></tr>
+    <tr><td><i>config.toml is broken</i> or <i>tokens.toml is broken</i></td><td>OverTree stopped before overwriting a file it could not read. Open it in a text editor (see <a href="#where-settings">the folders</a>). Fix the line it names, or delete the file; deleting <code>config.toml</code> empties the project list, but not your project folders, and you can clone them again into the same folders.</td></tr>
   </table>
-  <p>Something else? <a href="https://github.com/EdemBey/overtree/issues">Open an issue</a>, and say which system you use and what the status bar says.</p>
+
+  <h3 id="trouble-projects">Clone and the list</h3>
+  <table>
+    <tr><th>What you see</th><th>What to do</th></tr>
+    <tr><td><i>only https:// git URLs are supported</i></td><td>Use the <code>https://</code> address of the repository, not an SSH address.</td></tr>
+    <tr><td><i>this Overleaf link isn't a project</i></td><td>Open the project in Overleaf and copy the address from the browser. It must look like <code>overleaf.com/project/…</code>.</td></tr>
+    <tr><td>Overleaf refuses the token</td><td>Git access is a feature of the project owner's paid plan. Make the token in Overleaf's <a href="https://www.overleaf.com/user/settings">Account settings</a>, in the Git integration part.</td></tr>
+    <tr><td>The server rejected the token</td><td>It has run out or was revoked. Make a new one and paste it into the form, or into <a href="#settings-accounts">Settings</a>.</td></tr>
+    <tr><td><i>… already exists</i></td><td>That folder exists and is not a clone of this address. Choose another folder, or move the old one.</td></tr>
+    <tr><td><i>No .tex files in this project</i></td><td>The project opens only when it has at least one file of a paper: <code>.tex</code>, <code>.bib</code>, <code>.sty</code> or <code>.cls</code>.</td></tr>
+    <tr><td>A card says <i>not checked</i></td><td>The reason follows: offline, a token is needed, or the server said no. <b>Fetch</b> on the card tries again. A fetch that gets no data for five minutes is given up.</td></tr>
+    <tr><td>The author list is short for an Overleaf project, or the time shows <i>just now</i></td><td>Connect your <a href="#accounts-overleaf">Overleaf account</a>.</td></tr>
+    <tr><td>The button says <b>Connect Overleaf</b> again</td><td>Overleaf ended the session. Connect again. If the window does not finish, <code>overleaf.log</code> in <a href="#where-settings">the config folder</a> shows where it stopped.</td></tr>
+    <tr><td>The graph says <i>Nothing to link yet</i></td><td>None of your projects has a co-author yet. For Overleaf projects, connect your <a href="#accounts-overleaf">Overleaf account</a> to see all of them.</td></tr>
+  </table>
+
+  <h3 id="trouble-build">Building</h3>
+  <table>
+    <tr><th>What you see</th><th>What to do</th></tr>
+    <tr><td>Fonts or packages fail to load</td><td>The project may need another engine: try XeLaTeX or LuaLaTeX in the status bar. On a Mac, a TeX Live inside your home folder cannot be read: see <a href="#safety-sandbox">The sandbox</a>.</td></tr>
+    <tr><td>A file outside the project is not found (a Mac)</td><td>In your home folder the sandbox allows only the project. Copy the file into the project.</td></tr>
+    <tr><td>References show ??</td><td>Press <b>Full</b>.</td></tr>
+    <tr><td><i>TeX ran for more than 10 minutes</i></td><td>The build was stopped. Look for an endless loop in your text, or a very large picture or data file.</td></tr>
+    <tr><td>The PDF does not jump to the source</td><td>Build once more: the link between the two is made by the build. Text that TeX makes itself, such as a table of contents, has no place in the source.</td></tr>
+    <tr><td><code>\plot</code> is an undefined command</td><td>Check that the main file has <code>\usepackage{overtree-data}</code> before <code>\begin{document}</code>, and that <code>overtree-data.sty</code> is beside it.</td></tr>
+    <tr><td>In Compare, a version <i>did not build</i></td><td>The errors of that version are shown in its pane. An old version can need a package or a file that is gone.</td></tr>
+  </table>
+
+  <h3 id="trouble-sync">Sync and Compare</h3>
+  <table>
+    <tr><th>What you see</th><th>What to do</th></tr>
+    <tr><td><b>unfinished merge</b> in red</td><td>Settle the conflicts and press Sync, or undo the merge. See <a href="#sync-conflict">Sync</a>.</td></tr>
+    <tr><td><i>these new files look private or built</i></td><td>Delete the files named, or list them in <code>.gitignore</code>. See <a href="#sync-never">What is never published</a>.</td></tr>
+    <tr><td><i>these folders hold a git repository of their own</i></td><td>Move the folder out of the project, or list it in <code>.gitignore</code>.</td></tr>
+    <tr><td>Auto-sync says <b>auto · paused</b></td><td>Hold the pointer on the badge. It tells why: a conflict, agent edits not yet looked at, offline, or a failed sync.</td></tr>
+    <tr><td>Sync says <i>this branch has no branch on the server</i>, and the state says <b>local only</b></td><td>Your work is committed here, but not sent. Push the branch once in a terminal (<code>git push -u origin branch</code>).</td></tr>
+    <tr><td>The state says <i>not a git repo?</i></td><td>The folder has no <code>.git</code> any more. Clone the project again.</td></tr>
+    <tr><td><i>Need at least two versions to compare</i></td><td>The project has one commit and nothing is changed. Connect Overleaf to get its own versions, or change something first.</td></tr>
+    <tr><td>An Overleaf version does not load</td><td>Press <b>Compare</b>; it downloads on that press only. If it still fails, check that you are connected, and wait if you downloaded many versions in the last hour.</td></tr>
+    <tr><td><i>Finish or undo the unfinished merge first</i></td><td>A restore needs a calm project. Settle or undo the merge.</td></tr>
+  </table>
+  <p>Something else? <a href="https://github.com/EdemBey/overtree/issues">Open an issue</a>, and say which system you use and what the status line says.</p>
 </main>
 </div>
 
