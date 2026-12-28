@@ -265,5 +265,5 @@ test("findPassage: a long file and a long selection are quick", () => {
   const t = performance.now();
   findPassage(many, 1, 1, many, 0, many.length);
   for (const bad of ["\\footnote{", "\\footnote[", "\\cite{", "\\cite[", "\\iffalse ", "\\def "]) findPassage(bad.repeat(20000), 1, 1, "a b c", 0, 5);
-  assert.ok(performance.now() - t < 3000, `${performance.now() - t} ms`);
+  assert.ok(performance.now() - t < 10000, `${performance.now() - t} ms`); // 1 s here, 3.6 s on a busy Intel Mac of GitHub; it is there for work that grows with the square
 });
