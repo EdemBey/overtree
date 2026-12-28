@@ -49,7 +49,15 @@ pub(crate) fn find(name: &str, path: &OsString) -> Option<PathBuf> {
 /// put there. `c` is its command, ready but for this.
 pub(crate) fn guard(program: &str, project: &Path, c: &mut Command) -> Result<(), String> {
     // letter case aside: Windows and macOS find `AGY` too
-    match program.to_ascii_lowercase().trim_end_matches(".exe").trim_end_matches(".cmd") {
+    let program = program.to_ascii_lowercase();
+    let program = program.trim_end_matches(".exe").trim_end_matches(".cmd");
+    // these two go by a path's text: a link in the project, which git can bring, takes them out of it or into .git
+    if ["opencode", "agy"].contains(&program) {
+        if let Some(l) = link_out(project) {
+            return Err(format!("Not started: {l} is a link that leads out of the project's own files, and this agent would follow it. Remove the link, or use Claude Code here."));
+        }
+    }
+    match program {
         "agy" => {
             if let Some(d) = folder_of(project, &AGY_FOLDERS)? {
                 return Err(format!("Not started: this project has a {d} folder, and Antigravity would run the hooks and servers set up in it. Use another agent here."));
@@ -77,6 +85,19 @@ pub(crate) fn guard(program: &str, project: &Path, c: &mut Command) -> Result<()
         _ => {}
     }
     Ok(())
+}
+
+/// The first link in git that leads out of the project, into its .git, or nowhere yet. Links to its other files are fine,
+/// and so are those that git does not have: the user made them.
+fn link_out(project: &Path) -> Option<String> {
+    let root = std::fs::canonicalize(project).ok()?;
+    let files = run_git(git(project).args(["ls-files", "-s", "-z"])).ok()?;
+    let mut links = files.split('\0').filter(|l| l.starts_with("120000 ")).filter_map(|l| Some(l.split_once('\t')?.1));
+    links.find(|l| {
+        let p = root.join(l);
+        let inside = || std::fs::canonicalize(&p).ok()?.strip_prefix(&root).ok().map(|r| !r.iter().any(|c| c.eq_ignore_ascii_case(".git")));
+        p.is_symlink() && inside() != Some(true) // without symlinks on Windows, git writes a plain file
+    }).map(String::from)
 }
 
 /// The first of the folders `wanted` (lower case) that the project has.
@@ -542,6 +563,24 @@ mod tests {
         assert!(guard("codex", &d, &mut c).unwrap_err().contains(".codex"));
         c.arg("--standalone");
         guard("opencode", &d, &mut c).unwrap();
+        run_git(git(&d).args(["init", "-q"])).unwrap();
+        std::fs::write(d.join("x"), "x").unwrap();
+        let blob = run_git(git(&d).args(["hash-object", "-w", "x"])).unwrap();
+        for (to, ok) in [(d.join(".Codex"), true), (d.join(".git"), false), (std::env::temp_dir(), false)] {
+            let l = d.join("link");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&to, &l).unwrap();
+            #[cfg(windows)] // a junction: a symlink needs a right that not everyone has
+            assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&l).arg(&to).output().unwrap().status.success());
+            guard("opencode", &d, &mut c).unwrap(); // the user's own link
+            run_git(git(&d).args(["update-index", "--add", "--cacheinfo", &format!("120000,{},link", blob.trim())])).unwrap();
+            assert_eq!(guard("opencode", &d, &mut c).is_ok(), ok, "{}", to.display());
+            run_git(git(&d).args(["update-index", "--force-remove", "link"])).unwrap();
+            #[cfg(unix)]
+            std::fs::remove_file(&l).unwrap();
+            #[cfg(windows)]
+            std::fs::remove_dir(&l).unwrap();
+        }
         assert!(c.get_envs().any(|(k, v)| k == "OPENCODE_DISABLE_PROJECT_CONFIG" && v.is_some_and(|v| v == "1")));
         let _ = std::fs::remove_dir_all(&d);
     }

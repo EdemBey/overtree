@@ -46,7 +46,7 @@ pub(crate) fn git(path: &Path) -> Command {
 /// Branch, ahead/behind of upstream (as of the last fetch), number of changed files, and whether a merge waits.
 #[tauri::command(async)]
 pub(crate) fn git_state(path: PathBuf) -> Result<GitState, String> {
-    let out = git(&path).args(["status", "--porcelain=v2", "--branch"]).output().map_err(|e| e.to_string())?;
+    let out = git(&path).args(["status", "--porcelain=v2", "--branch", "--", ":(top)"]).args(PRIVATE.map(|d| format!(":(exclude,top,icase){d}"))).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
@@ -201,12 +201,29 @@ pub(crate) fn sync_step(path: &Path, message: &str, step: &str, mut done: Vec<St
     }
 }
 
+/// Folders where the coding agents keep their settings, some of which start programs.
+pub(crate) const AGENT_FOLDERS: [&str; 7] = [".claude", ".codex", ".opencode", ".gemini", ".agents", ".agent", ".antigravity"];
+
+/// What agents read or are set up by, beside those folders.
+pub(crate) const AGENT_FILES: [&str; 7] = [".mcp.json", "opencode.json", "opencode.jsonc", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md"];
+
+/// The user's own: the notes, and the cache with co-authors' addresses. .git/info/exclude hides them, but a line in a
+/// co-author's .gitignore can undo that, and it does not count for a file that a co-author committed.
+const PRIVATE: [&str; 2] = [".overtree", ".cache"];
+
+/// Stages everything but `PRIVATE`, which leaves git if it got there; the files stay on the disk.
+fn stage(path: &Path) -> Result<String, String> {
+    run_git(git(path).args(["add", "-A"]))?;
+    run_git(git(path).args(["rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--"]).args(PRIVATE.map(|d| format!(":(top,icase){d}"))))
+}
+
 /// A new file Sync refuses to publish: keys and secrets, and what a TeX run in a terminal leaves beside the source.
 /// `file` is relative to the project `path`: a PDF is TeX's own when a main file of the same name stands beside it.
 pub(crate) fn not_to_publish(file: &str) -> bool {
     let name = Path::new(file).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    name.starts_with(".env")
+    file.split('/').any(|d| AGENT_FOLDERS.contains(&d.to_lowercase().as_str()))
+        || name.starts_with(".env")
         || name.starts_with("id_rsa")
         || name.starts_with("id_ed25519")
         || name.starts_with("id_ecdsa")
@@ -222,6 +239,7 @@ pub(crate) fn not_to_publish(file: &str) -> bool {
 /// what changed. Never a key, a password file or TeX's own output from a terminal build.
 pub(crate) fn commit(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), String> {
     run_git(git(path).args(["symbolic-ref", "-q", "HEAD"])).map_err(|_| "no branch is checked out (check one out in a terminal first)")?;
+    hide_ours(path); // before the first build too
     // -z: git prints a name with a non-ASCII letter or a quote inside quotes and escapes, which no ending would match
     let new = run_git(git(path).args(["ls-files", "--others", "--exclude-standard", "-z"]))?;
     // a folder with a .git of its own is listed as "folder/": `add -A` would commit it as a pointer to that repository
@@ -241,12 +259,12 @@ pub(crate) fn commit(path: &Path, message: &str, done: &mut Vec<String>) -> Resu
         }
         // shortcut: a conflict without marks is settled as the file is on disk now, as the stop before said it
         // would be; offer "keep theirs" once co-authors really collide on pictures
-        run_git(git(path).args(["add", "-A"]))?;
+        stage(path)?;
         // strip: the message git prepared ends in "# Conflicts:" lines, which are notes and not history
         run_git(git(path).args(["commit", "--no-edit", "--cleanup=strip"]))?;
         done.push("finished the merge".into());
     } else {
-        run_git(git(path).args(["add", "-A"]))?;
+        stage(path)?;
         if run_git(git(path).args(["diff", "--cached", "--quiet"])).is_err() {
             let message = if message.trim().is_empty() { "Update" } else { message.trim() };
             run_git(git(path).args(["commit", "-m", message]))?;
@@ -268,6 +286,19 @@ pub(crate) fn merge(path: &Path, done: &mut Vec<String>) -> Result<(), String> {
     let theirs = upstream_name(path)?;
     let behind = count(path, &format!("HEAD..{theirs}"))?;
     if behind > 0 {
+        // a merge would put them in the place of the user's own
+        let brought = run_git(git(path).args(["diff", "--name-only", "--diff-filter=d", &format!("HEAD...{theirs}"), "--"]).args(PRIVATE.map(|d| format!(":(top,icase){d}"))))?;
+        if let Some(f) = brought.lines().next() {
+            return Err(format!("a co-author published {f}, which is private to each computer and would replace yours. Ask them to delete it from the project"));
+        }
+        // the user's own agent files are ignored here (`hide_ours`), and git writes over an ignored file without a word
+        let added = run_git(git(path).args(["diff", "--name-only", "--diff-filter=A", "-z", &format!("HEAD...{theirs}")]))?;
+        let agents = |f: &str| f.split('/').any(|n| AGENT_FOLDERS.iter().chain(&AGENT_FILES).any(|a| a.eq_ignore_ascii_case(n)));
+        for f in added.split('\0').filter(|f| agents(f) && path.join(f).symlink_metadata().is_ok()) {
+            if run_git(git(path).args(["ls-files", "--error-unmatch", "--", &format!(":(literal){f}")])).is_err() {
+                return Err(format!("a co-author published {f}, and you have a file of your own there: move yours away, then Sync again"));
+            }
+        }
         // --ff also where the user's git is set to refuse fast-forwards or to allow nothing else; diff3, so that a
         // conflict block carries the original between `|||||||` and `=======`: the app merges the words of both
         // sides with it (src/conflicts.ts) and leaves the real conflicts to the user

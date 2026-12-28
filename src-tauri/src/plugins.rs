@@ -679,6 +679,12 @@ pub fn plugin_source(id: String) -> Result<Source, String> {
     source(&base()?, &id)
 }
 
+/// The SHA-256 of a text, for the policy of a plugin's page: not every web view gives the page `crypto.subtle`.
+#[tauri::command]
+pub fn sha256_hex(text: String) -> String {
+    sha_hex(text.as_bytes())
+}
+
 #[tauri::command(async)]
 pub fn plugin_files(id: String, path: PathBuf) -> Result<Vec<String>, String> {
     authorize(&base()?, &id, "project:read")?;

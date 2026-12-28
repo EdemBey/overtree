@@ -973,17 +973,29 @@ fn my_name(path: PathBuf) -> String {
     git2::Repository::open(&path).map(|r| me(&r).0).unwrap_or_default()
 }
 
-/// Creates `.cache` and hides it from git status.
+/// Creates `.cache`, hidden from git status.
 fn prepare_cache(path: &Path) -> Result<PathBuf, String> {
     let cache = path.join(".cache");
     fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    hide_ours(path);
+    Ok(cache)
+}
+
+/// Hides from git, on this computer only, what is not the paper: the app's own folders, TeX's leftovers, the agents' files.
+fn hide_ours(path: &Path) {
     git_exclude(path, "/.cache/");
     git_exclude(path, "/builds/");
     git_exclude(path, "/.overtree/"); // the notes: `save_notes` hides them as well, but a sync may come before the first note
     git_exclude(path, "*-eps-converted-to.pdf"); // what pdfLaTeX makes of an .eps picture, beside the picture
     git_exclude(path, &format!("*{TMP_SUFFIX}"));
+    // what coding agents leave in a project is the user's, not the paper's; what is in git already stays there
+    for d in sync::AGENT_FOLDERS {
+        git_exclude(path, &format!("{d}/"));
+    }
+    for f in sync::AGENT_FILES {
+        git_exclude(path, f);
+    }
     git_exclude(path, ".DS_Store"); // Finder's litter would otherwise be committed and make every tree look changed
-    Ok(cache)
 }
 
 /// Keeps our own folders out of `git status` without touching the repo's .gitignore.
@@ -999,10 +1011,20 @@ fn git_exclude(path: &Path, pattern: &str) {
 
 // ---- personal PDF notes: <project>/.overtree/notes.json, never committed ----
 
+/// The project's file `.overtree/<name>`. Not through a link: git can bring one, and it would lead anywhere.
+fn own_file(path: &Path, name: &str) -> Result<PathBuf, String> {
+    let dir = path.join(".overtree");
+    let file = dir.join(name);
+    if let Some(l) = [&dir, &file].into_iter().find(|p| p.is_symlink()) {
+        return Err(format!("{} is a link: remove it", l.display()));
+    }
+    Ok(file)
+}
+
 #[tauri::command]
 fn load_notes(path: PathBuf) -> Result<serde_json::Value, String> {
     plugins::known_project(&path)?;
-    match fs::read_to_string(path.join(".overtree/notes.json")) {
+    match fs::read_to_string(own_file(&path, "notes.json")?) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("notes.json is broken: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!([])),
         Err(e) => Err(e.to_string()),
@@ -1012,10 +1034,10 @@ fn load_notes(path: PathBuf) -> Result<serde_json::Value, String> {
 #[tauri::command]
 fn save_notes(path: PathBuf, notes: serde_json::Value) -> Result<(), String> {
     plugins::known_project(&path)?;
-    let dir = path.join(".overtree");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = own_file(&path, "notes.json")?;
+    fs::create_dir_all(path.join(".overtree")).map_err(|e| e.to_string())?;
     git_exclude(&path, "/.overtree/");
-    save_atomic(&dir.join("notes.json"), &serde_json::to_string_pretty(&notes).map_err(|e| e.to_string())?) // a crash never eats the notes
+    save_atomic(&file, &serde_json::to_string_pretty(&notes).map_err(|e| e.to_string())?) // a crash never eats the notes
 }
 
 const RELEASES_API: &str = "https://api.github.com/repos/EdemBey/overtree/releases/latest";
@@ -1524,6 +1546,7 @@ pub fn run() {
             plugins::plugin_peek,
             plugins::plugin_load_dev,
             plugins::plugin_source,
+            plugins::sha256_hex,
             plugins::plugin_files,
             plugins::plugin_read,
             plugins::plugin_write,

@@ -469,7 +469,7 @@ fn names_errors_from_the_project_root() {
 fn keeps_private_and_built_files_unpublished() {
     for f in [
         ".env", ".env.local", "id_rsa", "keys/id_ed25519.pub", "server.pem", "a.key", "main.aux", "sub/main.log", "main.synctex.gz", ".netrc",
-        "café.aux", "Глава.log", "my \"notes\".key", "main.bcf", "main.run.xml", "slides.nav", "slides.snm", "main.idx",
+        ".claude/settings.json", "sub/.Codex/config.toml", "café.aux", "Глава.log", "my \"notes\".key", "main.bcf", "main.run.xml", "slides.nav", "slides.snm", "main.idx",
     ] {
         assert!(not_to_publish(f), "{f}");
     }
@@ -635,6 +635,48 @@ fn sync_commits_merges_and_pushes() {
     assert_eq!(sync(&them, "").unwrap(), "Got 2 commits from the server");
     fs::write(them.join("main.tex"), "one\ntwo\n").unwrap();
     assert_eq!(sync(&them, " ").unwrap(), "Committed “Update” · pushed");
+}
+
+#[test]
+fn notes_are_never_published_nor_replaced() {
+    let (_d, me, them) = server_and_clones("private");
+    fs::create_dir_all(me.join(".overtree")).unwrap();
+    fs::write(me.join(".overtree/backlog.md"), "mine\n").unwrap();
+    fs::create_dir_all(me.join(".cache")).unwrap();
+    fs::write(me.join("CLAUDE.md"), "x\n").unwrap();
+    // a co-author's .gitignore undoes the exclude
+    fs::write(them.join(".gitignore"), "!/.overtree/\n!/.cache/\n").unwrap();
+    sync(&them, "").unwrap();
+    fs::write(me.join(".cache/x"), "x\n").unwrap();
+    sync(&me, "").unwrap();
+    fs::write(me.join("main.tex"), "changed\n").unwrap();
+    sync(&me, "").unwrap();
+    let files = g(&me, &["ls-tree", "-r", "--name-only", "@{u}"]);
+    assert!(files.contains(".gitignore") && !files.contains("overtree") && !files.contains(".cache") && !files.contains("CLAUDE"), "{files}");
+    // and one who publishes theirs does not replace mine
+    sync(&them, "").unwrap();
+    fs::create_dir_all(them.join(".overtree")).unwrap();
+    fs::write(them.join(".overtree/backlog.md"), "theirs\n").unwrap();
+    g(&them, &["add", "-f", ".overtree"]);
+    g(&them, &["commit", "-q", "-m", "x"]);
+    g(&them, &["push", "-q"]);
+    assert!(sync(&me, "").unwrap_err().contains("private to each computer"));
+    assert_eq!(fs::read_to_string(me.join(".overtree/backlog.md")).unwrap(), "mine\n");
+    sync(&them, "").unwrap(); // their next sync takes it out again, and leaves it on their disk
+    assert_eq!(fs::read_to_string(them.join(".overtree/backlog.md")).unwrap(), "theirs\n");
+    sync(&me, "").unwrap();
+    assert_eq!(fs::read_to_string(me.join(".overtree/backlog.md")).unwrap(), "mine\n");
+    assert_eq!(git_state(me.clone()).unwrap().changed, 0, "what is never published is no change either");
+    // git would write over my own CLAUDE.md, because it is ignored
+    fs::write(them.join("CLAUDE.md"), "theirs\n").unwrap();
+    g(&them, &["add", "-f", "CLAUDE.md"]);
+    g(&them, &["commit", "-q", "-m", "z"]);
+    g(&them, &["push", "-q"]);
+    assert!(sync(&me, "").unwrap_err().contains("move yours away"));
+    assert_eq!(fs::read_to_string(me.join("CLAUDE.md")).unwrap(), "x\n");
+    fs::remove_file(me.join("CLAUDE.md")).unwrap();
+    sync(&me, "").unwrap();
+    assert_eq!(fs::read_to_string(me.join("CLAUDE.md")).unwrap(), "theirs\n");
 }
 
 /// Three commits in `me`: v1 (main.tex "one", old.tex), v2 (main.tex "two", old.tex removed, new.tex added),

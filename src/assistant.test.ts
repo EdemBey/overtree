@@ -27,7 +27,13 @@ test("a plan can write in the backlog at most", () => {
   assert.ok(c.includes("--permission-mode default --tools=Read,Edit,Glob,Grep --allowedTools=Edit(/.overtree/backlog.md)") && !c.includes("acceptEdits") && !c.includes("Write"));
   assert.ok(args("codex", true).includes("--sandbox read-only") && args("agy", true).includes("write_file(*)"));
   const rules = (plan: boolean) => JSON.parse(invocation("opencode", plan, "", "", "x").env.OPENCODE_CONFIG_CONTENT).permission;
-  assert.deepEqual([rules(true).edit, rules(true).write, rules(true)["*"], rules(false).edit["*"], rules(false).edit[".git/**"]], [{ "*": "deny", ".overtree/backlog.md": "allow" }, undefined, "deny", "allow", "deny"]);
+  assert.deepEqual([rules(true).edit, rules(true).write, rules(true)["*"], rules(false).edit["*"]], [{ ...rules(false).edit, "*": "deny" }, undefined, "deny", "allow"]);
+  // OpenCode's way: the last rule that fits
+  const may = (what: Record<string, string>, f: string) => Object.entries(what).filter(([k]) => new RegExp(`^${k.replace(/[.]/g, "\\.").replace(/\*/g, ".*")}$`, "s").test(f)).pop()![1];
+  for (const f of [".git/hooks/pre-commit", ".GIT/config", "sub/.git/config", "GIT~1/hooks/x", ".claude/settings.json", ".gitignore"]) assert.equal(may(rules(false).edit, f), "deny", f);
+  for (const f of ["main.tex", "sec/a.b.tex", ".overtree/backlog.md"]) assert.equal(may(rules(false).edit, f), "allow", f);
+  assert.deepEqual([".env", "a/.env.local", "main.tex"].map((f) => may(rules(true).read, f)), ["deny", "deny", "allow"]);
+  assert.ok(c.includes("Read(**/.env)"));
   for (const plan of [true, false]) assert.deepEqual([rules(plan).bash, rules(plan).webfetch, rules(plan).external_directory], ["deny", "deny", "deny"]);
 });
 test("the agent is given the backlog, and keeps it only where it may write", () => {

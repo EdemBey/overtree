@@ -16,12 +16,17 @@ const opencodeRules = (plan) =>
   JSON.stringify({
     permission: {
       "*": "deny",
-      ...allow("read", "glob", "grep", "list"),
-      edit: plan ? { "*": "deny", [NOTES]: "allow" } : { "*": "allow", ".git/**": "deny", "**/.git/**": "deny" },
+      ...allow("glob", "grep", "list"),
+      read: { "*": "allow", ...deny("*.env", "*.env.*") }, // keys; a search can still show a line of one
+      // the last rule that fits counts, and * goes over slashes too. Nothing that starts with a dot: .git, whose hooks
+      // run, and the agents' own settings; nor by Windows' short name for it, GIT~1
+      edit: { "*": plan ? "deny" : "allow", ...deny(".*", "*/.*", "*~*"), [NOTES]: "allow" },
       ...deny("bash", "webfetch", "websearch", "task", "external_directory"),
     },
   });
 const agyRules = (plan) => JSON.stringify({ permissions: { deny: ["command(*)", "mcp(*)", "read_url(*)", ...(plan ? ["write_file(*)"] : [])] } });
+
+const claudeSettings = JSON.stringify({ showThinkingSummaries: true, permissions: { deny: ["Read(**/.env)", "Read(**/.env.*)"] } });
 
 /** The agent's arguments, settings, and what it reads on stdin. The message never is an argument, so it cannot be read
  * as an option. With `plan` the agent has nothing to change the paper with, whatever it is told; Claude Code and
@@ -31,7 +36,7 @@ function invocation(agent, plan, model, session, prompt, effort) {
   if ([model, session].some((v) => v && v.startsWith("-"))) throw new Error("A model's name cannot start with a dash");
   const [args, modelFlag, sessionFlag] = {
     // --restricted: file tools stay in the project, and its settings (hooks) are not read
-    claude: [["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--settings", '{"showThinkingSummaries":true}', "--restricted", "--strict-mcp-config", ...(plan ? ["--permission-mode", "default", "--tools=Read,Edit,Glob,Grep", `--allowedTools=Edit(/${NOTES})`] : ["--permission-mode", "acceptEdits", "--tools=Read,Edit,Write,Glob,Grep"])], "--model", "--resume"],
+    claude: [["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--settings", claudeSettings, "--restricted", "--strict-mcp-config", ...(plan ? ["--permission-mode", "default", "--tools=Read,Edit,Glob,Grep", `--allowedTools=Edit(/${NOTES})`] : ["--permission-mode", "acceptEdits", "--tools=Read,Edit,Write,Glob,Grep"])], "--model", "--resume"],
     // its sandbox: writes only in the project (not .git), no network; it skips the settings of a project it was not told to trust
     codex: [["exec", "--json", "--sandbox", plan ? "read-only" : "workspace-write"], "-m", "resume"],
     agy: [["--input-format", "stream-json", "--output-format", "stream-json", "--mode", plan ? "plan" : "accept-edits", "--sandbox", "--settings", agyRules(plan)], "--model", "--conversation"],
@@ -472,7 +477,7 @@ async function start() {
     choice.textContent = [short(agent), name, effort.value && effort.selectedOptions[0].text].filter(Boolean).join(" · ");
     choice.title = `${choice.textContent}: change the agent, the model and other options`;
     choice.hidden = !agent;
-    $("hint").textContent = [trouble, agent === "opencode" ? `OpenCode works with an API key of any provider. Add it once in a terminal: ${signIn(agent)}` : ""].filter(Boolean).join(" ");
+    $("hint").textContent = [trouble, agent === "opencode" ? `OpenCode works with an API key of any provider. Add it once in a terminal: ${signIn(agent)}` : agent === "codex" ? "Codex can read files outside this project too, and what it reads goes to its provider. In a project you do not trust, use Claude Code." : ""].filter(Boolean).join(" ");
   }
   const setModel = (name) => (keep({ models: { ...saved.models, [sel.value]: name } }), paintChoice());
   effort.onchange = () => (keep({ efforts: { ...saved.efforts, [sel.value]: effort.value } }), paintChoice());

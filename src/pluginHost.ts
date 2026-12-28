@@ -189,7 +189,9 @@ async function start(p: Installed): Promise<Live> {
   frame.title = src.manifest.name;
   frame.setAttribute("sandbox", "allow-scripts"); // not allow-same-origin: that would give the plugin this page's powers
   frame.setAttribute("referrerpolicy", "no-referrer");
-  frame.srcdoc = frameDoc(src.main, src.style, theme());
+  frame.srcdoc = await frameDoc(src.main, src.style, theme(), (text) => invoke<string>("sha256_hex", { text }));
+  const other = live.get(p.id);
+  if (other) return other; // started meanwhile
   const L: Live = { id: p.id, name: src.manifest.name, version: src.manifest.version, granted: p.granted, frame, calls: 0, storing: Promise.resolve() };
   live.set(p.id, L);
   $("pluginframes").append(frame);

@@ -1,9 +1,13 @@
 // The page a plugin runs in. Pure text, so that node can test it: the host puts it in a sandboxed frame (no
 // allow-same-origin: the frame has no origin, and nothing of the app's page is reachable from it).
 
-/** What the frame may do: run its own inline script and style, show images it carries (data: or blob:). It may not fetch,
+/** What the frame may do: run the scripts written here, known by their hashes, and its own inline style, show images it carries (data: or blob:). It may not fetch,
  * open frames or forms, or load anything from anywhere: that is what keeps the plugin's code from calling out. */
-export const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'";
+export const csp = (scripts: string) => `default-src 'none'; script-src ${scripts}; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'`;
+
+// WebRTC is the one way out that a page policy does not close (Chromium: Windows); WebKit's frames have none. A frame
+// that the plugin opens has it anew, but the policy holds there too, and lets run only a script that starts with this.
+const NO_WEBRTC = `["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel"].forEach(function(n){ try { Object.defineProperty(window, n, { value: undefined }); } catch (e) {} });`;
 
 /** The CSS custom properties the plugin gets, as `:root{…}`, and base styles in the app's own look. The plugin's own
  * style comes after and wins. */
@@ -20,9 +24,6 @@ a{color:var(--accent-fg)}`;
  * piece of the plugin's page that the host wrote. Calls wait for the host's port (the handshake), then go over it. */
 const BOOT = `(function(){
 "use strict";
-// WebRTC is the one way out that a page policy does not close (Chromium: Windows); WebKit's frames have none.
-// shortcut: a hostile plugin can find it again in a frame of its own; use a browser switch when WebView2 has one
-["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"].forEach(function(n){ try { Object.defineProperty(window, n, { value: undefined }); } catch (e) {} });
 var port, next = 0, pending = {}, lines = {}, queue = [], last = {}, subs = { project: [], theme: [] };
 function theme(v){ document.getElementById("ot-theme").textContent = v; }
 function send(m){ if (port) port.postMessage(m); else queue.push(m); }
@@ -99,8 +100,11 @@ parent.postMessage({ ot: "ready" }, "*");
  * HTML parser looks for there. Written as the same text for JavaScript (in a string, a comment or a regex) and CSS. */
 export const inlined = (code: string) => code.replace(/<\/(script|style)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
 
-/** The whole page for a plugin: the policy first (nothing before it can run), the theme, the plugin's style, the host's
+/** The whole page for a plugin, whose policy names its scripts by their hashes (`sha256` gives one in hex): the policy first (nothing before it can run), the theme, the plugin's style, the host's
  * script, then the plugin's. */
-export function frameDoc(main: string, style: string | null, vars: Record<string, string>): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}"><meta name="viewport" content="width=device-width,initial-scale=1"><style id="ot-theme">${themeCss(vars)}</style><style>${BASE}</style>${style === null ? "" : `<style>${inlined(style)}</style>`}</head><body><script>${BOOT}</script><script>${inlined(main)}</script></body></html>`;
+export async function frameDoc(main: string, style: string | null, vars: Record<string, string>, sha256: (text: string) => Promise<string>): Promise<string> {
+  const scripts = [BOOT, inlined(main)].map((s) => (NO_WEBRTC + s).replace(/\r\n?/g, "\n")); // as the HTML parser reads them
+  const hashes = await Promise.all(scripts.map(sha256));
+  const policy = csp(hashes.map((h) => `'sha256-${btoa(h.replace(/../g, (b) => String.fromCharCode(parseInt(b, 16))))}'`).join(" "));
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width,initial-scale=1"><style id="ot-theme">${themeCss(vars)}</style><style>${BASE}</style>${style === null ? "" : `<style>${inlined(style)}</style>`}</head><body>${scripts.map((s) => `<script>${s}</script>`).join("")}</body></html>`;
 }

@@ -1,6 +1,6 @@
 //! The project's backlog: `<project>/.overtree/backlog.md`, its history (`backlog-history.jsonl`), and
 //! the last text the app knew (`backlog-last.md`). All under `.overtree/`, which is kept out of git.
-use crate::{git_exclude, save_atomic};
+use crate::{git_exclude, own_file, save_atomic};
 use serde::Serialize;
 use std::{
     fs,
@@ -24,21 +24,21 @@ static LOG_LOCK: Mutex<()> = Mutex::new(());
 fn dir_of(path: &Path) -> PathBuf {
     path.join(".overtree")
 }
-fn backlog_file(path: &Path) -> PathBuf {
-    dir_of(path).join("backlog.md")
+fn backlog_file(path: &Path) -> Result<PathBuf, String> {
+    own_file(path, "backlog.md")
 }
-fn history_file(path: &Path) -> PathBuf {
-    dir_of(path).join("backlog-history.jsonl")
+fn history_file(path: &Path) -> Result<PathBuf, String> {
+    own_file(path, "backlog-history.jsonl")
 }
-fn last_file(path: &Path) -> PathBuf {
-    dir_of(path).join("backlog-last.md")
+fn last_file(path: &Path) -> Result<PathBuf, String> {
+    own_file(path, "backlog-last.md")
 }
 
 /// Reads the backlog without creating anything; a missing file is `{text: "", exists: false, last}`.
 #[tauri::command]
 pub fn backlog_read(path: PathBuf) -> Result<BacklogText, String> {
-    let last = fs::read_to_string(last_file(&path)).unwrap_or_default();
-    match fs::read_to_string(backlog_file(&path)) {
+    let last = fs::read_to_string(last_file(&path)?).unwrap_or_default();
+    match fs::read_to_string(backlog_file(&path)?) {
         Ok(text) => Ok(BacklogText { text, exists: true, last }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BacklogText { text: String::new(), exists: false, last }),
         Err(e) => Err(e.to_string()),
@@ -50,7 +50,7 @@ pub fn backlog_read(path: PathBuf) -> Result<BacklogText, String> {
 #[tauri::command]
 pub fn backlog_write(path: PathBuf, text: String, base: String) -> Result<(), String> {
     let _lock = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let file = backlog_file(&path);
+    let file = backlog_file(&path)?;
     let now = match fs::read_to_string(&file) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -67,7 +67,7 @@ pub fn backlog_write(path: PathBuf, text: String, base: String) -> Result<(), St
 /// Every recorded change set, oldest first; a broken line is skipped rather than hiding the rest.
 #[tauri::command]
 pub fn backlog_history(path: PathBuf) -> Result<Vec<serde_json::Value>, String> {
-    let text = match fs::read_to_string(history_file(&path)) {
+    let text = match fs::read_to_string(history_file(&path)?) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(e.to_string()),
@@ -87,7 +87,7 @@ pub fn backlog_log(path: PathBuf, entry: serde_json::Value, last: String) -> Res
     let dir = dir_of(&path);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     git_exclude(&path, "/.overtree/");
-    let hf = history_file(&path);
+    let hf = history_file(&path)?;
     let mut lines: Vec<String> = match fs::read_to_string(&hf) {
         Ok(s) => s.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
@@ -96,7 +96,7 @@ pub fn backlog_log(path: PathBuf, entry: serde_json::Value, last: String) -> Res
     lines.push(serde_json::to_string(&entry).map_err(|e| e.to_string())?);
     let keep = if lines.len() > HISTORY_MAX { lines.split_off(lines.len() - HISTORY_MAX) } else { lines };
     save_atomic(&hf, &(keep.join("\n") + "\n"))?;
-    save_atomic(&last_file(&path), &last)
+    save_atomic(&last_file(&path)?, &last)
 }
 
 #[cfg(test)]
@@ -132,10 +132,10 @@ mod tests {
 
         let err = backlog_write(p.clone(), "other".into(), "what the app last read".into()).unwrap_err();
         assert!(err.starts_with("CHANGED_ON_DISK"), "{err}");
-        assert_eq!(fs::read_to_string(backlog_file(&p)).unwrap(), text);
+        assert_eq!(fs::read_to_string(backlog_file(&p).unwrap()).unwrap(), text);
 
         backlog_write(p.clone(), "two".into(), text.into()).unwrap();
-        assert_eq!(fs::read_to_string(backlog_file(&p)).unwrap(), "two");
+        assert_eq!(fs::read_to_string(backlog_file(&p).unwrap()).unwrap(), "two");
         let names: Vec<String> = fs::read_dir(p.join(".overtree"))
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -162,11 +162,11 @@ mod tests {
         for i in 0..1004 {
             seed.push_str(&format!("{{\"time\":{i},\"who\":\"file\",\"changes\":[]}}\n"));
         }
-        fs::write(history_file(&p), seed).unwrap();
-        fs::write(backlog_file(&p), "# Backlog\n\n## Goals\n- one\n").unwrap();
+        fs::write(history_file(&p).unwrap(), seed).unwrap();
+        fs::write(backlog_file(&p).unwrap(), "# Backlog\n\n## Goals\n- one\n").unwrap();
         let entry = json!({"time": 2000, "who": "you", "changes": [{"kind": "added", "section": "goals", "text": "x"}]});
         backlog_log(p.clone(), entry.clone(), "the new backlog".into()).unwrap();
-        assert_eq!(fs::read_to_string(last_file(&p)).unwrap(), "the new backlog");
+        assert_eq!(fs::read_to_string(last_file(&p).unwrap()).unwrap(), "the new backlog");
         let got = backlog_history(p.clone()).unwrap();
         assert_eq!(got.len(), 1000);
         assert_eq!(got[0]["time"], json!(5));
@@ -176,9 +176,9 @@ mod tests {
         assert_eq!(backlog_read(p.clone()).unwrap().text, "# Backlog\n\n## Goals\n- one\n");
 
         // a broken line in the file is skipped, not fatal
-        let mut raw = fs::read_to_string(history_file(&p)).unwrap();
+        let mut raw = fs::read_to_string(history_file(&p).unwrap()).unwrap();
         raw.push_str("not json\n");
-        fs::write(history_file(&p), raw).unwrap();
+        fs::write(history_file(&p).unwrap(), raw).unwrap();
         assert_eq!(backlog_history(p.clone()).unwrap().len(), 1000);
         assert_eq!(backlog_history(p.clone()).unwrap().last().unwrap(), &entry);
         let _ = fs::remove_dir_all(&p);
