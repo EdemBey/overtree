@@ -23,18 +23,21 @@ const opencodeRules = (plan) =>
 const agyRules = (plan) => JSON.stringify({ permissions: { deny: ["command(*)", "mcp(*)", "read_url(*)", ...(plan ? ["write_file(*)"] : [])] } });
 
 /** The agent's arguments, settings, and what it reads on stdin. The message never is an argument, so it cannot be read
- * as an option. With `plan` the agent has nothing to change a file with, whatever it is told. */
-function invocation(agent, plan, model, session, prompt) {
+ * as an option. With `plan` the agent has nothing to change a file with, whatever it is told. `effort`: how long it
+ * thinks, one of the model's levels. */
+function invocation(agent, plan, model, session, prompt, effort) {
   if ([model, session].some((v) => v && v.startsWith("-"))) throw new Error("A model's name cannot start with a dash");
   const [args, modelFlag, sessionFlag] = {
     // --restricted: file tools stay in the project, and its settings (hooks) are not read
-    claude: [["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--restricted", "--strict-mcp-config", plan ? "--tools=Read,Glob,Grep" : "--tools=Read,Edit,Write,Glob,Grep"], "--model", "--resume"],
+    claude: [["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--settings", '{"showThinkingSummaries":true}', "--permission-mode", "acceptEdits", "--restricted", "--strict-mcp-config", plan ? "--tools=Read,Glob,Grep" : "--tools=Read,Edit,Write,Glob,Grep"], "--model", "--resume"],
     // its sandbox: writes only in the project (not .git), no network; it skips the settings of a project it was not told to trust
     codex: [["exec", "--json", "--sandbox", plan ? "read-only" : "workspace-write"], "-m", "resume"],
     agy: [["--input-format", "stream-json", "--output-format", "stream-json", "--mode", plan ? "plan" : "accept-edits", "--sandbox", "--settings", agyRules(plan)], "--model", "--conversation"],
-    opencode: [["run", "--standalone", "--format", "json"], "-m", "-s"],
+    opencode: [["run", "--standalone", "--format", "json", "--thinking"], "-m", "-s"],
   }[agent];
-  if (model) args.push(modelFlag, model);
+  if (model) args.push(modelFlag, effort && agent === "opencode" ? `${model}#${effort}` : model);
+  if (effort && agent === "claude") args.push("--effort", effort);
+  if (effort && agent === "codex") args.push("-c", `model_reasoning_effort="${effort}"`);
   if (session) args.push(sessionFlag, session); // the session last: Codex's is a subcommand
   if (agent === "codex") args.push("-");
   return {
@@ -49,10 +52,12 @@ const LIST = {
   claude: [["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config", "--tools="], '{"type":"control_request","request_id":"m","request":{"subtype":"initialize"}}\n'],
   codex: [["debug", "models"], ""],
   agy: [["models"], ""],
-  opencode: [["models"], ""],
+  opencode: [["models", "--standalone"], ""],
 };
+/** The levels of thinking where the agent does not list a model's own. Antigravity has them in the models' names. */
+const EFFORTS = { claude: ["low", "medium", "high", "xhigh", "max"], codex: ["low", "medium", "high", "xhigh"], agy: [], opencode: ["low", "medium", "high", "xhigh", "max"] };
 
-/** The models in what LIST's command printed, as [{id, name, group}]; empty if there are none in it. */
+/** The models in what LIST's command printed, as [{id, name, group, efforts}]; empty if there are none in it. */
 function readModels(agent, lines) {
   const json = (t) => {
     try {
@@ -65,9 +70,14 @@ function readModels(agent, lines) {
     case "claude": // its `default` is the pane's own "Default"
       return (lines.map(json).find((e) => e?.type === "control_response")?.response?.response?.models ?? [])
         .filter((m) => m.value !== "default")
-        .map((m) => ({ id: m.value, name: m.displayName || m.value, group: m.overflow ? "Older" : "" }));
+        .map((m) => ({ id: m.value, name: m.displayName || m.value, group: m.overflow ? "Older" : "", efforts: m.supportedEffortLevels ?? [] }));
     case "codex":
-      return (json(lines.join("\n"))?.models ?? []).filter((m) => m.visibility === "list").sort((a, b) => a.priority - b.priority).map((m) => ({ id: m.slug, name: m.display_name || m.slug, group: "" }));
+      return (json(lines.join("\n"))?.models ?? []).filter((m) => m.visibility === "list").sort((a, b) => a.priority - b.priority).map((m) => ({
+        id: m.slug,
+        name: m.display_name || m.slug,
+        group: "",
+        efforts: (m.supported_reasoning_levels ?? []).map((l) => l.effort).filter((l) => l !== "ultra" && l !== "persistent"), // these two start agents of their own, or do not end
+      }));
     case "agy":
       return lines.map((l) => l.trim().split("\t")).filter((l) => l.length === 2).map(([id, name]) => ({ id, name, group: "" }));
     case "opencode":
@@ -83,6 +93,7 @@ function explain(raw, now = Date.now()) {
     ["long", /prompt is too long|context.?(length|window)/i],
     ["limit", /(usage|session|weekly|hour|rate).?limit|hit your limit|quota|resource.?exhausted|too many requests|insufficient.{0,9}(balance|credit|funds)|credit balance|\b429\b/i],
     ["model", /model.*(unavailable|may not exist|does not exist|not (found|exist|recognized|supported|available))|(invalid|unknown) model/i],
+    ["effort", /variant unavailable|(effort|reasoning).{0,40}(not supported|unsupported|invalid)|(invalid|unsupported).{0,40}(effort|reasoning)/i],
     ["auth", /not logged in|logged out|\blog.?in\b|sign in|authentication|unauthori[sz]ed|api.?key|\b401\b/i],
     ["busy", /overloaded|at capacity|temporarily unavailable|\b(503|529)\b/i],
     ["network", /ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|getaddrinfo|fetch failed|unable to connect|no such host|network|connection (error|refused|reset)|timed out/i],
@@ -115,7 +126,8 @@ function tool(name, input, root) {
 }
 
 /** Reads one line `agent` printed; `root` is the project's folder. Gives a list of {kind: "session", id},
- * {kind: "text", text, part} (texts of one `part` are pieces of one message), {kind: "tool" | "note" | "error", text},
+ * {kind: "text" | "think", text, part, whole} (texts of one `part` are pieces of one message; `whole`: all of a message
+ * that may have come in pieces before), {kind: "tool" | "note" | "error", text},
  * {kind: "limit", until}; a line that says nothing for the reader gives []. */
 function readLine(agent, line, root) {
   let e;
@@ -125,7 +137,9 @@ function readLine(agent, line, root) {
     return []; // a warning between the lines
   }
   if (!e || typeof e !== "object") return [];
-  const text = (t, part) => (typeof t === "string" && t ? [{ kind: "text", text: t, part }] : []);
+  const said = (kind, t, more) => (typeof t === "string" && t.trim() ? [{ kind, text: t, ...more }] : []);
+  const text = (t) => said("text", t);
+  const piece = (kind, t, part) => (typeof t === "string" && t ? [{ kind, text: t, part }] : []); // a space can be a piece
   const error = (t) => [{ kind: "error", text: typeof t === "string" && t ? t : "The agent failed" }];
   const session = (id) => (typeof id === "string" ? [{ kind: "session", id }] : []);
   switch (agent) {
@@ -133,7 +147,11 @@ function readLine(agent, line, root) {
       if (e.type === "system" && e.subtype === "init") return session(e.session_id);
       if (e.type === "system" && e.subtype === "api_retry") return [{ kind: "note", text: `The provider did not answer. Trying again (${e.attempt} of ${e.max_retries})…` }];
       if (e.type === "rate_limit_event") return e.rate_limit_info?.status === "rejected" && e.rate_limit_info.resetsAt ? [{ kind: "limit", until: e.rate_limit_info.resetsAt * 1000 }] : [];
-      if (e.type === "assistant") return (e.message?.content ?? []).flatMap((c) => (c.type === "text" ? text(c.text) : c.type === "tool_use" ? [tool(c.name, c.input, root)] : []));
+      if (e.type === "stream_event") {
+        const { index, delta } = e.event ?? {};
+        return [...piece("think", delta?.thinking, `think${index}`), ...piece("text", delta?.text, `text${index}`)];
+      }
+      if (e.type === "assistant") return (e.message?.content ?? []).flatMap((c) => (c.type === "text" ? said("text", c.text, { whole: true }) : c.type === "thinking" ? said("think", c.thinking, { whole: true }) : c.type === "tool_use" ? [tool(c.name, c.input, root)] : []));
       if (e.type === "result" && e.is_error) return error(e.result ?? e.errors?.join("\n"));
       return [];
     case "codex": {
@@ -143,6 +161,7 @@ function readLine(agent, line, root) {
       if (e.type !== "item.completed") return [];
       const i = e.item ?? {};
       if (i.type === "agent_message") return text(i.text);
+      if (i.type === "reasoning") return said("think", i.text);
       if (i.type === "command_execution") return [tool("Run", i, root)];
       if (i.type === "file_change") return (i.changes ?? []).map((c) => tool("Edit", c, root));
       return [];
@@ -151,13 +170,14 @@ function readLine(agent, line, root) {
       if (e.event === "init") return session(e.conversation_id);
       if (e.event === "result") return e.result?.status === "ERROR" ? error(e.result.error) : [];
       const s = e.step_update ?? {};
-      if (s.step_type === "agent_response") return text(s.text_delta, String(s.step_index));
+      if (s.step_type === "agent_response") return piece("text", s.text_delta, String(s.step_index));
       if (s.step_type === "tool" && s.state === "DONE") return [tool(s.tool_name ?? "tool", s.tool_info?.parameters, root)];
       return [];
     }
     case "opencode": {
       const s = session(e.sessionID);
       if (e.type === "text") return [...s, ...text(e.part?.text)];
+      if (e.type === "reasoning") return [...s, ...said("think", e.part?.text)];
       if (e.type === "tool_use") return [...s, tool(`${e.part?.tool}${e.part?.state?.status === "error" ? " (refused)" : ""}`, e.part?.state?.input, root)];
       if (e.type === "error") return [...s, ...error(e.error?.message ?? e.error?.data?.message)];
       return s;
@@ -169,8 +189,8 @@ function readLine(agent, line, root) {
 // said each time: the mode can change in the middle of a conversation
 const PLAN = "[Plan mode: you can read this project but not change it. Say what you would change, where and why, as a short numbered plan, and what you need to know first.]\n\n";
 const BUILD = "[Build mode: edit the files as asked.]\n\n";
-const BACKLOG = '[If .overtree/backlog.md exists, read it before anything else in the project: it says what the project is, how things stand and what not to try. Never do what stands under "Dropped", and take nothing under "Outdated" for true.';
-const KEEP = " Before you finish, bring it up to date with what you did or learned, by the rules at its top; a finished to-do is ticked (- [x]), not deleted. Do not create it, and leave the other files in .overtree alone.";
+const BACKLOG = '[If .overtree/backlog.md exists, read it before anything else in the project: it says what the project is, how things stand and what not to try. Never do what stands under "Dropped", and take nothing under "Outdated" for true. Never create that file: if it is not there and the user asks about a backlog, say that they start it with one click, in the menu Tools > Backlog, "Start a backlog".';
+const KEEP = " Before you finish, bring it up to date with what you did or learned, by the rules at its top; a finished to-do is ticked (- [x]), not deleted. Leave the other files in .overtree alone.";
 
 /** What the agent is told: the mode, the backlog, the user's words, and where the user is, so that "this paragraph" means something. */
 function promptFor(plan, text, p, before = "") {
@@ -189,6 +209,7 @@ async function start() {
         <label>Agent <select id="agent"></select></label>
         <label>Model <select id="model"></select></label>
         <label id="named" hidden>Name <input id="other" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></label>
+        <label id="thinks">Thinking <select id="effort" title="How long the model thinks before it answers. More is slower and uses up more of your limit."></select></label>
         <label class="check" title="Off: the PDF stays as it is until you press Compile. The agent's edits are marked then."><input type="checkbox" id="rebuild"> Rebuild the PDF as it edits</label>
         <p id="hint"></p>
       </div>
@@ -206,7 +227,7 @@ async function start() {
     </div>`;
   const $ = (id) => document.getElementById(id);
   const [log, msg, mode, sel, model, rebuild] = [$("log"), $("msg"), $("mode"), $("agent"), $("model"), $("rebuild")];
-  const other = $("other");
+  const [other, effort] = [$("other"), $("effort")];
   const row = (cls, text = "") => Object.assign(document.createElement("div"), { className: cls, textContent: text });
   const button = (label, title, onclick, cls = "") => Object.assign(document.createElement("button"), { type: "button", textContent: label, title, onclick, className: cls });
 
@@ -219,8 +240,9 @@ async function start() {
   let running = null; // the folder an agent works in: one at a time
   let since = 0; // when it began
   let clock = 0;
+  let thinking = false; // the last it said was a thought
   let programs = [];
-  const saved = (await overtree.storage.get("settings")) || {}; // {mode, agent, rebuild, models: {agent: name}}
+  const saved = (await overtree.storage.get("settings")) || {}; // {mode, agent, rebuild, models: {agent: name}, efforts: {agent: level}}
   const keep = (change) => overtree.storage.set("settings", Object.assign(saved, change)).catch(() => {});
   mode.value = saved.mode || "build";
   rebuild.checked = saved.rebuild !== false;
@@ -241,18 +263,21 @@ async function start() {
     if (!running) return;
     const tick = () => {
       const s = Math.floor((Date.now() - since) / 1000);
-      $("work").textContent = `Working… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      $("work").textContent = `${thinking ? "Thinking" : "Working"}… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
     };
     tick();
     clock = setInterval(tick, 1000);
+  }
+  function follow(change) {
+    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40; // a reader who scrolled up stays there
+    change();
+    if (atEnd) log.scrollTop = log.scrollHeight;
   }
   function add(folder, r) {
     chatOf(folder).rows.push(r);
     if (!project || project.folder !== folder) return;
     $("new").hidden = !!running;
-    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40; // a reader who scrolled up stays there
-    log.append(r);
-    if (atEnd) log.scrollTop = log.scrollHeight;
+    follow(() => log.append(r));
   }
 
   // The options: set once in a while, so they stay folded behind the line that names the agent and its model.
@@ -271,6 +296,13 @@ async function start() {
 
   const short = (agent) => (NAMES[agent] || "").replace(/ \(.*/, "");
   const modelOf = (agent) => (saved.models || {})[agent] || "";
+  /** The levels of thinking of the model that is set; none where there is nothing to choose. */
+  function effortsOf(agent) {
+    const now = modelOf(agent);
+    if (agent === "opencode" && (!now || now.includes("#"))) return []; // it takes a level only as part of a model's name
+    return ((models[agent] || []).find((m) => m.id === now) || {}).efforts || EFFORTS[agent] || [];
+  }
+  const effortOf = (agent) => effortsOf(agent).find((l) => l === (saved.efforts || {})[agent]) || "";
   /** What to type in a terminal to sign in. */
   function signIn(agent) {
     // one that overtree or its own installer put in the home folder is not found by name in a terminal
@@ -297,12 +329,16 @@ async function start() {
     model.value = now;
     $("named").hidden = true;
     const name = (known.find((m) => m.id === now) || {}).name || now.split("/").pop();
-    choice.textContent = [short(agent), name].filter(Boolean).join(" · ");
+    effort.replaceChildren(new Option("Default", ""), ...effortsOf(agent).map((l) => new Option(l === "xhigh" ? "Extra high" : l[0].toUpperCase() + l.slice(1), l)));
+    effort.value = effortOf(agent);
+    $("thinks").hidden = effort.options.length < 2;
+    choice.textContent = [short(agent), name, effort.value && effort.selectedOptions[0].text].filter(Boolean).join(" · ");
     choice.title = `${choice.textContent}: change the agent, the model and other options`;
     choice.hidden = !agent;
     $("hint").textContent = [trouble, agent === "opencode" ? `OpenCode works with an API key of any provider. Add it once in a terminal: ${signIn(agent)}` : ""].filter(Boolean).join(" ");
   }
   const setModel = (name) => (keep({ models: { ...saved.models, [sel.value]: name } }), paintChoice());
+  effort.onchange = () => (keep({ efforts: { ...saved.efforts, [sel.value]: effort.value } }), paintChoice());
   sel.onchange = () => ((trouble = ""), keep({ agent: sel.value }), paintChoice(), list(sel.value));
   model.onchange = () => {
     if (model.value !== OTHER) return setModel(model.value);
@@ -405,7 +441,7 @@ async function start() {
         }),
       );
     if (kind !== "long") act("Try again", "Sends the same message again", () => retry(agent));
-    if (kind === "model" || kind === "limit") r.append(button("Choose a model", "Another model may have a limit of its own", () => options(true)));
+    if (["model", "limit", "effort"].includes(kind)) r.append(button(kind === "effort" ? "Change the level" : "Choose a model", "Opens the options", () => options(true)));
     if (kind !== "network")
       for (const o of [...sel.options].map((x) => x.value).filter((x) => x !== agent))
         act(`Continue with ${short(o)}`, "It gets this conversation and the same message", () => {
@@ -422,6 +458,7 @@ async function start() {
       limit: `${short(agent)} has reached a limit of your plan or provider.${at ? ` It ends at ${at}.` : ""}`,
       auth: `${short(agent)} is not signed in. In a terminal: ${signIn(agent)}`,
       model: `${short(agent)} cannot use this model: there is none of that name, or your account has no access to it.`,
+      effort: "This model does not have that level of thinking. Choose another, or Default.",
       busy: "The provider is overloaded. Try again in a minute.",
       network: "The provider cannot be reached. Is the internet there?",
       long: "This conversation has become too long for the model. Start a new chat (+).",
@@ -438,7 +475,8 @@ async function start() {
     const chat = chatOf(folder);
     const { turns, sessions } = chat;
     let [session, answer, worked, until, error] = [sessions[agent]?.id, "", false, 0, ""];
-    let part = null; // the message that comes in pieces
+    let part = null; // the message that comes in pieces: {id, kind, row, text}
+    let thought = null; // the thought on screen, open until the next thing is said
     let last = null; // the last row, if it is text
     const draw = (e) => {
       if (e.kind === "session") return void (session = e.id);
@@ -446,15 +484,27 @@ async function start() {
       if (e.kind === "error") return void (error = e.text);
       if (e.kind !== "note") worked = true;
       if (e.kind === "text") error = ""; // it got over it: Codex reports each lost connection so
-      if (e.kind === "text") answer += e.part && part && part.id === e.part ? e.text : `\n\n${e.text}`;
-      if (e.kind === "text" && e.part && part && part.id === e.part) return part.row.append(e.text);
-      const r = row(e.kind, e.text);
-      part = e.kind === "text" && e.part ? { id: e.part, row: r } : null;
+      thinking = e.kind === "think";
+      const more = !!e.part && !!part && part.id === e.part;
+      if (e.kind === "text" && !(e.whole && part?.text === e.text)) answer += more ? e.text : `\n\n${e.text}`;
+      if (more) return (part.text += e.text), follow(() => part.row.append(e.text));
+      if (e.whole && part && part.kind === e.kind && part.text === e.text) return void (part = null); // it came in pieces
+      if (thought) thought.open = false;
+      thought = null;
+      let r = row(e.kind, e.text);
+      let into = r;
+      if (e.kind === "think") {
+        r = thought = Object.assign(document.createElement("details"), { className: "think", open: true });
+        r.append(Object.assign(document.createElement("summary"), { textContent: "Thinking" }), into);
+        into.className = "";
+      }
+      part = e.part ? { id: e.part, kind: e.kind, row: into, text: e.text } : null;
       last = e.kind === "text" ? r : null;
       add(folder, r);
     };
     running = folder;
     since = Date.now();
+    thinking = false;
     paint();
     if (!again) add(folder, row("you", text));
     if (typed) msg.value = "";
@@ -463,7 +513,7 @@ async function start() {
     turns.push({ by: "", text });
     try {
       await listing;
-      const { args, stdin, env } = invocation(agent, plan, modelOf(agent), session, promptFor(plan, text, p, before));
+      const { args, stdin, env } = invocation(agent, plan, modelOf(agent), session, promptFor(plan, text, p, before), effortOf(agent));
       // `edits`: overtree marks what changes in the PDF, and holds the sync until the user has looked
       const r = await overtree.run(agent, args, { stdin, env, edits: !plan, rebuild: rebuild.checked }, (l) => readLine(agent, l, folder).forEach(draw));
       if (r.stopped) error = "";
@@ -503,6 +553,7 @@ async function start() {
       error = e.message; // it was not started
     } finally {
       running = null;
+      if (thought) thought.open = false;
       if (error) {
         const why = explain(error);
         if (why.kind === "session") delete sessions[agent];

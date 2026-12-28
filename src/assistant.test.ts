@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 type Agent = "claude" | "codex" | "agy" | "opencode";
 const code = readFileSync(new URL("../plugins/assistant/main.js", import.meta.url), "utf8");
-const { invocation, readLine, promptFor, readModels, explain, earlier } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier };`)();
+const { invocation, readLine, promptFor, readModels, explain, earlier, LIST } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier, LIST };`)();
 const manifest = JSON.parse(readFileSync(new URL("../plugins/assistant/plugin.json", import.meta.url), "utf8"));
 const AGENTS: Agent[] = ["claude", "codex", "agy", "opencode"];
 
@@ -18,7 +18,8 @@ test("a message is never an argument", () => {
     assert.throws(() => invocation(a, false, "", "-x", "x"));
     assert.ok(manifest.permissions.includes(`run:${a}`) && Object.keys(env).every((k) => manifest.env.includes(k)), a);
   }
-  assert.deepEqual(invocation("codex", false, "", "s1", "x").args.slice(-3), ["resume", "s1", "-"]);
+  assert.deepEqual(invocation("codex", false, "", "s1", "x", "high").args.slice(-5), ["-c", 'model_reasoning_effort="high"', "resume", "s1", "-"]);
+  assert.ok(invocation("opencode", false, "a/b", "", "x", "high").args.includes("a/b#high") && invocation("claude", false, "", "", "x", "high").args.join(" ").includes("--effort high"));
 });
 test("a plan has nothing to write with", () => {
   const args = (a: Agent, plan: boolean) => invocation(a, plan, "", "", "x").args.join(" ");
@@ -47,7 +48,7 @@ test("claude", () => {
       { type: "assistant", message: { content: [{ type: "text", text: "Done." }] } },
       { type: "result", subtype: "success", is_error: false, result: "Done." },
     ),
-    [{ kind: "session", id: "s" }, { kind: "tool", text: "Edit sec/a.tex" }, { kind: "text", text: "Done.", part: undefined }],
+    [{ kind: "session", id: "s" }, { kind: "tool", text: "Edit sec/a.tex" }, { kind: "text", text: "Done.", whole: true }],
   );
   assert.deepEqual(read("claude", { type: "result", is_error: true, result: "no quota" }), [{ kind: "error", text: "no quota" }]);
 });
@@ -69,7 +70,7 @@ test("codex", () => {
       { type: "item.completed", item: { type: "agent_message", text: "Hi" } },
       { type: "turn.failed", error: { message: "limit" } },
     ),
-    [{ kind: "session", id: "t" }, { kind: "tool", text: "Edit a.tex" }, { kind: "text", text: "Hi", part: undefined }, { kind: "error", text: "limit" }],
+    [{ kind: "session", id: "t" }, { kind: "tool", text: "Edit a.tex" }, { kind: "text", text: "Hi" }, { kind: "error", text: "limit" }],
   );
 });
 test("antigravity: a message in pieces", () => {
@@ -87,10 +88,10 @@ test("what is no event is passed over", () => {
 
 // what `LIST` made each CLI print, shortened (Claude Code 2.1, Codex 0.180, Antigravity 1.6, OpenCode 2.5)
 test("the models of each agent", () => {
-  const claude = { type: "control_response", response: { subtype: "success", request_id: "m", response: { models: [{ value: "default", displayName: "Default (recommended)" }, { value: "opus", displayName: "Opus 5.5" }, { value: "claude-opus-5", displayName: "Opus 5", overflow: true }] } } };
-  assert.deepEqual(readModels("claude", ["a warning", JSON.stringify(claude), ""]), [{ id: "opus", name: "Opus 5.5", group: "" }, { id: "claude-opus-5", name: "Opus 5", group: "Older" }]);
-  const codex = { models: [{ slug: "b", display_name: "B", visibility: "list", priority: 2 }, { slug: "h", display_name: "H", visibility: "hide", priority: 0 }, { slug: "a", display_name: "A", visibility: "list", priority: 1 }] };
-  assert.deepEqual(readModels("codex", JSON.stringify(codex, null, 1).split("\n")).map((m: { id: string }) => m.id), ["a", "b"]);
+  const claude = { type: "control_response", response: { subtype: "success", request_id: "m", response: { models: [{ value: "default", displayName: "Default (recommended)" }, { value: "opus", displayName: "Opus 5.5", supportedEffortLevels: ["low", "max"] }, { value: "claude-opus-5", displayName: "Opus 5", overflow: true }] } } };
+  assert.deepEqual(readModels("claude", ["a warning", JSON.stringify(claude), ""]), [{ id: "opus", name: "Opus 5.5", group: "", efforts: ["low", "max"] }, { id: "claude-opus-5", name: "Opus 5", group: "Older", efforts: [] }]);
+  const codex = { models: [{ slug: "b", display_name: "B", visibility: "list", priority: 2 }, { slug: "h", display_name: "H", visibility: "hide", priority: 0 }, { slug: "a", display_name: "A", visibility: "list", priority: 1, supported_reasoning_levels: [{ effort: "low" }, { effort: "ultra" }] }] };
+  assert.deepEqual(readModels("codex", JSON.stringify(codex, null, 1).split("\n")).map((m: { id: string; efforts: string[] }) => [m.id, m.efforts]), [["a", ["low"]], ["b", []]]);
   assert.deepEqual(readModels("agy", ["gemini-4-neon-high\tGemini Neon (High)\r", ""]), [{ id: "gemini-4-neon-high", name: "Gemini Neon (High)", group: "" }]);
   assert.deepEqual(readModels("opencode", ["opencode-go/deepseek-v4-pro", "openrouter/z-ai/glm-5", "Some notice"]), [
     { id: "opencode-go/deepseek-v4-pro", name: "deepseek-v4-pro", group: "opencode-go" },
@@ -113,6 +114,7 @@ test("why an agent failed", () => {
     ["getaddrinfo ENOTFOUND api.example.com", "network"],
     ["prompt is too long: 210000 tokens > 200000 maximum", "long"],
     ["No conversation found with session ID: 1", "session"],
+    ["Variant unavailable for opencode-go/deepseek-v4-pro: medium", "effort"],
     ["It failed without saying why", "other"],
   ];
   for (const [raw, kind] of cases) assert.equal(explain(raw).kind, kind, raw);
@@ -128,4 +130,16 @@ test("an agent that takes over is told what was said", () => {
   assert.match(earlier(turns), /^\[Earlier[^\]]*\]\n… a+\n\nAnswer by Claude Code: I made it shorter\n\[End/);
   assert.ok(earlier(turns).length < 24500);
   assert.match(promptFor(false, "Now this", { file: null }, earlier(turns)), /shorter\n\[End[^\]]*\]\n\nNow this$/);
+});
+test("what an agent thinks", () => {
+  const delta = (index: number, delta: object) => ({ type: "stream_event", event: { type: "content_block_delta", index, delta } });
+  assert.deepEqual(read("claude", delta(0, { type: "thinking_delta", thinking: " so" }), delta(0, { type: "signature_delta", signature: "x" }), delta(1, { type: "text_delta", text: "Hi" }), { type: "assistant", message: { content: [{ type: "thinking", thinking: "" }] } }), [
+    { kind: "think", text: " so", part: "think0" },
+    { kind: "text", text: "Hi", part: "text1" },
+  ]);
+  assert.deepEqual(read("opencode", { type: "reasoning", sessionID: "s", part: { text: "Hm" } })[1], { kind: "think", text: "Hm" });
+  assert.deepEqual(read("codex", { type: "item.completed", item: { type: "reasoning", text: "Hm" } }), [{ kind: "think", text: "Hm" }]);
+});
+test("OpenCode never goes through its background service, which would run the project's plugins", () => {
+  assert.ok(LIST.opencode[0].includes("--standalone") && invocation("opencode", true, "", "", "x").args.includes("--standalone"));
 });

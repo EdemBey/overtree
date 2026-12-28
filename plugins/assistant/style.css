@@ -6,6 +6,9 @@ body { display: flex; flex-direction: column; }
 #log > * { margin-bottom: var(--s2); white-space: pre-wrap; overflow-wrap: anywhere; }
 #log .you { padding: var(--s2) var(--s3); border-radius: var(--radius-lg); background: var(--accent-soft); }
 #log .note { color: var(--muted); }
+#log .think { color: var(--muted); font-size: 12px; }
+#log .think summary { width: fit-content; cursor: pointer; }
+#log .think div { margin-top: var(--s1); padding-left: var(--s2); border-left: 2px solid var(--border); }
 #log .raw { margin-top: var(--s1); color: var(--muted); font-size: 12px; }
 #work { margin: 0 0 var(--s2); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 #log .tool { color: var(--muted); font: 12px/1.5 var(--mono); }
@@ -31,7 +34,7 @@ body { display: flex; flex-direction: column; }
 #bar #stop { background: var(--tint); color: var(--fg); font-size: 10px; }
 #options { position: absolute; right: var(--s3); bottom: calc(100% - var(--s2) + 4px); left: var(--s3); display: grid; gap: var(--s2); max-height: calc(100vh - 130px); padding: var(--s3); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 6px 24px #0000002e; }
 #options[hidden] { display: none; }
-#options label { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: var(--s2); align-items: center; color: var(--muted); }
+#options label { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--s2); align-items: center; color: var(--muted); }
 #options select:focus, #options input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 #options .check { display: flex; color: var(--fg); }
 #options .check input { height: auto; margin: 0; }

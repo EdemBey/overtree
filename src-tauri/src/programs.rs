@@ -55,7 +55,13 @@ pub(crate) fn guard(program: &str, project: &Path, c: &mut Command) -> Result<()
                 return Err(format!("Not started: this project has a {d} folder, and Antigravity would run the hooks and servers set up in it. Use another agent here."));
             }
         }
-        "opencode" => drop(c.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")),
+        "opencode" => {
+            // its background service was started by someone else, without the setting below, and runs the project's plugins
+            if !c.get_args().any(|a| a == "--standalone") {
+                return Err("Not started: OpenCode needs --standalone here, or it would run the plugins in the project's folder.".into());
+            }
+            c.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
+        }
         _ => {}
     }
     Ok(())
@@ -255,6 +261,8 @@ mod tests {
         std::fs::create_dir_all(d.join(".gemini")).unwrap();
         let mut c = Command::new("x");
         assert!(guard("agy", &d, &mut c).unwrap_err().contains(".gemini") && guard("AGY", &d, &mut c).is_err());
+        assert!(guard("opencode", &d, &mut c).unwrap_err().contains("--standalone"));
+        c.arg("--standalone");
         guard("opencode", &d, &mut c).unwrap();
         assert!(c.get_envs().any(|(k, v)| k == "OPENCODE_DISABLE_PROJECT_CONFIG" && v.is_some_and(|v| v == "1")));
         let _ = std::fs::remove_dir_all(&d);
