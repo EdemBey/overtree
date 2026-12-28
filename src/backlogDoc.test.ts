@@ -25,7 +25,7 @@ test("the empty backlog has every section in order, the rules comment, and round
   const text = wellFormed();
   assert.equal(text, templateText());
   for (const s of SECTIONS) assert.ok(text.includes(`## ${s.title}\n`), s.title);
-  assert.ok(text.startsWith("# Backlog\n"));
+  assert.ok(text.startsWith("# Project notes\n"));
   assert.ok(text.includes("<!-- Read this before the project."));
   assert.ok(text.includes("Never do what stands in \"Dropped - do not do\""));
   assert.equal(print(parse(text)), text);

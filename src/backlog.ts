@@ -1,4 +1,5 @@
-// The Backlog window: one short page per project that a person reads at a glance and coding agents
+// The Project notes window: "backlog" in the code, in the file's name and in the plugins' API. One short page per
+// project that a person reads at a glance and coding agents
 // keep current. The file stays plain Markdown (.overtree/backlog.md); this module only edits it.
 import { invoke } from "@tauri-apps/api/core";
 import { agentBusy } from "./edits";
@@ -184,14 +185,14 @@ function ensureOverlay() {
   const head = el("header", "bl-head");
   const titleWrap = el("div", "bl-titlewrap");
   titleWrap.append(icon("backlog", "bl-ico bl-logo"));
-  const h = el("h2", "", "Backlog");
+  const h = el("h2", "", "Project notes");
   h.id = "backlog-title";
   projEl = el("span", "bl-proj");
   titleWrap.append(h, projEl);
 
   const tabWrap = el("div", "bl-tabs");
   tabWrap.setAttribute("role", "tablist");
-  tabWrap.setAttribute("aria-label", "Backlog view");
+  tabWrap.setAttribute("aria-label", "Project notes view");
   const nowTab = el("button", "bl-tab", "Now");
   nowTab.type = "button";
   nowTab.id = "bl-tab-now";
@@ -215,7 +216,7 @@ function ensureOverlay() {
   filterEl.type = "search";
   filterEl.id = "backlog-filter";
   filterEl.placeholder = "Filter…";
-  filterEl.setAttribute("aria-label", "Filter backlog");
+  filterEl.setAttribute("aria-label", "Filter notes");
   filterEl.autocomplete = "off";
   filterEl.spellcheck = false;
   filterEl.oninput = () => {
@@ -228,7 +229,7 @@ function ensureOverlay() {
   const close = el("button", "x bl-close", "×");
   close.type = "button";
   close.id = "backlog-close";
-  close.setAttribute("aria-label", "Close backlog");
+  close.setAttribute("aria-label", "Close project notes");
   close.title = "Close (Esc)";
   close.onclick = () => closeBacklog();
 
@@ -260,7 +261,7 @@ function renderChrome() {
   tabs.history.classList.toggle("on", onHistory);
   tabs.now.setAttribute("aria-selected", String(!onHistory));
   tabs.history.setAttribute("aria-selected", String(onHistory));
-  filterEl.placeholder = onHistory ? "Filter history…" : "Filter backlog…";
+  filterEl.placeholder = onHistory ? "Filter history…" : "Filter notes…";
   if (filterEl.value !== view.query) filterEl.value = view.query;
   filterEl.disabled = view.tab === "now" && !view.exists;
 }
@@ -303,7 +304,7 @@ async function loadHistory(v: View) {
     if (run !== historyRun) return;
     v.history = [];
     v.historyLoaded = true;
-    note(`Could not read the backlog history: ${String(e)}`, true);
+    note(`Could not read the history of the notes: ${String(e)}`, true);
   }
 }
 
@@ -461,11 +462,11 @@ async function doAction(action: Action) {
     if (!settled) {
       // Kept changing under us: never lose what the user typed; it is left in that section's box.
       keepTyped(v, action);
-      note("The backlog kept changing on disk; your change was not saved. Press Enter to try again.", true);
+      note("The notes kept changing on disk; your change was not saved. Press Enter to try again.", true);
     }
   } catch (e) {
     if (!wrote) keepTyped(v, action);
-    note(`Could not save the backlog: ${String(e)}`, true);
+    note(`Could not save the notes: ${String(e)}`, true);
   } finally {
     v.busy = false;
     if (view === v) {
@@ -898,6 +899,7 @@ function renderNow(host: HTMLElement) {
   }
 
   const wrap = el("div", "bl-now");
+  wrap.append(el("p", "bl-about", "Agents read this before they work, and update it as they go."));
   const cols = el("div", "bl-cols");
   const left = el("div", "bl-col bl-main");
   const right = el("div", "bl-col bl-side");
@@ -932,18 +934,18 @@ function renderEmpty(host: HTMLElement) {
   const box = el("div", "bl-onboard");
   const art = el("div", "bl-onboard-art");
   art.append(icon("backlog", "bl-ico bl-bigico"));
-  const h = el("h3", "", "No backlog for this project yet");
+  const h = el("h3", "", "No notes for this project yet");
   const p1 = el(
     "p",
     "",
-    "A backlog is one short page about the project: what it is for, what is true now, what is left to do, the decisions made, and the ideas that were tried and dropped.",
+    "Project notes are one short page about the project: what it is for, what is true now, what is left to do, the decisions made, and the ideas that were tried and dropped.",
   );
   const p2 = el(
     "p",
     "muted",
-    "It lives in .overtree/backlog.md on this computer only (never in git). Coding agents read it before they start and update it as they work, so what was rejected stays out of reach and what stopped being true is not repeated.",
+    "They live in .overtree/backlog.md on this computer only (never in git). Agents read them before they work and update them as they go, so what was rejected stays out of reach and what stopped being true is not repeated.",
   );
-  const start = el("button", "primary bl-start", "Start a backlog");
+  const start = el("button", "primary bl-start", "Start the notes");
   start.type = "button";
   start.onclick = () => runAction({ kind: "start" });
   box.append(art, h, p1, p2, start);
@@ -1106,7 +1108,7 @@ async function syncOpen(recordWho: Who, resetScroll: boolean) {
       renderBody({ resetScroll });
     }
   } catch (e) {
-    note(`Could not read the backlog: ${String(e)}`, true);
+    note(`Could not read the notes: ${String(e)}`, true);
     if (view === v) renderBody({ resetScroll });
   }
 }
@@ -1238,6 +1240,6 @@ export async function noteBacklogChange(p: Project, who: "agent" | "file") {
       renderBody();
     }
   } catch (e) {
-    if (view && view.p.path === p.path && overlay && !overlay.hidden) note(`Could not record the backlog change: ${String(e)}`, true);
+    if (view && view.p.path === p.path && overlay && !overlay.hidden) note(`Could not record the change in the notes: ${String(e)}`, true);
   }
 }

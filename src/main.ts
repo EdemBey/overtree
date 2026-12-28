@@ -14,12 +14,12 @@ import { openBacklog } from "./backlog";
 import { openPlugins } from "./plugins";
 import { project } from "./editor";
 
-// Backlog and Plugins are in the menu bar's Tools menu (set_menu in lib.rs)
+// Project notes and Plugins are in the menu bar's Tools menu (set_menu in lib.rs)
 function choose(item: string) {
   if (item === "update") return void checkUpdate(true);
   if (document.querySelector("dialog[open], #backlog-overlay:not([hidden])")) return; // one window at a time
   if (item === "plugins") void openPlugins();
-  else if (item === "backlog") $("work").hidden || !project ? say("Open a project to see its backlog") : void openBacklog();
+  else if (item === "backlog") $("work").hidden || !project ? say("Open a project to see its notes") : void openBacklog();
 }
 listen<string>("menu", ({ payload }) => choose(payload)).catch(oops);
 

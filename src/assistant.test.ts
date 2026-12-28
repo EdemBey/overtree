@@ -33,9 +33,9 @@ test("a plan can write in the backlog at most", () => {
 test("the agent is given the backlog, and keeps it only where it may write", () => {
   const p = { file: "a.tex", fromLine: 3, toLine: 5 };
   const full = "# Backlog\n<!-- - rules -->\n## Goals\n- CVPR\n";
-  assert.match(promptFor("build", "Do it", p, { backlog: full, note: true }), /<backlog>[\s\S]*- CVPR[\s\S]*before you finish[\s\S]*Do it[\s\S]*line 3 to 5/);
+  assert.match(promptFor("build", "Do it", p, { backlog: full, note: true }), /<notes>[\s\S]*- CVPR[\s\S]*before you finish[\s\S]*Do it[\s\S]*line 3 to 5/);
   assert.doesNotMatch(promptFor("plan", "Do it", { file: null }, { backlog: full }), /before you finish|In the editor/);
-  assert.match(promptFor("plan", "Do it", p, { backlog: null }), /as you last saw it/);
+  assert.match(promptFor("plan", "Do it", p, { backlog: null }), /as you last saw them/);
   assert.match(promptFor("plan", "Look at @a.tex", p, { backlog: full.replace("- CVPR", "") }), /empty as yet[\s\S]*after @ is a file/);
   assert.ok(isBlank("") && !isBlank(full));
 });

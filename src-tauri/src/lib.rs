@@ -3115,12 +3115,12 @@ fn parse_synctex(out: &str) -> Vec<Rect> {
     rects
 }
 
-/// The menu bar, where Backlog and Plugins live: the system's on macOS, at the top of the main window elsewhere (not of
+/// The menu bar, where Project notes and Plugins live: the system's on macOS, at the top of the main window elsewhere (not of
 /// the Overleaf sign-in window). Close has no shortcut there: Ctrl+W is the editor's.
 fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
     let item = |id: &str, text: &str, keys: Option<&str>| MenuItem::with_id(h, id, text, true, keys);
-    let tools = Submenu::with_items(h, "&Tools", true, &[&item("backlog", "&Backlog", Some("CmdOrCtrl+Shift+B"))?, &item("plugins", "&Plugins…", Some("CmdOrCtrl+Shift+X"))?])?;
+    let tools = Submenu::with_items(h, "&Tools", true, &[&item("backlog", "Project &notes", Some("CmdOrCtrl+Shift+B"))?, &item("plugins", "&Plugins…", Some("CmdOrCtrl+Shift+X"))?])?;
     let (what, site, info) = (env!("CARGO_PKG_DESCRIPTION"), "https://edembey.github.io/overtree/", h.package_info());
     let about = AboutMetadata {
         name: Some(info.name.clone()),

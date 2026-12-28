@@ -25,7 +25,7 @@ const agyRules = (plan) => JSON.stringify({ permissions: { deny: ["command(*)", 
 
 /** The agent's arguments, settings, and what it reads on stdin. The message never is an argument, so it cannot be read
  * as an option. With `plan` the agent has nothing to change the paper with, whatever it is told; Claude Code and
- * OpenCode can still write in the backlog (`canNote`). `effort`: how long it
+ * OpenCode can still write in the project notes (`canNote`). `effort`: how long it
  * thinks, one of the model's levels. */
 function invocation(agent, plan, model, session, prompt, effort) {
   if ([model, session].some((v) => v && v.startsWith("-"))) throw new Error("A model's name cannot start with a dash");
@@ -196,60 +196,60 @@ const READ = "[Do not change the paper: read it, and answer.]\n\n";
 const BUILD = "[Build mode: edit the files as asked.]\n\n";
 const HONEST = "[Never invent a source, a number or a result; say what you did not check. Leave placeholders ([...], TODO) as they are unless asked for that very one.]\n\n";
 const KNOWS =
-  "It is what is known of this project: go by it, do not ask what it answers, and do not read through the project to learn what it already says. Open only the places this task needs; before you quote or change a passage, read it in the file. Where a file says otherwise, the file is right: correct the backlog. Never do what stands under \"Dropped\", and take nothing under \"Outdated\" for true. In To do, [x] is done and [ ] is not done: if you had finished something and it is [ ] again, the user took the tick back, so it is not settled; do not tick it again without new work on it.";
-const KEEP = `Keep it yourself, without being asked and without asking: before you finish, edit ${NOTES} with what the next one to work here must know and cannot see at a glance.
+  "They are what is known of this project: go by them, do not ask what they answer, and do not read through the project to learn what they already say. Open only the places this task needs; before you quote or change a passage, read it in the file. Where a file says otherwise, the file is right: correct the project notes. Never do what stands under \"Dropped\", and take nothing under \"Outdated\" for true. In To do, [x] is done and [ ] is not done: if you ticked something and it is [ ] again, the user took the tick back: it counts as not done, whatever you did for it. Do not tick it again without new work on it.";
+const KEEP = `Keep them yourself, without being asked and without asking: before you finish, edit ${NOTES} with what the next one to work here must know and cannot see at a glance.
 - Goals: what the user wants of the paper, for whom, where it goes and by when. State now: how things stand, which file holds what, terms and notation, where a number comes from. To do: what is left, "- [ ] ". Decisions: what was settled, with "why:".
 - What was finished: tick it (- [x]), do not delete it. What changed (another venue, a new number, a plan given up): do not write over it; move the old line to Outdated, "- the old | now: the new | YYYY-MM-DD", and write the new one where it belongs. What the user or a trial ruled out: move it to Dropped with "why:".
 - One item is one line of at most 200 characters, written so: "- what | why: the reason | YYYY-MM-DD" (why: only for a decision or something dropped; "now:" likewise for something outdated; the date last). No second item like one that is there: make that one better. Write only what was said, read or done, never a guess. Not a diary: a small edit or a plain question leaves nothing to write.
 Leave the other files in .overtree alone.`;
 
-/** What the agent is told: the mode, the backlog, the user's words, and where the user is, so that "this paragraph" means
+/** What the agent is told: the mode, the project notes, the user's words, and where the user is, so that "this paragraph" means
  * something. `mode`: "build", "plan", or "read" for a skill that only answers. `backlog`: its text if this agent has not
  * seen it so, null if it has. `note`: it can write there. */
 function promptFor(mode, text, p, { before = "", backlog = null, note = false } = {}) {
   const place = p.file ? `\n\n(In the editor: ${p.file}, ${p.fromLine === p.toLine ? `at line ${p.fromLine}` : `selected: line ${p.fromLine} to ${p.toLine}`}.)` : "";
-  const known = backlog === null ? `The project's backlog, ${NOTES}, is as you last saw it.` : backlog.length > 40000 ? `Read the project's backlog, ${NOTES}, first. ${KNOWS}` : isBlank(backlog) ? `The project's backlog, ${NOTES}, is empty as yet.` : `The project's backlog, ${NOTES}, as it is now:\n<backlog>\n${backlog.trim()}\n</backlog>\n${KNOWS}`;
+  const known = backlog === null ? `The project notes, ${NOTES}, are as you last saw them.` : backlog.length > 40000 ? `Read the project notes, ${NOTES}, first. ${KNOWS}` : isBlank(backlog) ? `The project notes, ${NOTES}, are empty as yet.` : `The project notes, ${NOTES}, read from the file just now (newer than anything you remember: where they differ from what you wrote, the user has changed them since):\n<notes>\n${backlog.trim()}\n</notes>\n${KNOWS}`;
   return `${{ plan: PLAN, build: BUILD, read: READ }[mode]}${HONEST}[${known}${note ? `\n${KEEP}` : ""}]\n\n${before}${text}${place}${/(^|\s)@\S/.test(text) ? "\n\n(A name after @ is a file of this project.)" : ""}`;
 }
 /** Whether a backlog has nothing in it: headings and the rules only. */
 const isBlank = (backlog) => !/^\s*[-*] /m.test(backlog.replace(/<!--[\s\S]*?-->/g, ""));
 
 /** What "/" offers, the same for every agent: `text` is what the agent is told. `edits`: it changes the paper (in Build);
- * the others only read it, whatever the mode, and write in the backlog. `then`: said with the
+ * the others only read it, whatever the mode, and write in the project notes. `then`: said with the
  * messages that follow, where a skill is a talk. */
 const SKILLS = [
   {
     name: "analyze",
     about: "Read the whole project and write down what it is",
-    text: `Get to know this project once, so that nobody has to again. Read the main file and every file it includes, in order, and the .bib. Then fill the backlog from what stands there:
+    text: `Get to know this project once, so that nobody has to again. Read the main file and every file it includes, in order, and the .bib. Then fill the project notes from what stands there:
 - Goals: what the paper claims and what it contributes, in its own terms. Where it goes and by when only if a file says so.
 - State now: a line for each section (its file, what it does, how finished it is); the main numbers and the table they stand in; the terms and the notation that are easy to get wrong; macros of its own.
 - To do: the twelve that matter most at the most, the worst first, each with its file: placeholders and TODOs (quoted, not filled), claims without evidence or source, numbers that disagree, references that lead nowhere.
 - Decisions: only what a file or a comment says was decided, not what the paper merely does.
-What the files do not say is not to be guessed. Keep what the user has put in the backlog. End with a summary of at most five lines, then up to five questions that only the user can answer, and say that /interview asks them one by one.`,
+What the files do not say is not to be guessed. Keep what the user has put in the project notes. End with a summary of at most five lines, then up to five questions that only the user can answer, and say that /interview asks them one by one.`,
   },
   {
     name: "interview",
     about: "Answer questions about your goals; it writes them down",
-    then: "(You are interviewing the user: write this answer in the backlog, then ask the next question. If they want something else or the interview is over, do what they say instead.)",
-    text: `Interview the user about this project, to learn what the files cannot say. Look first at what the backlog and the paper answer, and never ask that. Ask ONE question in a message, a short and concrete one, with two to four likely answers to pick from where that helps. After each answer write it in the backlog at once, then ask the next. Go by what matters most for this paper, among:
+    then: "(You are interviewing the user: write this answer in the project notes, then ask the next question. If they want something else or the interview is over, do what they say instead.)",
+    text: `Interview the user about this project, to learn what the files cannot say. Look first at what the project notes and the paper answer, and never ask that. Ask ONE question in a message, a short and concrete one, with two to four likely answers to pick from where that helps. After each answer write it in the project notes at once, then ask the next. Go by what matters most for this paper, among:
 the one result a reader should remember, and why it matters to whom; where it is to be submitted, the deadline and the page limit; what is finished, what is missing, what holds it up; what the supervisor, the co-authors or the reviewers asked for; what is settled and must not be touched; what was tried and given up, and why; how you may help (only point things out, correct the language, or write text), and the style and the kind of English they want.
 Stop after about eight questions, or when the user says so, with a summary of what you wrote down. Begin now with the first question.`,
   },
   {
     name: "next",
     about: "Where I stopped, and what to do next",
-    text: "The user comes back to this project. Say in a few lines where it stands and what was done last, then the three most useful next steps in order, each with its file, why it comes now, and whether it is a matter of minutes, hours or days. Name what is blocked, and by what. Go by the deadline if one is known. If the backlog is empty, say that /analyze fills it.",
+    text: "The user comes back to this project. Say in a few lines where it stands and what was done last, then the three most useful next steps in order, each with its file, why it comes now, and whether it is a matter of minutes, hours or days. Name what is blocked, and by what. Go by the deadline if one is known. If the project notes are empty, say that /analyze fills it.",
   },
   {
     name: "review",
     about: "Read it as a strict reviewer would",
-    text: "Review this paper (or the part named below) as a strict but fair reviewer of the place it goes to. First say in two sentences what it claims. Then at most seven problems, the worst first: file and line, the words in question, why a reviewer would object, and what would answer it. Tell apart what lacks evidence, what is unclear, and what is only style. Do not raise what the backlog says is dropped or decided. No praise for its own sake. End with the questions a reviewer would ask. Ask the user which of the problems to put in the backlog's To do; do not put them there yourself.",
+    text: "Review this paper (or the part named below) as a strict but fair reviewer of the place it goes to. First say in two sentences what it claims. Then at most seven problems, the worst first: file and line, the words in question, why a reviewer would object, and what would answer it. Tell apart what lacks evidence, what is unclear, and what is only style. Do not raise what the project notes say is dropped or decided. No praise for its own sake. End with the questions a reviewer would ask. Ask the user which of the problems to put in the project notes's To do; do not put them there yourself.",
   },
   {
     name: "check",
     about: "Look for slips before submission",
-    text: "Check this paper (or the part named below) for slips before it is submitted, by reading the files: placeholders and TODOs; \\ref, \\eqref and \\cite whose target does not exist; figures and tables never mentioned; numbers that differ between the abstract, the text and the tables; terms, symbols and abbreviations used before they are defined or in two forms; British and American spelling mixed; .bib entries that lack a year, a title or a venue, or stand there twice; names, thanks or links that give the authors away, if the review is blind. List what you found by file and line, the worst first, correct nothing, and name what you could not check. Put what is to be corrected in the backlog's To do.",
+    text: "Check this paper (or the part named below) for slips before it is submitted, by reading the files: placeholders and TODOs; \\ref, \\eqref and \\cite whose target does not exist; figures and tables never mentioned; numbers that differ between the abstract, the text and the tables; terms, symbols and abbreviations used before they are defined or in two forms; British and American spelling mixed; .bib entries that lack a year, a title or a venue, or stand there twice; names, thanks or links that give the authors away, if the review is blind. List what you found by file and line, the worst first, correct nothing, and name what you could not check. Put what is to be corrected in the project notes's To do.",
   },
   {
     name: "cite",
@@ -265,7 +265,7 @@ Stop after about eight questions, or when the user says so, with a summary of wh
   {
     name: "rebuttal",
     about: "Plan the answer to reviewers (paste the reviews)",
-    text: "Below are reviews of this paper; if they are missing, ask for them and stop. Split them into single points. For each: who asks for what; whether the paper already answers it (file and line); whether the reviewer is right; and what to do: a change in the text (where), a new experiment or analysis, or a polite disagreement with its reason. Put first what decides over acceptance. Promise nothing that has not been done. Put the changes in the backlog's To do, with the reviewer's number. Do not write the letter until the user asks for it.",
+    text: "Below are reviews of this paper; if they are missing, ask for them and stop. Split them into single points. For each: who asks for what; whether the paper already answers it (file and line); whether the reviewer is right; and what to do: a change in the text (where), a new experiment or analysis, or a polite disagreement with its reason. Put first what decides over acceptance. Promise nothing that has not been done. Put the changes in the project notes's To do, with the reviewer's number. Do not write the letter until the user asks for it.",
   },
 ];
 /** The skill a message starts with, and what the agent is told for it; other text stays as it is ("/home/x is ..."). */
@@ -286,7 +286,7 @@ function picking(text, at) {
 
 async function start() {
   document.body.innerHTML = `
-    <div id="log" role="log" aria-label="Conversation with the agent" data-empty="Ask for a change in this project. The agent edits the files here; nothing is published until you Sync, and Compare shows what it changed. It writes what matters in the backlog (Tools > Backlog), and reads it there the next time. It gets no shell (Codex runs commands in a sandbox of its own), and it sends what it reads to its provider."></div>
+    <div id="log" role="log" aria-label="Conversation with the agent" data-empty="Ask for a change in this project. The agent edits the files here; nothing is published until you Sync, and Compare shows what it changed. It writes what matters in the project notes (Tools > Project notes), and reads it there the next time. It gets no shell (Codex runs commands in a sandbox of its own), and it sends what it reads to its provider."></div>
     <div id="ask">
       <div id="none" hidden><p></p><div class="row"><button id="install" type="button" class="primary">Install OpenCode</button><button id="again" type="button">Look again</button></div></div>
       <div id="options" role="dialog" aria-label="Agent and model" hidden>
@@ -507,8 +507,8 @@ async function start() {
   const failed = (e) => overtree.status(e.message, true);
   const say = (text) => project && ask(sel.value, text, false).catch(failed);
   $("begin").append(
-    button("Analyze this project", "It reads the project once and writes in the backlog what it is, so that no agent asks or searches again", () => say("/analyze"), "primary"),
-    button("Tell it your goals", "It asks about the venue, the deadline and what matters, one question at a time, and writes the answers in the backlog", () => say("/interview")),
+    button("Analyze this project", "It reads the project once and writes in the project notes what it is, so that no agent asks or searches again", () => say("/analyze"), "primary"),
+    button("Tell it your goals", "It asks about the venue, the deadline and what matters, one question at a time, and writes the answers in the project notes", () => say("/interview")),
   );
 
   // What "/" and "@" offer, over the message; the cursor stays in the message.
@@ -686,7 +686,7 @@ async function start() {
       }
       if (r.stopped) add(folder, row("error", "Stopped"));
       const after = await overtree.backlog().catch(() => backlog);
-      if (after !== backlog && !(isBlank(after) && isBlank(backlog))) add(folder, row("note", "Backlog updated (Tools > Backlog)"));
+      if (after !== backlog && !(isBlank(after) && isBlank(backlog))) add(folder, row("note", "Project notes updated (Tools > Project notes)"));
       if (how === "plan" && !r.code && !error) {
         const go = row("");
         go.append(
