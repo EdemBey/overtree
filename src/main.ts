@@ -15,11 +15,22 @@ import { openPlugins } from "./plugins";
 import { project } from "./editor";
 
 // Backlog and Plugins are in the menu bar's Tools menu (set_menu in lib.rs)
-listen<string>("menu", ({ payload }) => {
-  if (payload === "update") return void checkUpdate(true);
+function choose(item: string) {
+  if (item === "update") return void checkUpdate(true);
   if (document.querySelector("dialog[open], #backlog-overlay:not([hidden])")) return; // one window at a time
-  if (payload === "plugins") void openPlugins();
-  else if (payload === "backlog") $("work").hidden || !project ? say("Open a project to see its backlog") : void openBacklog();
-}).catch(oops);
+  if (item === "plugins") void openPlugins();
+  else if (item === "backlog") $("work").hidden || !project ? say("Open a project to see its backlog") : void openBacklog();
+}
+listen<string>("menu", ({ payload }) => choose(payload)).catch(oops);
+
+// Their shortcuts, ⇧⌘B and ⇧⌘X (Ctrl+Shift on Linux and Windows), are the menu's own, but on Windows the web view
+// keeps the keys from the menu. By .code: a non-Latin layout has another .key. From a plugin's pane: src/pluginHost.ts.
+window.addEventListener("keydown", (e) => {
+  const item = { KeyB: "backlog", KeyX: "plugins" }[e.code];
+  if (!item || !e.shiftKey || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (!e.repeat) choose(item);
+}, true);
 
 refresh().then(checkAll).catch(oops);

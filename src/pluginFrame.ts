@@ -56,6 +56,12 @@ window.addEventListener("message", function(e){
   last.project = e.data.project;
   queue.splice(0).forEach(function(m){ port.postMessage(m); });
 });
+// ⇧⌘B and ⇧⌘X are the app's (src/main.ts), wherever the focus is
+window.addEventListener("keydown", function(e){
+  if ((e.code !== "KeyB" && e.code !== "KeyX") || !e.shiftKey || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!e.repeat) parent.postMessage({ ot: "key", code: e.code }, "*");
+}, true);
 var api = {
   api: 1,
   project: function(){ return call("project", []); },

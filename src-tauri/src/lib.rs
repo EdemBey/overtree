@@ -3116,11 +3116,11 @@ fn parse_synctex(out: &str) -> Vec<Rect> {
 }
 
 /// The menu bar, where Backlog and Plugins live: the system's on macOS, at the top of the main window elsewhere (not of
-/// the Overleaf sign-in window). There it has no shortcuts: Ctrl+W and Ctrl+Y are the editor's.
+/// the Overleaf sign-in window). Close has no shortcut there: Ctrl+W is the editor's.
 fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
-    let item = |id: &str, text: &str| MenuItem::with_id(h, id, text, true, None::<&str>);
-    let tools = Submenu::with_items(h, "&Tools", true, &[&item("backlog", "&Backlog")?, &item("plugins", "&Plugins…")?])?;
+    let item = |id: &str, text: &str, keys: Option<&str>| MenuItem::with_id(h, id, text, true, keys);
+    let tools = Submenu::with_items(h, "&Tools", true, &[&item("backlog", "&Backlog", Some("CmdOrCtrl+Shift+B"))?, &item("plugins", "&Plugins…", Some("CmdOrCtrl+Shift+X"))?])?;
     let (what, site, info) = (env!("CARGO_PKG_DESCRIPTION"), "https://edembey.github.io/overtree/", h.package_info());
     let about = AboutMetadata {
         name: Some(info.name.clone()),
@@ -3133,7 +3133,7 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
         ..Default::default()
     };
     let about = PredefinedMenuItem::about(h, Some("&About overtree"), Some(about))?;
-    let update = item("update", "Check for &Updates…")?;
+    let update = item("update", "Check for &Updates…", None)?;
     #[cfg(target_os = "macos")]
     {
         let menu = Menu::default(h)?;
@@ -3147,7 +3147,7 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(not(target_os = "macos"))]
     {
         use tauri::Manager;
-        let file = Submenu::with_items(h, "&File", true, &[&item("close", "&Close")?])?;
+        let file = Submenu::with_items(h, "&File", true, &[&item("close", "&Close", None)?])?;
         let help = Submenu::with_items(h, "&Help", true, &[&update, &about])?;
         if let Some(w) = h.get_webview_window("main") {
             w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
