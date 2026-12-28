@@ -283,6 +283,7 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
   const handlers = {
     list_projects: () => cfg.projects.map(({ authors, last, tip, news, extraAuthors, ...p }) => p),
     list_groups: () => cfg.groups,
+    menu_project: () => null,
     overview: () => Object.fromEntries(cfg.projects.map((p) => [p.path, overviewAny(p)])),
     check_project: ({ path }) => {
       const p = byPath(path) ?? fail("unknown project");

@@ -1,4 +1,5 @@
 // Startup. Each module wires its own handlers when it loads; this file loads them and fills the list.
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { $, oops, say } from "./util";
 import { checkAll, refresh } from "./home";
@@ -22,6 +23,10 @@ function choose(item: string) {
   else if (item === "backlog") $("work").hidden || !project ? say("Open a project to see its notes") : void openBacklog();
 }
 listen<string>("menu", ({ payload }) => choose(payload)).catch(oops);
+// Project notes is grey while no project is on screen
+const menuProject = () => void invoke("menu_project", { open: !$("work").hidden }).catch(oops);
+new MutationObserver(menuProject).observe($("work"), { attributes: true, attributeFilter: ["hidden"] });
+menuProject();
 
 // Their shortcuts, ⇧⌘B and ⇧⌘X (Ctrl+Shift on Linux and Windows), are the menu's own, but on Windows the web view
 // keeps the keys from the menu. By .code: a non-Latin layout has another .key. From a plugin's pane: src/pluginHost.ts.

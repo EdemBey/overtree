@@ -1389,9 +1389,10 @@ fn read_pdf(path: PathBuf, pdf: PathBuf) -> Result<tauri::ipc::Response, String>
 /// The menu bar, where Project notes and Plugins live: the system's on macOS, at the top of the main window elsewhere (not of
 /// the Overleaf sign-in window). Close has no shortcut there: Ctrl+W is the editor's.
 fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
-    use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
+    use tauri::{menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu}, Manager};
     let item = |id: &str, text: &str, keys: Option<&str>| MenuItem::with_id(h, id, text, true, keys);
-    let tools = Submenu::with_items(h, "&Tools", true, &[&item("backlog", "Project &notes", Some("CmdOrCtrl+Shift+B"))?, &item("plugins", "&Plugins…", Some("CmdOrCtrl+Shift+X"))?])?;
+    let notes = MenuItem::with_id(h, "backlog", "Project &notes", false, Some("CmdOrCtrl+Shift+B"))?; // grey until a project is open
+    let tools = Submenu::with_items(h, "&Tools", true, &[&notes, &item("plugins", "&Plugins…", Some("CmdOrCtrl+Shift+X"))?])?;
     let (what, site, info) = (env!("CARGO_PKG_DESCRIPTION"), "https://edembey.github.io/overtree/", h.package_info());
     let about = AboutMetadata {
         name: Some(info.name.clone()),
@@ -1417,14 +1418,24 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        use tauri::Manager;
         let file = Submenu::with_items(h, "&File", true, &[&item("close", "&Close", None)?])?;
         let help = Submenu::with_items(h, "&Help", true, &[&update, &about])?;
         if let Some(w) = h.get_webview_window("main") {
             w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
         }
     }
+    h.manage(NotesItem(notes));
     Ok(())
+}
+
+/// The menu's Project notes, which only a project on screen has.
+struct NotesItem(tauri::menu::MenuItem<tauri::Wry>);
+
+#[tauri::command]
+fn menu_project(open: bool, app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    // the page may ask before the menu is made: no project is open then, and the item starts grey
+    app.try_state::<NotesItem>().map_or(Ok(()), |i| i.0.set_enabled(open)).map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1493,6 +1504,7 @@ pub fn run() {
             check_update,
             open_release,
             open_token_page,
+            menu_project,
             overleaf_versions,
             overleaf_version_commit,
             programs::edit_snapshot,
