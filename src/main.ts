@@ -9,13 +9,14 @@ import "./pdf";
 import "./preview";
 import "./sync";
 import "./layout";
-import "./account";
+import { checkUpdate } from "./account";
 import { openBacklog } from "./backlog";
 import { openPlugins } from "./plugins";
 import { project } from "./editor";
 
 // Backlog and Plugins are in the menu bar's Tools menu (set_menu in lib.rs)
 listen<string>("menu", ({ payload }) => {
+  if (payload === "update") return void checkUpdate(true);
   if (document.querySelector("dialog[open], #backlog-overlay:not([hidden])")) return; // one window at a time
   if (payload === "plugins") void openPlugins();
   else if (payload === "backlog") $("work").hidden || !project ? say("Open a project to see its backlog") : void openBacklog();

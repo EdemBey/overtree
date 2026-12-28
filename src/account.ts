@@ -1,8 +1,8 @@
 // People from Overleaf's history, and the ⋯ menu: updates, signing out of Overleaf and git.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { confirm } from "@tauri-apps/plugin-dialog";
-import { $, oops, say } from "./util";
+import { confirm, message } from "@tauri-apps/plugin-dialog";
+import { $, oops, say, status } from "./util";
 import { popup, refresh, typingInList } from "./home";
 import { openPlugins } from "./plugins";
 
@@ -40,10 +40,11 @@ listen("overleaf-connected", () => readOverleafHistory(true));
 // ---- the ⋯ menu: updates, and signing out of Overleaf and git ----
 let releaseUrl = "";
 const MS_DAY = 86_400_000;
-/** Asks GitHub for the newest release. `loud` (the menu item) says what it found; the daily check says something only when there is news. */
-async function checkUpdate(loud: boolean) {
+/** Asks GitHub for the newest release. `loud` (the menu items) says what it found, in a dialog: a project may be open; the daily check says something only when there is news. */
+export async function checkUpdate(loud: boolean) {
+  const note = (text: string) => loud && (say(text), status(text));
   try {
-    if (loud) say("Checking for updates…");
+    note("Checking for updates…");
     const u = await invoke<{ current: string; latest: string; newer: boolean; url: string; how: string; command: string }>("check_update");
     try {
       localStorage.setItem("update-checked", String(Date.now()));
@@ -57,10 +58,16 @@ async function checkUpdate(loud: boolean) {
       $("updcmd").textContent = u.command;
       $("updcmd").hidden = $("updcopy").hidden = !u.command;
       $("upd").hidden = false;
-      if (loud) say("");
-    } else if (loud) say(`You're up to date (overtree ${u.current}).`);
+      note("");
+      const text = [$("updtext").textContent, u.command && `To update, run in a terminal:\n${u.command}`].filter(Boolean).join("\n\n");
+      if (loud && (await confirm(text, { title: "Update available", okLabel: "View release", cancelLabel: "Later" }))) invoke("open_release", { url: releaseUrl }).catch(oops);
+    } else if (loud) {
+      note("");
+      await message(`You have the newest version, ${u.current}.`, { title: "overtree is up to date" });
+    }
   } catch {
-    if (loud) say("Couldn't reach GitHub to check for updates. Are you offline?");
+    note("");
+    if (loud) await message("Couldn't reach GitHub to check for updates. Are you offline?", { title: "Check for updates", kind: "warning" }).catch(oops);
   }
 }
 $("updcopy").onclick = () =>
