@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 type Agent = "claude" | "codex" | "agy" | "opencode";
 const code = readFileSync(new URL("../plugins/assistant/main.js", import.meta.url), "utf8");
-const { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS };`)();
+const { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS, spent, book } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS, spent, book };`)();
 const manifest = JSON.parse(readFileSync(new URL("../plugins/assistant/plugin.json", import.meta.url), "utf8"));
 const AGENTS: Agent[] = ["claude", "codex", "agy", "opencode"];
 
@@ -156,4 +156,30 @@ test("what an agent thinks", () => {
 });
 test("OpenCode never goes through its background service, which would run the project's plugins", () => {
   assert.ok(LIST.opencode[0].includes("--standalone") && invocation("opencode", true, "", "", "x").args.includes("--standalone"));
+});
+
+test("what a run used: Claude counts the whole conversation, OpenCode each step", () => {
+  const read = (a: string, e: object) => readLine(a, JSON.stringify(e), "/p").filter((x: { kind: string }) => x.kind === "usage");
+  const claude = (i: number, r: number, w: number, o: number, usd: number) => read("claude", { type: "result", is_error: false, modelUsage: { "claude-haiku-5-5": { inputTokens: i, cacheReadInputTokens: r, cacheCreationInputTokens: w, outputTokens: o, costUSD: usd } } })[0];
+  // two messages of one conversation, as Claude Code 2.1.346 counted them
+  const [first, second] = [claude(2, 649, 2725, 35, 0.00056919), claude(4, 4022, 2792, 53, 0.00062552)];
+  assert.equal(first.total, true);
+  assert.deepEqual(spent(first.by), first.by);
+  const now = spent(second.by, first.by)["claude-haiku-5-5"];
+  assert.deepEqual([now.in, now.cached, now.out, now.usd.toFixed(8)], [2, 3440, 18, "0.00005633"]);
+  assert.deepEqual(spent(first.by, second.by), first.by); // started again from nothing
+  assert.deepEqual(spent({ ...second.by, other: first.by["claude-haiku-5-5"] }, { ...first.by, other: first.by["claude-haiku-5-5"] }), spent(second.by, first.by)); // "other" was not used this time
+  const [step] = read("opencode", { type: "step_finish", sessionID: "s", part: { cost: 0, tokens: { input: 5086, output: 13, reasoning: 1, cache: { read: 4352, write: 0 } } } });
+  assert.deepEqual(step, { kind: "usage", by: { "": { in: 5086, cached: 4352, out: 14, usd: null } } });
+  assert.equal(read("codex", { type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 4, output_tokens: 3 } })[0].by[""].in, 6);
+  assert.equal(readLine("claude", JSON.stringify({ type: "result", is_error: true, result: "no", modelUsage: { m: {} } }), "/p").length, 2);
+});
+test("runs are booked by day, project, agent, model and task", () => {
+  const about = { day: "2026-12-28", project: "P", agent: "claude", model: "opus", task: "Build" };
+  const u = { in: 1, cached: 2, out: 3, usd: 0.5 };
+  let rows = book([], about, { "claude-opus-5-5": u, helper: { ...u, out: 1, usd: null } });
+  assert.deepEqual(rows.map((r: { model: string; runs: number }) => [r.model, r.runs]), [["claude-opus-5-5", 1], ["helper", 0]]);
+  rows = book(rows, about, { "claude-opus-5-5": u });
+  assert.deepEqual([rows.length, rows[0].runs, rows[0].out, rows[0].usd], [2, 2, 6, 1]);
+  assert.equal(book([], { ...about, model: "" }, {})[0].model, "default"); // stopped before it said anything
 });

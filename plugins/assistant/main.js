@@ -129,10 +129,44 @@ function tool(name, input, root) {
   return { kind: "tool", text: `${name} ${what}`.split(`${root}/`).join("").split(`${root}\\`).join("").trim() };
 }
 
+/** Tokens and price. A price of 0 is a plan with a flat fee, or a model without one: unknown. */
+const used = (fresh, cached, out, usd) => ({ in: Math.max(0, fresh || 0), cached: cached || 0, out: out || 0, usd: usd || null });
+const plus = (a, b) => (a ? { in: a.in + b.in, cached: a.cached + b.cached, out: a.out + b.out, usd: a.usd === null && b.usd === null ? null : (a.usd || 0) + (b.usd || 0) } : b);
+/** What a run used, by model: `now` is the conversation's total and `before` the one after the last run. Counters that
+ * went down were started again. A model this run did not use is left out. */
+function spent(now, before = {}) {
+  return Object.fromEntries(
+    Object.entries(now).flatMap(([m, n]) => {
+      const b = before[m];
+      const on = b && n.in >= b.in && n.cached >= b.cached && n.out >= b.out;
+      const u = on ? { in: n.in - b.in, cached: n.cached - b.cached, out: n.out - b.out, usd: n.usd === null ? null : Math.max(0, n.usd - (b.usd || 0)) } : n;
+      return u.in + u.cached + u.out ? [[m, u]] : [];
+    }),
+  );
+}
+const MAX_ROWS = 3000; // a row is about 200 bytes and a plugin may keep 1 MB; the oldest days go first
+/** `rows` with a run added: one row a day for each project, agent, model and task. `about`: those, `model` the chosen
+ * one. A run counts once, with the model that wrote most. Settings (src/usage.ts) shows them. */
+function book(rows, about, by) {
+  const models = Object.entries(by).sort((a, b) => b[1].out - a[1].out);
+  if (!models.length) models.push(["", used()]);
+  const next = [...rows];
+  models.forEach(([m, u], i) => {
+    const row = { ...about, model: m || about.model || "default" };
+    const at = next.findIndex((r) => Object.keys(row).every((k) => r[k] === row[k]));
+    const old = next[at];
+    const sum = { ...row, runs: (old ? old.runs : 0) + (i ? 0 : 1), ...plus(old && { in: old.in, cached: old.cached, out: old.out, usd: old.usd }, u) };
+    if (old) next[at] = sum;
+    else next.push(sum);
+  });
+  return next.slice(-MAX_ROWS);
+}
+
 /** Reads one line `agent` printed; `root` is the project's folder. Gives a list of {kind: "session", id},
  * {kind: "text" | "think", text, part, whole} (texts of one `part` are pieces of one message; `whole`: all of a message
  * that may have come in pieces before), {kind: "tool" | "note" | "error", text},
- * {kind: "limit", until}; a line that says nothing for the reader gives []. */
+ * {kind: "limit", until}, {kind: "usage", total, by: {model: {in, cached, out, usd}}} (`total`: of the whole conversation so
+ * far, not of this run; model "": the one that was chosen; `usd`: null where the agent names no price); a line that says nothing for the reader gives []. */
 function readLine(agent, line, root) {
   let e;
   try {
@@ -156,12 +190,16 @@ function readLine(agent, line, root) {
         return [...piece("think", delta?.thinking, `think${index}`), ...piece("text", delta?.text, `text${index}`)];
       }
       if (e.type === "assistant") return (e.message?.content ?? []).flatMap((c) => (c.type === "text" ? said("text", c.text, { whole: true }) : c.type === "thinking" ? said("think", c.thinking, { whole: true }) : c.type === "tool_use" ? [tool(c.name, c.input, root)] : []));
-      if (e.type === "result" && e.is_error) return error(e.result ?? e.errors?.join("\n"));
+      if (e.type === "result") {
+        const by = Object.fromEntries(Object.entries(e.modelUsage ?? {}).map(([m, u]) => [m, used(u.inputTokens, (u.cacheReadInputTokens || 0) + (u.cacheCreationInputTokens || 0), u.outputTokens, u.costUSD)]));
+        return [...(Object.keys(by).length ? [{ kind: "usage", total: true, by }] : []), ...(e.is_error ? error(e.result ?? e.errors?.join("\n")) : [])];
+      }
       return [];
     case "codex": {
       if (e.type === "thread.started") return session(e.thread_id);
       if (e.type === "turn.failed") return error(e.error?.message);
       if (e.type === "error") return error(e.message);
+      if (e.type === "turn.completed" && e.usage) return [{ kind: "usage", total: true, by: { "": used(e.usage.input_tokens - (e.usage.cached_input_tokens || 0), e.usage.cached_input_tokens, e.usage.output_tokens) } }];
       if (e.type !== "item.completed") return [];
       const i = e.item ?? {};
       if (i.type === "agent_message") return text(i.text);
@@ -172,7 +210,10 @@ function readLine(agent, line, root) {
     }
     case "agy": {
       if (e.event === "init") return session(e.conversation_id);
-      if (e.event === "result") return e.result?.status === "ERROR" ? error(e.result.error) : [];
+      if (e.event === "result") {
+        const u = e.result?.usage;
+        return [...(u?.total_tokens ? [{ kind: "usage", by: { "": used(u.input_tokens - (u.cache_read_tokens || 0), u.cache_read_tokens, (u.output_tokens || 0) + (u.thinking_tokens || 0)) } }] : []), ...(e.result?.status === "ERROR" ? error(e.result.error) : [])];
+      }
       const s = e.step_update ?? {};
       if (s.step_type === "agent_response") return piece("text", s.text_delta, String(s.step_index));
       if (s.step_type === "tool" && s.state === "DONE") return [tool(s.tool_name ?? "tool", s.tool_info?.parameters, root)];
@@ -184,6 +225,8 @@ function readLine(agent, line, root) {
       if (e.type === "reasoning") return [...s, ...said("think", e.part?.text)];
       if (e.type === "tool_use") return [...s, tool(`${e.part?.tool}${e.part?.state?.status === "error" ? " (refused)" : ""}`, e.part?.state?.input, root)];
       if (e.type === "error") return [...s, ...error(e.error?.message ?? e.error?.data?.message)];
+      const u = e.type === "step_finish" && e.part?.tokens;
+      if (u) return [...s, { kind: "usage", by: { "": used(u.input, (u.cache?.read || 0) + (u.cache?.write || 0), (u.output || 0) + (u.reasoning || 0), e.part.cost) } }];
       return s;
     }
   }
@@ -330,6 +373,7 @@ async function start() {
   let programs = [];
   const saved = (await overtree.storage.get("settings")) || {}; // {mode, agent, rebuild, models: {agent: name}, efforts: {agent: level}}
   const keep = (change) => overtree.storage.set("settings", Object.assign(saved, change)).catch(() => {});
+  let usage = (await overtree.storage.get("usage")) || []; // see `book`
   mode.value = saved.mode || "build";
   rebuild.checked = saved.rebuild !== false;
   mode.onchange = () => keep({ mode: mode.value });
@@ -633,6 +677,8 @@ async function start() {
     const note = canNote(agent, plan);
     const { turns, sessions } = chat;
     let [session, answer, worked, until, error] = [sessions[agent]?.id, "", false, 0, ""];
+    let tokens = {}; // what this run used, by model
+    let total = null; // the same of the whole conversation, where the agent counts so
     let part = null; // the message that comes in pieces: {id, kind, row, text}
     let thought = null; // the thought on screen, open until the next thing is said
     let last = null; // the last row, if it is text
@@ -640,6 +686,11 @@ async function start() {
       if (e.kind === "session") return void (session = e.id);
       if (e.kind === "limit") return void (until = e.until);
       if (e.kind === "error") return void (error = e.text);
+      if (e.kind === "usage") {
+        if (e.total) return void (total = e.by);
+        for (const m in e.by) tokens[m] = plus(tokens[m], e.by[m]);
+        return;
+      }
       if (e.kind !== "note") worked = true;
       if (e.kind === "text") error = ""; // it got over it: Codex reports each lost connection so
       thinking = e.kind === "think";
@@ -669,12 +720,16 @@ async function start() {
     if (again && turns.length && !turns.at(-1).by) turns.pop(); // it is said once
     const before = earlier(turns.slice(sessions[agent]?.seen || 0));
     turns.push({ by: "", text: words });
+    const about = { day: new Date().toLocaleDateString("sv"), project: p.name, agent, model: modelOf(agent), task: skill ? `/${skill.name}` : mode.value === "plan" ? "Plan" : "Build" }; // "sv": YYYY-MM-DD, here
+    const had = sessions[agent]?.total;
+    let ran = false;
     try {
       await listing;
       const backlog = await overtree.backlog();
       const { args, stdin, env } = invocation(agent, plan, modelOf(agent), session, promptFor(how, words, p, { before, note, backlog: backlog === sessions[agent]?.backlog ? null : backlog }), effortOf(agent));
       // `edits`: overtree marks what changes in the PDF, and holds the sync until the user has looked
       const r = await overtree.run(agent, args, { stdin, env, edits: !plan, backlog: note, rebuild: rebuild.checked }, (l) => readLine(agent, l, folder).forEach(draw));
+      ran = true;
       if (r.stopped) error = "";
       else if (r.code && !error) error = r.stderr;
       if (error && last && last.textContent.trim() === error.trim()) {
@@ -714,6 +769,11 @@ async function start() {
       error = e.message; // it was not started
     } finally {
       running = null;
+      if (ran) {
+        usage = book(usage, about, total ? spent(total, had) : tokens);
+        if (sessions[agent]) sessions[agent].total = total || had; // a run that failed is in the total too: not counted again
+        overtree.storage.set("usage", usage).catch(() => {});
+      }
       if (thought) thought.open = false;
       if (error) {
         const why = explain(error);

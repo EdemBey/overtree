@@ -1,10 +1,11 @@
-// People from Overleaf's history, and the ⋯ menu: updates, signing out of Overleaf and git.
+// People from Overleaf's history, updates, the ⋯ menu, and signing out of Overleaf and git (asked for in src/settings.ts).
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirm, message } from "@tauri-apps/plugin-dialog";
 import { $, oops, say, status } from "./util";
 import { popup, refresh, typingInList } from "./home";
 import { openPlugins } from "./plugins";
+import { openSettings } from "./settings";
 
 // ---- people from Overleaf's own history (the git bridge books group edits on one person) ----
 export async function readOverleafHistory(loud: boolean) {
@@ -37,7 +38,7 @@ function olConnected(on: boolean) {
 $("olbtn").onclick = () => (olOn ? readOverleafHistory(true) : invoke("overleaf_connect").catch(oops));
 listen("overleaf-connected", () => readOverleafHistory(true));
 
-// ---- the ⋯ menu: updates, and signing out of Overleaf and git ----
+// ---- updates, signing out, and the ⋯ menu ----
 let releaseUrl = "";
 const MS_DAY = 86_400_000;
 /** Asks GitHub for the newest release. `loud` (the menu items) says what it found, in a dialog: a project may be open; the daily check says something only when there is news. */
@@ -83,43 +84,31 @@ try {
   // storage off: no daily check, the menu still works
 }
 
-$("acctbtn").onclick = async () => {
+export const overleafOn = () => olOn;
+export async function overleafSignOut() {
+  const sure = await confirm(
+    "overtree forgets your Overleaf sign-in, including the cookies of its sign-in window. Authors and versions from Overleaf's history stop updating until you press Connect Overleaf and sign in again. Git tokens are kept.",
+    { title: "Sign out of Overleaf?", kind: "warning", okLabel: "Sign out", cancelLabel: "Stay signed in" },
+  ).catch(() => false);
+  if (!sure) return "";
+  const warn = await invoke<string>("overleaf_signout");
+  olConnected(false);
+  return warn || "Signed out of Overleaf.";
+}
+export async function forgetToken(host: string) {
+  const sure = await confirm(
+    `The saved token for ${host} is removed from this computer. The next Sync or Fetch to ${host} asks for a token again. The token itself stays valid on the server until you revoke it there.`,
+    { title: `Forget the token for ${host}?`, kind: "warning", okLabel: "Forget", cancelLabel: "Keep" },
+  ).catch(() => false);
+  if (!sure) return "";
+  return (await invoke<number>("forget_git_tokens", { host })) ? `Forgot the token for ${host}.` : "No such token was saved.";
+}
+
+$("acctbtn").onclick = () => {
   const r = $("acctbtn").getBoundingClientRect();
-  const hosts = await invoke<string[]>("git_token_hosts").catch(() => [] as string[]);
-  const forget = (host: string | null) => async () => {
-    const what = host ?? "every host";
-    const sure = await confirm(
-      `The saved token for ${what} is removed from this computer. The next Sync or Fetch to ${host ?? "any of them"} asks for a token again. The token itself stays valid on the server until you revoke it there.`,
-      { title: host ? `Forget the token for ${host}?` : "Forget all git tokens?", kind: "warning", okLabel: "Forget", cancelLabel: "Keep" },
-    ).catch(() => false);
-    if (!sure) return;
-    const n = await invoke<number>("forget_git_tokens", { host }).catch(oops);
-    if (n !== undefined) say(n ? `Forgot ${n === 1 ? "1 git token" : `${n} git tokens`}. The next Sync or Fetch asks again.` : "No such token was saved.");
-  };
   popup(r.right - 190, r.bottom + 4, [
+    { label: "Settings…", run: () => void openSettings() },
     { label: "Plugins…", run: () => void openPlugins() },
     { label: "Check for updates", run: () => checkUpdate(true) },
-    "-",
-    {
-      label: "Sign out of Overleaf…",
-      disabled: !olOn,
-      run: async () => {
-        const sure = await confirm(
-          "overtree forgets your Overleaf sign-in, including the cookies of its sign-in window. Authors and versions from Overleaf's history stop updating until you press Connect Overleaf and sign in again. Git tokens are kept.",
-          { title: "Sign out of Overleaf?", kind: "warning", okLabel: "Sign out", cancelLabel: "Stay signed in" },
-        ).catch(() => false);
-        if (!sure) return;
-        try {
-          const warn = await invoke<string>("overleaf_signout");
-          olConnected(false);
-          say(warn || "Signed out of Overleaf.", !!warn);
-        } catch (e) {
-          oops(e);
-        }
-      },
-    },
-    "-",
-    ...(hosts.length ? hosts.map((h) => ({ label: `Forget git token: ${h}…`, run: forget(h) })) : [{ label: "No saved git tokens", disabled: true }]),
-    ...(hosts.length > 1 ? [{ label: "Forget all git tokens…", run: forget(null) }] : []),
   ]);
 };

@@ -144,6 +144,61 @@ fn snapshot(path: &Path) -> Result<String, String> {
     made
 }
 
+// ---- which agents are signed in ----
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Account {
+    name: &'static str,
+    /// Where it is; none if it is not installed.
+    path: Option<String>,
+    /// None: it has no way to ask.
+    signed_in: Option<bool>,
+    /// Who, or with what.
+    detail: String,
+}
+
+/// The agents and how each is asked whether it is signed in. None of these runs a model.
+const AGENTS: [(&str, &[&str]); 4] = [("claude", &["auth", "status"]), ("codex", &["login", "status"]), ("agy", &[]), ("opencode", &["auth", "list"])];
+
+/// What an agent's answer says: signed in, and who or with what.
+fn signed_in(name: &str, ok: bool, out: &str) -> (Option<bool>, String) {
+    match name {
+        "claude" => match serde_json::from_str::<serde_json::Value>(out) {
+            Ok(v) => (v["loggedIn"].as_bool(), [&v["email"], &v["subscriptionType"]].iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" · ")),
+            Err(_) => (None, String::new()),
+        },
+        "codex" => (Some(ok), String::new()), // its words hold a piece of the key
+        "opencode" if ok => {
+            // "OpenCode  Personal    stored": the provider is before the first gap
+            let who: Vec<_> = out.lines().filter_map(|l| l.trim().split("  ").next()).filter(|l| !l.is_empty()).collect();
+            ((!who.is_empty()).then_some(true), who.join(", ")) // none stored: it can still have a key from the environment
+        }
+        _ => (None, String::new()),
+    }
+}
+
+/// The agents on this computer and whether each is signed in, asked in the home folder, where no project's settings are.
+#[tauri::command]
+pub async fn agent_accounts() -> Result<Vec<Account>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let path = agent_path();
+        let ask = |name: &'static str, args: &[&str]| {
+            let exe = find(name, &path);
+            let answer = exe.as_ref().filter(|_| !args.is_empty()).and_then(|exe| {
+                let mut c = cmd(exe.to_str()?);
+                c.args(args).current_dir(home()?).env("PATH", &path);
+                let (out, late) = crate::run_limited(c, std::time::Duration::from_secs(15)).ok()?;
+                (!late).then(|| signed_in(name, out.status.success(), &String::from_utf8_lossy(&out.stdout)))
+            });
+            let (signed_in, detail) = answer.unwrap_or_default();
+            Account { name, path: exe.map(|p| p.to_string_lossy().into_owned()), signed_in, detail }
+        };
+        std::thread::scope(|s| AGENTS.map(|(name, args)| s.spawn(move || ask(name, args))).into_iter().filter_map(|t| t.join().ok()).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 // ---- installing OpenCode ----
 
 const OPENCODE_API: &str = "https://api.github.com/repos/anomalyco/opencode/releases/latest";
@@ -265,6 +320,16 @@ mod tests {
         assert!(opencode_release(&answer(&url, &format!("sha256:{sha}")), "b.zip").is_err());
         assert!(opencode_release(&answer(&url, "").as_slice(), "a.zip").is_err(), "no checksum, no install");
         assert!(opencode_release(&answer("https://evil.example/a.zip", &format!("sha256:{sha}")), "a.zip").is_err());
+    }
+
+    #[test]
+    fn says_who_is_signed_in() {
+        assert_eq!(signed_in("claude", true, r#"{"loggedIn": true, "email": "a@b.org", "subscriptionType": "max"}"#), (Some(true), "a@b.org · max".into()));
+        assert_eq!(signed_in("claude", false, r#"{"loggedIn": false}"#), (Some(false), String::new()));
+        assert_eq!(signed_in("claude", false, "unknown command"), (None, String::new()));
+        assert_eq!(signed_in("codex", false, ""), (Some(false), String::new()));
+        assert_eq!(signed_in("opencode", true, "OpenCode  Personal      stored\nAnthropic  Key   stored\n"), (Some(true), "OpenCode, Anthropic".into()));
+        assert_eq!(signed_in("opencode", true, "\n"), (None, String::new()));
     }
 
     #[test]

@@ -3,6 +3,12 @@ use crate::*;
 
 pub(crate) const OVERLEAF_SESSION: &str = "overleaf-session"; // key in tokens.toml: the www.overleaf.com Cookie header
 
+/// Whether a sign-in is saved here. It can have run out: only Overleaf knows.
+#[tauri::command]
+pub(crate) fn overleaf_saved() -> bool {
+    token_for(OVERLEAF_SESSION).is_some()
+}
+
 /// Opens overleaf.com in a window of its own (no access to the app's commands). Once the user is
 /// signed in and the project list loads, the site's cookies are saved as `OVERLEAF_SESSION`, the
 /// window closes and "overleaf-connected" is emitted. Already signed in: it closes right away.

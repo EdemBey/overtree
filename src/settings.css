@@ -1,0 +1,15 @@
+/* The Settings window; the frame and the rows are the Plugins window's (plugins.css). */
+.st-accounts, .st-usage, .st-tables { display: grid; gap: var(--s2); min-width: 0; }
+.st-accounts[hidden], .st-usage[hidden] { display: none; }
+.st-ai { padding: 0; overflow: visible; }
+.settings p { margin: 0; }
+.settings .pl-top { align-items: center; }
+.settings .pl-top button { flex: none; height: 24px; font-size: 12px; }
+.settings .pl-desc { font-size: 12px; -webkit-user-select: text; user-select: text; }
+.settings form { margin-top: var(--s1); }
+.settings form input { flex: 1; min-width: 0; }
+.st-on { color: var(--ok); }
+.st-tables table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.st-tables th { color: var(--muted); font-size: 12px; font-weight: 600; }
+.st-tables th, .st-tables td { padding: 4px var(--s2); border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.st-tables th:first-child, .st-tables td:first-child { width: 100%; padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }

@@ -168,7 +168,7 @@ Where to get one:
 
 **Your Overleaf account** (optional), for the parts the git bridge doesn't carry: who wrote each change, and Overleaf's history versions in Compare. Press *Connect Overleaf* above the project list. Overleaf's own sign-in page opens in a window of the app; sign in as you do in the browser (password, Google, or your institution). The window closes by itself once your project list loads, and the button reads *✓ Overleaf connected*. Only Overleaf's cookies are kept, never your password.
 
-To sign out of Overleaf or forget a saved git token, use the ⋯ menu on the home screen. A forgotten token stays valid on the server until you revoke it there.
+To sign out of Overleaf, or to replace or forget a saved git token, open *Settings* (⌘, or the ⋯ menu on the home screen). A forgotten token stays valid on the server until you revoke it there.
 
 ## Develop
 

@@ -1406,19 +1406,20 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     };
     let about = PredefinedMenuItem::about(h, Some("&About overtree"), Some(about))?;
     let update = item("update", "Check for &Updates…", None)?;
+    let settings = item("settings", "&Settings…", Some("CmdOrCtrl+,"))?;
     #[cfg(target_os = "macos")]
     {
         let menu = Menu::default(h)?;
         if let Some(tauri::menu::MenuItemKind::Submenu(own)) = menu.items()?.into_iter().next() {
             own.remove_at(0)?; // Tauri's About, which says only the name and the version
-            own.insert_items(&[&about, &update], 0)?;
+            own.insert_items(&[&about, &update, &PredefinedMenuItem::separator(h)?, &settings], 0)?;
         }
         menu.insert(&tools, 4)?; // after overtree, File, Edit, View: before Window
         h.set_menu(menu)?;
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let file = Submenu::with_items(h, "&File", true, &[&item("close", "&Close", None)?])?;
+        let file = Submenu::with_items(h, "&File", true, &[&settings, &item("close", "&Close", None)?])?;
         let help = Submenu::with_items(h, "&Help", true, &[&update, &about])?;
         if let Some(w) = h.get_webview_window("main") {
             w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
@@ -1508,6 +1509,8 @@ pub fn run() {
             overleaf_versions,
             overleaf_version_commit,
             programs::edit_snapshot,
+            programs::agent_accounts,
+            overleaf_saved,
             backlog::backlog_read,
             backlog::backlog_write,
             backlog::backlog_history,

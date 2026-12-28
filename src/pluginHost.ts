@@ -154,8 +154,8 @@ async function serve(L: Live, d: unknown) {
 window.addEventListener("message", (e) => {
   const L = [...live.values()].find((l) => l.frame.contentWindow === e.source);
   const d = e.data as { ot?: string; code?: string } | null;
-  // the app's two shortcuts pressed in the pane, and no other key: a plugin could send these as well
-  if (L && d?.ot === "key" && (d.code === "KeyB" || d.code === "KeyX")) window.dispatchEvent(new KeyboardEvent("keydown", { code: d.code, ctrlKey: true, shiftKey: true }));
+  // the app's three shortcuts pressed in the pane, and no other key: a plugin could send these as well
+  if (L && d?.ot === "key" && ["KeyB", "KeyX", "Comma"].includes(d.code!)) window.dispatchEvent(new KeyboardEvent("keydown", { code: d.code, key: d.code === "Comma" ? "," : "", ctrlKey: true, shiftKey: d.code !== "Comma" }));
   if (!L || L.port || d?.ot !== "ready") return;
   const ch = new MessageChannel();
   L.port = ch.port1;
