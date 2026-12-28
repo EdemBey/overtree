@@ -71,6 +71,7 @@
   kbd { padding: 1px 6px; border-radius: 6px; background: var(--surface-3); font: 13px/1.5 system-ui, sans-serif; white-space: nowrap; }
   .shot img { display: block; width: 100%; height: auto; border: 1px solid var(--outline-variant); border-radius: 16px; }
   :root[data-theme="dark"] .shot-light, :root:not([data-theme="dark"]) .shot-dark { display: none !important; }
+  td pre { margin: 8px 0; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .ex { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: center; margin: 16px 0; }
   .ex pre { margin: 0; }
   .ex img { max-width: 100%; height: auto; justify-self: center; padding: 8px; border-radius: 16px; background: #fff; } /* white: made for paper */
@@ -100,6 +101,7 @@
 
 <div class="page">
   <nav class="toc" aria-label="On this page">
+    <a href="#install">Install</a>
     <a href="#start">First steps</a>
     <a href="#accounts">Accounts and tokens</a>
     <a href="#projects">Projects</a>
@@ -126,10 +128,39 @@
   <h1>Documentation</h1>
   <p class="lead">Everything OverTree does, and how to do it. Shortcuts are written for a Mac; on Windows and Linux press Ctrl for ⌘, Alt for ⌥ and Shift for ⇧. All of them are in <a href="#keys">one table</a>.</p>
 
+  <h2 id="install">Install</h2>
+  <p>Take a file, or use one command in a terminal. Both give the newest version. The <a href="./#download">download page</a> picks the right file for your system, and <a href="https://github.com/EdemBey/overtree/releases/latest">the release</a> has all of them.</p>
+
+  <h3 id="install-mac">macOS</h3>
+  <table>
+    <tr><td>File</td><td><code>.dmg</code>, one for Apple silicon (<code>aarch64</code>) and one for Intel (<code>x64</code>). Open it and drag OverTree to Applications. The first time, macOS refuses to open it: go to System Settings → Privacy &amp; Security → <b>Open Anyway</b>.</td></tr>
+    <tr><td>Terminal</td><td>Picks the right build and puts it in Applications. macOS then opens it without asking.<pre>curl -fsSL https://edembey.github.io/overtree/install.sh | sh</pre></td></tr>
+    <tr><td>Homebrew</td><td>The first start needs <b>Open Anyway</b>, as with the file.<pre>brew install --cask edembey/overtree/overtree</pre></td></tr>
+    <tr><td>TeX</td><td><a href="https://www.tug.org/mactex/">MacTeX</a>, and git.</td></tr>
+  </table>
+
+  <h3 id="install-windows">Windows</h3>
+  <table>
+    <tr><td>File</td><td><code>.exe</code> installs for your user, without an administrator. <code>.msi</code> installs for the whole computer. If Windows warns about an unknown publisher: <b>More info</b>, then <b>Run anyway</b>. It needs Windows 10 or later, x86-64.</td></tr>
+    <tr><td>PowerShell</td><td>Downloads the <code>.exe</code> and runs it.<pre>irm https://edembey.github.io/overtree/install.ps1 | iex</pre></td></tr>
+    <tr><td>TeX</td><td><a href="https://tug.org/texlive/windows.html">TeX Live</a>, or <a href="https://miktex.org/">MiKTeX</a> with <a href="https://strawberryperl.com/">Perl</a>. And <a href="https://git-scm.com/download/win">git</a>.</td></tr>
+  </table>
+
+  <h3 id="install-linux">Linux</h3>
+  <table>
+    <tr><td>File</td><td>x86-64: <code>.deb</code> for Debian and Ubuntu, <code>.rpm</code> for Fedora and openSUSE, <code>.AppImage</code> for any other. Make the AppImage executable (<code>chmod +x</code>) and run it; it needs FUSE 2.</td></tr>
+    <tr><td>Terminal</td><td>Uses apt or dnf when there is one. Otherwise it puts the AppImage in <code>~/.local/bin</code>.<pre>curl -fsSL https://edembey.github.io/overtree/install.sh | sh</pre></td></tr>
+    <tr><td>Homebrew</td><td><pre>brew install --cask edembey/overtree/overtree</pre></td></tr>
+    <tr><td>Nix</td><td><pre>nix run github:EdemBey/overtree</pre></td></tr>
+    <tr><td>TeX, git</td><td>Debian, Ubuntu:<pre>sudo apt install git latexmk texlive-latex-extra texlive-xetex texlive-luatex</pre>Fedora:<pre>sudo dnf install git texlive-latexmk texlive-scheme-medium</pre>Arch:<pre>sudo pacman -S git texlive-latexextra texlive-binextra</pre></td></tr>
+  </table>
+
+  <h3 id="install-update">Update</h3>
+  <p>OverTree says when there is a newer version, and how to get it. It does not install it by itself: run the same command again or take the new file. With Homebrew: <code>brew upgrade --cask overtree</code>. Your projects and settings stay.</p>
+
   <h2 id="start">First steps</h2>
   <ol>
-    <li><b>Install OverTree</b> from the <a href="./#download">download page</a>.</li>
-    <li><b>Install what it works with:</b> git, and a TeX distribution that has <code>latexmk</code> and <code>synctex</code>. On macOS that is <a href="https://www.tug.org/mactex/">MacTeX</a>; on Windows <a href="https://tug.org/texlive/windows.html">TeX Live</a>, or <a href="https://miktex.org/">MiKTeX</a> with Perl; on Linux the TeX Live of your distribution. The <a href="https://github.com/EdemBey/overtree#requirements">README</a> has the exact commands.</li>
+    <li><b><a href="#install">Install OverTree</a></b> and the TeX it works with.</li>
     <li><b>Clone a project:</b> paste an Overleaf link (<code>overleaf.com/project/…</code>) or any git address at the top of the window, choose the folder beside it, and press <b>Clone</b>.</li>
     <li>If the server wants a <b>token</b>, OverTree asks for it. <b>Get a token</b> opens the page that makes one.</li>
     <li>Click the project, press <b>Compile</b> (<kbd>⌘↵</kbd>), and the PDF appears beside the source.</li>
@@ -431,7 +462,7 @@ The mean accuracy is \datastat{runs.csv}{accuracy}{mean}.</pre>
     <span>OverTree · built with Tauri</span>
     <nav>
       <a href="./">Home</a>
-      <a href="plugins.html">Writing a plugin</a>
+      <a href="docs.html">Docs</a>
       <a href="https://github.com/EdemBey/overtree/issues">Issues</a>
     </nav>
   </div>
