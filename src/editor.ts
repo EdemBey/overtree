@@ -1,7 +1,7 @@
 // The editor: opening a project, the files tree, saving, comments, completion, compiling, and the project-wide search.
 import { invoke } from "@tauri-apps/api/core";
 import { basicSetup } from "codemirror";
-import { Decoration, type DecorationSet, EditorView, keymap } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { StreamLanguage, syntaxHighlighting } from "@codemirror/language";
@@ -18,7 +18,7 @@ import { closeFinds, renderPdf } from "./pdf";
 import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf } from "./preview";
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
-import { vim, Vim } from "@replit/codemirror-vim";
+import { getCM, vim, Vim } from "@replit/codemirror-vim";
 
 // ---- editor + compile ----
 export let project: Project | null = null;
@@ -252,6 +252,7 @@ vimMode.onclick = () => {
   vimOn = !vimOn;
   localStorage.setItem("vim", vimOn ? "1" : "0");
   vimMode.setAttribute("aria-pressed", String(vimOn));
+  forgetJumps();
   view.dispatch({ effects: vimSlot.reconfigure(vimOn ? vim({ status: true }) : []) });
   view.focus();
 };
@@ -260,6 +261,35 @@ vimMode.onclick = () => {
 Vim.defineEx("write", "w", () => compile()); // compile on ':w' mirroring overleaf web editor behavior
 Vim.map("j", "gj", "normal"); // move by display line to move intuitively inside wrapped lines
 Vim.map("k", "gk", "normal");
+// the library finds a Russian letter's key by itself, but not punctuation: ю would delete and б would insert
+Vim.langmap("жэхъбюёЖЭХЪБЮЁ№;\\;'[]\\,.`:\"{}<>~#", true);
+
+// the library's c on whole lines (Vc, Vs, vC) takes the line break after them too, and joins the next line to what is
+// typed; its fullLine leaves the break. Getters: the library reads them when the key is pressed
+const visual = (kind: "visualLine" | "visualBlock") => !!getCM(view)?.state.vim?.[kind];
+for (const key of ["c", "s"]) Vim.mapCommand(key, "operator", "change", { get fullLine() { return visual("visualLine"); } }, { context: "visual" });
+Vim.mapCommand("C", "operator", "change", { linewise: true, get fullLine() { return !visual("visualBlock"); } }, { context: "visual" });
+
+/** Vim's jump list outlives the text it was made in, and a position past the end of the next text makes every jump
+ * key throw, and so be typed into the file. To be called before the text or the mode is replaced. */
+function forgetJumps() {
+  for (const m of Object.values(getCM(view)?.marks ?? {})) m.offset = 0; // not null: the first jump in the next text would not be recorded
+}
+
+/** Corrects what Vim records of brackets that close by themselves, for `.`, counts and macros to replay. The closing one,
+ * when typed, only steps over the one that is there: a one-item list writes over it. A pair put inside another
+ * is recorded without its place for the cursor: the second item is how far that is from the pair's end. */
+function recordBrackets(u: ViewUpdate) {
+  if (!u.docChanged || !getCM(u.view)?.state.vim?.insertMode) return;
+  const { changes } = Vim.getVimGlobalState_().macroModeState.lastInsertModeChanges;
+  const { head } = u.state.selection.main;
+  u.changes.iterChanges((fromA, toA, fromB, toB, text) => {
+    const [last, typed] = [changes.length - 1, text.toString()];
+    if (!typed || typed !== changes[last]) return;
+    if (typed === u.startState.sliceDoc(fromA, toA)) changes[last] = [typed];
+    else if (fromB < head && head < toB) changes[last] = [typed, toB - head];
+  }, true);
+}
 
 // ---- \ref{…} offers the project's labels, \cite{…} the keys of its .bib files ----
 export let index: Promise<{ labels: Completion[]; cites: Completion[] }> | null = null; // read when first asked for, dropped by every save
@@ -323,6 +353,7 @@ export function show(rel: string, text: string) {
   // a file with Windows line ends keeps them: the editor works in \n (so pasted text and line numbers stay right)
   // and the save puts \r\n back, instead of rewriting every line of the file
   crlf = text.includes("\r\n") && !/(^|[^\r])\n/.test(text);
+  forgetJumps();
   view.setState(
     EditorState.create({
       doc: text,
@@ -341,6 +372,7 @@ export function show(rel: string, text: string) {
         EditorView.lineWrapping,
         // the system's spell check underlines typos (right-click for suggestions); autocorrect stays off, it would rewrite LaTeX
         EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
+        EditorView.updateListener.of(recordBrackets),
         EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved())),
       ],
     }),
