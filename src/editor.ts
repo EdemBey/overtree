@@ -625,7 +625,7 @@ export function show(rel: string, text: string) {
         EditorView.lineWrapping,
         // the system's spell check underlines typos (right-click for suggestions); autocorrect stays off, it would rewrite LaTeX
         EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
-        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && wroteData(u), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved())),
+        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && wroteData(u), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved(u.transactions.some((t) => t.isUserEvent("select.pdf"))))),
       ],
     }),
   );
@@ -637,6 +637,13 @@ export function jump(line?: number, col = 0, len = 0) {
   const l = view.state.doc.line(line);
   const pos = Math.min(l.from + col, l.to);
   view.dispatch({ selection: { anchor: pos, head: Math.min(pos + len, l.to) }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+}
+
+/** Selects a stretch of the open file and shows it. `fromPdf`: it is what the reader is selecting in the PDF, where the
+ * selection and the focus stay, and which needs no mark of it. */
+export function selectPassage(from: number, to: number, fromPdf: boolean) {
+  if (fromPdf) view.contentDOM.blur(); // an editor with the focus would take the page's selection to itself
+  view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }), userEvent: fromPdf ? "select.pdf" : "select" });
 }
 
 export async function openFile(rel: string, line?: number, col?: number, len?: number, reveal = true) {
