@@ -85,6 +85,9 @@
           <button id="restorebtn" title="Make your files the old version, in your working copy only. What is there now is kept in history, and nothing is published until you Sync.">Restore this version</button>
         </div>
         <div class="group end">
+          <span id="scope" class="switch edit-only" role="group" aria-label="What Compile builds">
+            <button id="wholebtn" aria-pressed="true" title="Compile builds and shows the whole document">Whole document</button><button id="partbtn" aria-pressed="false"></button>
+          </span>
           <button id="compile" class="primary spin edit-only" title="One quick TeX pass. References and the table of contents may lag one build behind.">Compile <kbd>⌘↵</kbd></button>
           <button id="fullbuild" class="spin edit-only" title="Full build with latexmk: reruns TeX and BibTeX until references settle">Full <kbd>⇧⌘↵</kbd></button>
           <button id="runcmp" class="primary spin cmp-only" title="Compare the two versions again. An Overleaf version is fetched only when you press this.">Compare <kbd>⌘↵</kbd></button>
@@ -136,8 +139,6 @@
         <div class="pane" id="pdfpane">
           <h3 class="panehead">
             <span class="ptitle" id="pdftitle">PDF</span><i class="sp"></i>
-            <button id="partbtn" class="quiet" title="Build and show only the file open in the editor, with the project's preamble. References take their numbers from the last build of the whole document; chapters and pages count from 1 here." hidden>This file only</button>
-            <button id="wholebtn" class="quiet" title="Show the whole document again" hidden>Whole document</button>
             <span id="agentmarks" hidden><button id="agentnext" class="quiet" title="What the text says differently since the agent started is marked green (rest the pointer on a bar to see what was there). Click: go to the next edit."></button><button id="agentup" class="quiet step" aria-label="Previous edit" title="Previous edit">↑</button><button id="agentdown" class="quiet step" aria-label="Next edit" title="Next edit">↓</button><button id="agentseen" class="x" aria-label="Hide the marks" title="Hide the marks. The edits stay.">×</button></span>
             <button id="hlmenu" class="quiet" aria-pressed="false" title="Your highlights and notes in this project">Highlights <b id="hlcount" hidden></b></button>
           </h3>
