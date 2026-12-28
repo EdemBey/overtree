@@ -172,23 +172,26 @@ pub(crate) fn overleaf_curl(url: &str, cookie: &str, to: Option<&Path>) -> Resul
     if let Some(f) = to {
         c.arg("-o").arg(f);
     }
+    curl_with(c, &format!("url = \"{url}\"\nheader = \"Cookie: {cookie}\"\nheader = \"Accept: application/json\"\n")).map_err(|err| {
+        // only 401 (or a login page, see the parsers) means signed out; a 403 is one project we may not read
+        if is_http_401(&err) { "OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into() } else { format!("Overleaf: {err}") }
+    })
+}
+
+/// Runs `c`, a curl that reads its config from stdin (`-K -`), with `cfg` as that config: secrets stay off the
+/// command line. Gives the body, or curl's own message.
+pub(crate) fn curl_with(mut c: Command, cfg: &str) -> Result<String, String> {
     let mut child = c
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot run curl: {e}"))?;
-    let cfg = format!("url = \"{url}\"\nheader = \"Cookie: {cookie}\"\nheader = \"Accept: application/json\"\n");
     std::io::Write::write_all(child.stdin.as_mut().unwrap(), cfg.as_bytes()).map_err(|e| e.to_string())?;
     drop(child.stdin.take());
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        // only 401 (or a login page, see the parsers) means signed out; a 403 is one project we may not read
-        if is_http_401(&err) {
-            return Err("OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into());
-        }
-        return Err(format!("Overleaf: {err}"));
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }

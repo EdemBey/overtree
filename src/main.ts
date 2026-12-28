@@ -10,6 +10,7 @@ import "./pdf";
 import "./preview";
 import "./sync";
 import "./layout";
+import "./zotero";
 import { checkUpdate } from "./account";
 import { openBacklog } from "./backlog";
 import { openPlugins } from "./plugins";

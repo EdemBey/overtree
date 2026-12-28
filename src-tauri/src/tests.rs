@@ -27,6 +27,25 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[test]
+fn zotero_key_is_no_git_token_and_files_stay_in_its_storage() {
+    assert!(!is_git_host(ZOTERO) && !is_git_host(OVERLEAF_SESSION) && is_git_host("github.com"));
+    let d = scratch("zotero");
+    fs::create_dir_all(d.join("AB12")).unwrap();
+    fs::write(d.join("AB12/a.pdf"), "x").unwrap();
+    fs::write(d.join("out.pdf"), "x").unwrap();
+    let at = |f: &str| zotero_file(&d, &serde_json::json!({ "key": "AB12", "filename": f }));
+    assert_eq!(at("a.pdf"), Some(d.join("AB12").join("a.pdf")));
+    assert_eq!(at("../out.pdf"), None);
+    assert_eq!(at("gone.pdf"), None);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn json_goes_to_curl_quoted_and_in_ascii() {
+    assert_eq!(curl_json(&serde_json::json!({ "t": "a\"b\nй😀" })), r#""{\"t\":\"a\\\"b\\n\\u0439\\ud83d\\ude00\"}""#);
+}
+
+#[test]
 fn token_pages_are_fixed() {
     assert_eq!(token_page("git.overleaf.com"), "https://www.overleaf.com/user/settings");
     assert_eq!(token_page("github.com"), "https://github.com/settings/personal-access-tokens/new");

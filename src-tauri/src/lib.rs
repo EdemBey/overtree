@@ -14,10 +14,11 @@ mod programs;
 mod sync;
 mod synctex;
 mod tex;
+mod zotero;
 #[cfg(test)]
 mod tests;
 
-use {overleaf::*, sync::*, synctex::*, tex::*};
+use {overleaf::*, sync::*, synctex::*, tex::*, zotero::*};
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Project {
@@ -373,16 +374,21 @@ fn drop_tokens(path: &Path, pick: impl Fn(&str) -> bool) -> Result<usize, String
     Ok(gone)
 }
 
-/// The hosts that have a saved git token (names only, never a value). The Overleaf web session is not one.
+/// Whether `k` in the tokens file names a git host: the Overleaf web session and the Zotero key do not.
+fn is_git_host(k: &str) -> bool {
+    k != OVERLEAF_SESSION && k != ZOTERO
+}
+
+/// The hosts that have a saved git token (names only, never a value).
 #[tauri::command]
 fn git_token_hosts() -> Vec<String> {
-    load_tokens().into_keys().filter(|k| k != OVERLEAF_SESSION).collect()
+    load_tokens().into_keys().filter(|k| is_git_host(k)).collect()
 }
 
 /// Forgets the git token of `host`, or of every host when it is None; the next Sync or Fetch asks again.
 #[tauri::command]
 fn forget_git_tokens(host: Option<String>) -> Result<usize, String> {
-    drop_tokens(&tokens_path()?, |k| k != OVERLEAF_SESSION && host.as_deref().is_none_or(|h| h == k))
+    drop_tokens(&tokens_path()?, |k| is_git_host(k) && host.as_deref().is_none_or(|h| h == k))
 }
 
 /// Clones `url` into `parent/<repo name>`. Errors with `AUTH_REQUIRED:<host>` when the
@@ -933,6 +939,10 @@ fn save_text(path: PathBuf, rel: String, content: String, base: Option<String>) 
         return Err(format!("CHANGED_ON_DISK: {rel} was changed by another program"));
     }
     git_exclude(&path, &format!("*{TMP_SUFFIX}")); // before the first save can leave one behind
+    if rel.starts_with(".overtree/") {
+        fs::create_dir_all(path.join(".overtree")).map_err(|e| e.to_string())?;
+        git_exclude(&path, "/.overtree/");
+    }
     save_atomic(&file, &content)
 }
 
@@ -1147,6 +1157,7 @@ fn token_page(host: &str) -> &'static str {
         "www.overleaf.com" | "git.overleaf.com" | "overleaf.com" => "https://www.overleaf.com/user/settings",
         "github.com" => "https://github.com/settings/personal-access-tokens/new",
         "gitlab.com" => "https://gitlab.com/-/user_settings/personal_access_tokens",
+        ZOTERO => "https://www.zotero.org/settings/keys/new",
         _ => "https://github.com/EdemBey/overtree#signing-in",
     }
 }
@@ -1530,6 +1541,11 @@ pub fn run() {
             menu_project,
             overleaf_versions,
             overleaf_version_commit,
+            zotero_connected,
+            zotero_disconnect,
+            zotero_get,
+            zotero_write,
+            doi_lookup,
             programs::edit_snapshot,
             programs::agent_accounts,
             programs::agent_limits,
