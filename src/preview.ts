@@ -4,6 +4,7 @@ import { lines, locate, safeColor, words } from "./find";
 import { bareWord, chooseSource, dropNotes, pickInLine, printedParts, rankSources, sourceText } from "./source";
 import type { Box } from "./compare";
 import type { Highlight, Note, Project, Rect } from "./types";
+import { keys } from "./keys";
 import { $, el, fail, status } from "./util";
 import { addComment, file, flash, jump, openFile, pdfRun, project, texFiles, view } from "./editor";
 import { at, glyph, pageTexts, pdfDocs, refitPdfs } from "./pdf";
@@ -398,7 +399,7 @@ export function renderMenu() {
           li.onclick = () => goTo(x);
           return li;
         })
-      : [el("li", "none", all.length ? "Nothing of this kind." : "Nothing yet. Select text in the PDF, then choose Highlight (⇧⌘H) or Note.")]),
+      : [el("li", "none", all.length ? "Nothing of this kind." : keys("Nothing yet. Select text in the PDF, then choose Highlight (⇧⌘H) or Note."))]),
   );
 }
 

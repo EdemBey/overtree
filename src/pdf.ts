@@ -4,6 +4,7 @@ import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { foldQuery, indexPage, search, type Hit as PdfHit, type PageText } from "./find";
 import type { Box } from "./compare";
+import { keys } from "./keys";
 import { $, el, status } from "./util";
 import { openSearch, project } from "./editor";
 import { highlightSelection, pdfSelection } from "./preview";
@@ -254,7 +255,7 @@ function openFind(col: HTMLElement) {
       return b;
     };
     const [wrap, bar] = [el("div", "pfindwrap"), el("div", "pfind")];
-    bar.append(input, count, btn("↑", "Previous match (⇧↵)", () => stepFind(col, -1)), btn("↓", "Next match (↵)", () => stepFind(col, 1)), btn("×", "Close (Esc)", () => closeFind(col)));
+    bar.append(input, count, btn("↑", keys("Previous match (⇧↵)"), () => stepFind(col, -1)), btn("↓", keys("Next match (↵)"), () => stepFind(col, 1)), btn("×", "Close (Esc)", () => closeFind(col)));
     wrap.append(bar);
     const mine: Find = { wrap, input, count, hits: [], capped: false, cur: -1, lit: -1, els: [], run: 0, timer: 0 };
     finds.set(col, (f = mine));

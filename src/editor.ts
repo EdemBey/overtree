@@ -510,7 +510,7 @@ export async function compile(full = false, after = "") {
     say(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
   } catch (e) {
     const err = String(e);
-    say(err.startsWith("cannot run") ? `${err} — is TeX (MacTeX) installed?` : err, true);
+    say(err.startsWith("cannot run") ? `${err} — is TeX installed (MacTeX, TeX Live or MiKTeX)?` : err, true);
   } finally {
     btns.forEach((x) => (x.disabled = false));
   }

@@ -344,7 +344,7 @@ async function start() {
       <p id="work" hidden></p>
       <div id="picks" role="listbox" aria-label="Skills and files" hidden></div>
       <div id="box">
-        <textarea id="msg" rows="2" placeholder="What should be done? / for skills, @ for files" aria-controls="picks" aria-autocomplete="list" aria-label="Message to the agent" title="Enter sends, ⇧Enter starts a line"></textarea>
+        <textarea id="msg" rows="2" placeholder="What should be done? / for skills, @ for files" aria-controls="picks" aria-autocomplete="list" aria-label="Message to the agent" title="Enter sends, Shift+Enter starts a line"></textarea>
         <div id="bar">
           <select id="mode" aria-label="What the agent may do" title="Plan: it reads the project and says what it would do, and cannot change a file. Build: it edits the files."><option value="build">Build</option><option value="plan">Plan</option></select>
           <button id="choice" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="options"></button>
