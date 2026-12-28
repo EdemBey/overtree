@@ -199,7 +199,7 @@ pub(crate) async fn tex_run(project: PathBuf, src: PathBuf, outdir: PathBuf, sin
     let log = String::from_utf8_lossy(&fs::read(outdir.join(format!("{stem}.log"))).unwrap_or_default()).into_owned(); // pdfLaTeX can cut a letter in two
     let errors = parse_log(&log);
     let pdf = outdir.join(format!("{stem}.pdf"));
-    let mut pdf = pdf.exists().then_some(pdf);
+    let mut pdf = whole_pdf(&pdf).then_some(pdf);
     if let (Some(p), Some(k), true) = (&pdf, &keep, out.status.success() || keep_failed) {
         fs::copy(p, k).map_err(|e| e.to_string())?;
         let _ = fs::copy(outdir.join(format!("{stem}.synctex.gz")), synctex_for(k));
@@ -214,6 +214,20 @@ pub(crate) async fn tex_run(project: PathBuf, src: PathBuf, outdir: PathBuf, sin
         all.lines().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")
     };
     Ok(Build { pdf, errors, cached: false, log: tail, quick: false })
+}
+
+/// Whether TeX finished the file: a run that stops, or prints no page, leaves an empty or a cut one.
+pub(crate) fn whole_pdf(pdf: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let end = || -> std::io::Result<Vec<u8>> {
+        let mut f = fs::File::open(pdf)?;
+        let from = f.metadata()?.len().saturating_sub(1024);
+        f.seek(SeekFrom::Start(from))?;
+        let mut b = vec![];
+        f.read_to_end(&mut b)?;
+        Ok(b)
+    };
+    end().is_ok_and(|b| b.windows(5).any(|w| w == b"%%EOF"))
 }
 
 /// Where a commit's PDF is kept: `<project>/builds/<date> <sha7> <author> · <main file> · <engine>.pdf`,
@@ -352,7 +366,7 @@ pub(crate) async fn compile_pages(path: PathBuf, main: String, engine: String, p
     // after the page is out, `\enddocument`: packages write what their pages need there (TikZ its transparency)
     let stop = format!(r"\newcount\otlast\otlast={pages} \def\otstop{{\global\otlast=\maxdimen\enddocument}}\AddToHook{{begindocument/end}}{{\output\expandafter{{\the\output\ifnum\ReadonlyShipoutCounter<\otlast\else\aftergroup\otstop\fi}}}}");
     tex_run(path, src, live, Some((program, stop + &first)), "", None, false).await?;
-    Ok(Some(pdf).filter(|p| p.exists()))
+    Ok(Some(pdf).filter(|p| whole_pdf(p)))
 }
 
 /// `file` as TeX running in `main`'s folder names it; both are from the project root.
@@ -399,6 +413,10 @@ pub(crate) async fn compile_part(path: PathBuf, main: String, engine: String, pa
         let only = format!(r"\AddToHook{{begindocument/end}}{{\input{{{}}}\enddocument}}", beside_main(&part, &main));
         tex_run(path, src, out, Some((program, only + &first)), flag, None, false).await?
     };
+    // without an error the log is empty, unless LuaTeX takes the lack of pages for one
+    if b.pdf.is_none() && b.errors.is_empty() && (b.log.is_empty() || b.log.to_lowercase().contains("no pages of output")) {
+        return Err(format!("{part} prints nothing by itself, it may only define commands: show the file that uses them"));
+    }
     under_main(&mut b.errors, root);
     Ok(b)
 }
@@ -425,7 +443,7 @@ pub(crate) async fn compile(path: PathBuf, main: String, engine: String, fast: b
     let stamp = cache.join("build").join(format!("{stem}.inputs.json"));
     let last = fs::read_to_string(&stamp).ok().and_then(|s| serde_json::from_str::<(String, Build)>(&s).ok());
     if let Some((f, mut b)) = last {
-        if f == fp && (fast || !b.quick) && b.pdf.as_deref().is_some_and(Path::exists) {
+        if f == fp && (fast || !b.quick) && b.pdf.as_deref().is_some_and(whole_pdf) {
             b.cached = true;
             return Ok(b);
         }

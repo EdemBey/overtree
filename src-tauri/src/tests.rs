@@ -335,8 +335,22 @@ fn one_file_alone() {
         assert_eq!(fs::read_to_string(d.join(".cache/build/main.aux")).unwrap(), aux);
         fs::write(d.join("doc/tab/one.tex"), "\\mine\n\\nosuch\n").unwrap();
         assert_eq!(part("doc/tab/one.tex").errors.first().map(|e| (e.file.as_str(), e.line)), Some(("doc/tab/one.tex", 2)), "{engine}");
+        fs::write(d.join("doc/tab/macro.tex"), "\\newcommand\\later[1]{\\ifnum#1=1 One\\fi}\n").unwrap();
+        let nothing = tauri::async_runtime::block_on(compile_part(d.clone(), "doc/main.tex".into(), engine.into(), "doc/tab/macro.tex".into()));
+        assert!(nothing.is_err_and(|e| e.contains("macro.tex prints nothing by itself")), "{engine}");
         let own = part("alone.tex");
         assert!(own.errors.is_empty() && own.pdf.is_some_and(|p| p.ends_with("alone.pdf")), "{engine}: {}", own.log);
+    }
+}
+
+#[test]
+fn a_pdf_that_was_cut_is_none() {
+    let d = Tmp::new("cut-pdf");
+    let f = d.0.join("a.pdf");
+    assert!(!whole_pdf(&f));
+    for (text, whole) in [("", false), ("%PDF-1.5\n1 0 obj", false), ("%PDF-1.5\ntrailer\n%%EOF\n", true)] {
+        fs::write(&f, text).unwrap();
+        assert_eq!(whole_pdf(&f), whole, "{text}");
     }
 }
 
