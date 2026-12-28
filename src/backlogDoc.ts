@@ -55,6 +55,8 @@ export type DocChange = {
   from?: SectionKey;
   /** For changed: the text before. */
   before?: string;
+  /** For changed, if a to-do was ticked (true) or its tick taken back (false). */
+  done?: boolean;
 };
 
 export const RULES =
@@ -391,6 +393,14 @@ function flatten(doc: Doc): Flat[] {
 
 const contentKey = (it: Item) => JSON.stringify([it.text, !!it.done, it.why ?? "", it.now ?? "", it.date ?? ""]);
 
+const edited = (section: SectionKey, o: Item, n: Item): DocChange => ({
+  kind: "changed",
+  section,
+  text: n.text,
+  before: o.text,
+  ...(!!o.done !== !!n.done && { done: !!n.done }),
+});
+
 /**
  * Items added, removed, edited, checked off or moved between two texts (or Docs). Items are matched by
  * content, not by id, because the file may have been edited by hand or by an agent in between.
@@ -441,7 +451,7 @@ export function diff(oldDoc: Doc | string, newDoc: Doc | string): DocChange[] {
       const n = newRefs[j];
       o.used = true;
       n.used = true;
-      entries[j] = { kind: "changed", section: key, text: n.item.text, before: o.item.text };
+      entries[j] = edited(key, o.item, n.item);
     }
     const olds = oldRefs.filter((o) => !o.used && o.section === key);
     const news = newRefs.map((n, j) => ({ n, j })).filter((x) => !x.n.used && x.n.section === key);
@@ -450,7 +460,7 @@ export function diff(oldDoc: Doc | string, newDoc: Doc | string): DocChange[] {
       const { n, j } = news[k];
       o.used = true;
       n.used = true;
-      entries[j] = { kind: "changed", section: key, text: n.item.text, before: o.item.text };
+      entries[j] = edited(key, o.item, n.item);
     }
   }
   for (let j = 0; j < newRefs.length; j++) {

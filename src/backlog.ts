@@ -130,6 +130,8 @@ function today(): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 const nowSec = () => Math.floor(Date.now() / 1000);
+/** What happened to a to-do's tick. */
+const tickText = (c: DocChange) => (c.done === undefined ? "" : c.done ? "✓ marked done" : "↺ marked not done");
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 
 function icon(name: keyof typeof ICON_PATHS, cls = "bl-ico"): SVGSVGElement {
@@ -282,6 +284,7 @@ function parseHistory(raw: unknown): HistoryEntry[] {
       const ch: DocChange = { kind: d.kind as DocChange["kind"], section: d.section as SectionKey, text: d.text };
       if (typeof d.from === "string" && keys.has(d.from)) ch.from = d.from as SectionKey;
       if (typeof d.before === "string") ch.before = d.before;
+      if (typeof d.done === "boolean") ch.done = d.done;
       changes.push(ch);
     }
     if (changes.length) out.push({ time: typeof r.time === "number" ? r.time : 0, who, changes });
@@ -941,7 +944,7 @@ function renderHistory(host: HTMLElement) {
   }
   const q = fold(v.query);
   const changeMatches = (c: DocChange) =>
-    !q || fold([c.kind, c.text, c.before ?? "", c.from ?? "", c.section, SHORT_TITLE[c.section], SHORT_TITLE[c.from ?? c.section]].join(" ")).includes(q);
+    !q || fold([c.kind, tickText(c), c.text, c.before ?? "", c.from ?? "", c.section, SHORT_TITLE[c.section], SHORT_TITLE[c.from ?? c.section]].join(" ")).includes(q);
   const entries = v.history
     .map((e, i) => ({ e, i }))
     .sort((a, b) => b.e.time - a.e.time || b.i - a.i) // newest first; later lines win ties within one second
@@ -1012,13 +1015,15 @@ function renderHistory(host: HTMLElement) {
           const sec = el("span", "bh-sec", SHORT_TITLE[c.section]);
           const before = c.before ?? "";
           if (before === c.text) {
-            li.append(sec, el("span", "bh-text", c.text), el("span", "bh-tag", c.section === "todo" ? "checkbox toggled" : "changed"));
+            li.append(sec, el("span", "bh-text", c.text));
+            if (c.done === undefined) li.append(el("span", "bh-tag", "changed"));
           } else {
             const old = el("span", "bh-old", before);
             const arrow = el("span", "bh-arrow", "→");
             const nu = el("span", "bh-new", c.text);
             li.append(sec, old, arrow, nu);
           }
+          if (c.done !== undefined) li.append(el("span", `bh-tag${c.done ? " done" : " undone"}`, tickText(c)));
         } else if (c.kind === "removed") {
           const sec = el("span", "bh-sec", SHORT_TITLE[c.section]);
           li.append(sec, el("span", "bh-sign", "−"), el("span", "bh-old", c.text));

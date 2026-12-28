@@ -195,7 +195,10 @@ test("diff sees drop and outdate as moves, a checkbox as a change, and nothing f
     { kind: "moved", section: "outdated", from: "todo", text: "Task" },
   ]);
   const toggled = toggleDone(doc, items(doc, "todo")[0].id);
-  assert.deepEqual(diff(doc, toggled), [{ kind: "changed", section: "todo", text: "Task", before: "Task" }]);
+  const id = items(toggled, "todo")[0].id;
+  assert.deepEqual(diff(doc, toggled), [{ kind: "changed", section: "todo", text: "Task", before: "Task", done: true }]);
+  assert.deepEqual(diff(toggled, toggleDone(toggled, id)), [{ kind: "changed", section: "todo", text: "Task", before: "Task", done: false }]);
+  assert.deepEqual(diff(doc, editItem(toggled, id, "Task 2")), [{ kind: "changed", section: "todo", text: "Task 2", before: "Task", done: true }]);
   assert.deepEqual(diff(doc, parse(print(doc))), []);
   assert.deepEqual(diff("", ""), []);
   assert.deepEqual(diff("", print(add(emptyDoc(), "goals", "First"))), [{ kind: "added", section: "goals", text: "First" }]);

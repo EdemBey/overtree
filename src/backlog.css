@@ -678,6 +678,15 @@
   font-size: 11px;
   font-style: italic;
 }
+.bh-tag.done,
+.bh-tag.undone {
+  color: var(--ok);
+  font-style: normal;
+  font-weight: 600;
+}
+.bh-tag.undone {
+  color: var(--fg);
+}
 
 /* ---- the little ask box for a reason or a replacement ---- */
 .bl-ask {
