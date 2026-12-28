@@ -922,7 +922,8 @@ async fn doi_lookup(doi: String) -> Result<serde_json::Value, String> {
 #[tauri::command]
 async fn zotero_get(path: String, query: Option<BTreeMap<String, String>>) -> Result<serde_json::Value, String> {
     let asked = query.map(|q| url::form_urlencoded::Serializer::new(String::new()).extend_pairs(q).finish());
-    let include = if path.ends_with("/items") { "&include=bibtex,data" } else { "" };
+    // highlights in PDFs and notes are items too, and a tagged highlight even has a BibTeX entry, an empty one. The "-" is for both
+    let include = if path.ends_with("/items") { "&include=bibtex,data&itemType=-annotation%20%7C%7C%20note" } else { "" };
     let mut all = vec![];
     loop {
         let page = format!("limit=100&start={}{include}", all.len());
