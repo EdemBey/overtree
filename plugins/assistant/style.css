@@ -41,3 +41,8 @@ body { display: flex; flex-direction: column; }
 .row { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s2) 0 var(--s3); }
 #none p, #hint { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #hint:empty { display: none; }
+#begin { margin-top: 0; }
+#picks { position: absolute; right: var(--s3); bottom: calc(100% - var(--s2) + 4px); left: var(--s3); max-height: min(280px, calc(100vh - 130px)); padding: var(--s1); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 6px 24px #0000002e; }
+.pick { padding: 4px var(--s2); border-radius: var(--radius); color: var(--muted); font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.pick b { margin-right: var(--s2); color: var(--fg); font-weight: 600; }
+.pick[aria-selected="true"], .pick:hover { background: var(--tint); }

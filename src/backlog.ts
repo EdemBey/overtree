@@ -19,6 +19,7 @@ import {
   print,
   removeItem,
   SECTIONS,
+  templateText,
   toggleDone,
   type Doc,
   type DocChange,
@@ -1184,6 +1185,12 @@ function onKeyDown(e: KeyboardEvent) {
       first.focus();
     }
   }
+}
+
+/** Gives `p` an empty backlog if it has none, for an agent to fill. */
+export async function startBacklog(p: Project) {
+  const r = await invoke<BacklogRead>("backlog_read", { path: p.path });
+  if (!r.text.trim()) await invoke("backlog_write", { path: p.path, text: templateText(), base: r.text });
 }
 
 /** Called after an agent's run (or a file change noticed elsewhere): records the diff in the history

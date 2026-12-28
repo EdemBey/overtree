@@ -144,6 +144,7 @@ overtree.project().then((p) =&gt; {
     <tr><td><code>overtree.status(text, isError)</code></td><td>Writes in the status bar, after the plugin's name.</td></tr>
     <tr><td><code>overtree.storage.get(key)</code>, <code>.set(key, value)</code></td><td>Settings that stay between runs, for this plugin, as JSON; <code>get</code> gives <code>null</code> when there is none, and <code>set</code> with <code>undefined</code> removes one. 1 MB in all. They are deleted when the plugin is removed.</td></tr>
     <tr><td><code>overtree.compare()</code></td><td>Opens Compare: everything not committed yet, against the last commit. Needs <code>project:read</code>.</td></tr>
+    <tr><td><code>overtree.backlog()</code></td><td>The text of the project's backlog (<code>.overtree/backlog.md</code>), empty if there is none. Needs <code>project:read</code>.</td></tr>
     <tr><td><code>overtree.ui.pane.close()</code></td><td>Closes the plugin's pane. The plugin keeps running until it is switched off, removed or reloaded.</td></tr>
   </table>
 
@@ -155,6 +156,7 @@ overtree.project().then((p) =&gt; {
     <li>Only one program runs at a time in all of overtree, whichever plugin started it. A second call fails until the first has ended.</li>
     <li><code>overtree.stop()</code> ends the program that this plugin started.</li>
     <li>Add <code>edits: true</code> beside <code>stdin</code> when the program is there to change the project's text (it needs <code>project:write</code>). overtree then holds Sync until the program is done, and Auto-sync until the user has pressed Sync; marks in the PDF what changed; and rebuilds the PDF as the files change, unless you pass <code>rebuild: false</code>. <code>changed</code> says whether any file did change; without <code>edits</code> it is always false.</li>
+    <li>Add <code>backlog: true</code> when the program keeps the project's backlog (it needs <code>project:write</code>). overtree makes an empty backlog if the project has none, and records in its history what the program changed there.</li>
     <li><code>overtree.programs()</code> lists the programs your plugin may start: <code>{ name, path, installable, command }</code>. <code>path</code> is <code>null</code> when the program is not installed. OpenCode is the one program overtree can install: where <code>installable</code> is true, <code>overtree.install("opencode")</code> asks the user, installs it and gives its path, or <code>null</code> if the user said no. On NixOS <code>command</code> is what the user can type instead.</li>
     <li>Two programs are kept from settings in the project's own folder that would start other programs: OpenCode does not read them, and Antigravity (<code>agy</code>) is not started in a project that has them.</li>
     <li><code>env</code> may name only variables listed in your <code>plugin.json</code> under <code>env</code> (upper-case names, at most 16, never <code>PATH</code>, <code>LD_*</code> or <code>DYLD_*</code>), and the user is told about them like any permission.</li>

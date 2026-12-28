@@ -11,25 +11,27 @@ const NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", openc
 // names would otherwise stand.
 const deny = (...names) => Object.fromEntries(names.map((n) => [n, "deny"]));
 const allow = (...names) => Object.fromEntries(names.map((n) => [n, "allow"]));
+const NOTES = ".overtree/backlog.md"; // the one file that Plan may write, where the agent can be held to it
 const opencodeRules = (plan) =>
   JSON.stringify({
     permission: {
       "*": "deny",
       ...allow("read", "glob", "grep", "list"),
-      ...(plan ? deny("edit", "write") : { edit: { "*": "allow", ".git/**": "deny", "**/.git/**": "deny" } }),
+      edit: plan ? { "*": "deny", [NOTES]: "allow" } : { "*": "allow", ".git/**": "deny", "**/.git/**": "deny" },
       ...deny("bash", "webfetch", "websearch", "task", "external_directory"),
     },
   });
 const agyRules = (plan) => JSON.stringify({ permissions: { deny: ["command(*)", "mcp(*)", "read_url(*)", ...(plan ? ["write_file(*)"] : [])] } });
 
 /** The agent's arguments, settings, and what it reads on stdin. The message never is an argument, so it cannot be read
- * as an option. With `plan` the agent has nothing to change a file with, whatever it is told. `effort`: how long it
+ * as an option. With `plan` the agent has nothing to change the paper with, whatever it is told; Claude Code and
+ * OpenCode can still write in the backlog (`canNote`). `effort`: how long it
  * thinks, one of the model's levels. */
 function invocation(agent, plan, model, session, prompt, effort) {
   if ([model, session].some((v) => v && v.startsWith("-"))) throw new Error("A model's name cannot start with a dash");
   const [args, modelFlag, sessionFlag] = {
     // --restricted: file tools stay in the project, and its settings (hooks) are not read
-    claude: [["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--settings", '{"showThinkingSummaries":true}', "--permission-mode", "acceptEdits", "--restricted", "--strict-mcp-config", plan ? "--tools=Read,Glob,Grep" : "--tools=Read,Edit,Write,Glob,Grep"], "--model", "--resume"],
+    claude: [["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--settings", '{"showThinkingSummaries":true}', "--restricted", "--strict-mcp-config", ...(plan ? ["--permission-mode", "default", "--tools=Read,Edit,Glob,Grep", `--allowedTools=Edit(/${NOTES})`] : ["--permission-mode", "acceptEdits", "--tools=Read,Edit,Write,Glob,Grep"])], "--model", "--resume"],
     // its sandbox: writes only in the project (not .git), no network; it skips the settings of a project it was not told to trust
     codex: [["exec", "--json", "--sandbox", plan ? "read-only" : "workspace-write"], "-m", "resume"],
     agy: [["--input-format", "stream-json", "--output-format", "stream-json", "--mode", plan ? "plan" : "accept-edits", "--sandbox", "--settings", agyRules(plan)], "--model", "--conversation"],
@@ -46,6 +48,8 @@ function invocation(agent, plan, model, session, prompt, effort) {
     env: agent === "opencode" ? { OPENCODE_CONFIG_CONTENT: opencodeRules(plan) } : {},
   };
 }
+
+const canNote = (agent, plan) => !plan || agent === "claude" || agent === "opencode";
 
 /** How to ask an agent for its models; it runs no model for that. */
 const LIST = {
@@ -187,22 +191,102 @@ function readLine(agent, line, root) {
 }
 
 // said each time: the mode can change in the middle of a conversation
-const PLAN = "[Plan mode: you can read this project but not change it. Say what you would change, where and why, as a short numbered plan, and what you need to know first.]\n\n";
+const PLAN = "[Plan mode: you can read this project but not change the paper. Say what you would change, where and why, as a short numbered plan, and what you need to know first.]\n\n";
+const READ = "[Do not change the paper: read it, and answer.]\n\n";
 const BUILD = "[Build mode: edit the files as asked.]\n\n";
-const BACKLOG = '[If .overtree/backlog.md exists, read it before anything else in the project: it says what the project is, how things stand and what not to try. Never do what stands under "Dropped", and take nothing under "Outdated" for true. Never create that file: if it is not there and the user asks about a backlog, say that they start it with one click, in the menu Tools > Backlog, "Start a backlog".';
-const KEEP = " Before you finish, bring it up to date with what you did or learned, by the rules at its top; a finished to-do is ticked (- [x]), not deleted. Leave the other files in .overtree alone.";
+const HONEST = "[Never invent a source, a number or a result; say what you did not check. Leave placeholders ([...], TODO) as they are unless asked for that very one.]\n\n";
+const KNOWS =
+  "It is what is known of this project: go by it, do not ask what it answers, and do not read through the project to learn what it already says. Open only the places this task needs; before you quote or change a passage, read it in the file. Where a file says otherwise, the file is right: correct the backlog. Never do what stands under \"Dropped\", and take nothing under \"Outdated\" for true.";
+const KEEP = `Keep it yourself, without being asked and without asking: before you finish, edit ${NOTES} with what the next one to work here must know and cannot see at a glance.
+- Goals: what the user wants of the paper, for whom, where it goes and by when. State now: how things stand, which file holds what, terms and notation, where a number comes from. To do: what is left, "- [ ] ". Decisions: what was settled, with "why:".
+- What was finished: tick it (- [x]), do not delete it. What changed (another venue, a new number, a plan given up): do not write over it; move the old line to Outdated, "- the old | now: the new | YYYY-MM-DD", and write the new one where it belongs. What the user or a trial ruled out: move it to Dropped with "why:".
+- One item is one line of at most 200 characters, written so: "- what | why: the reason | YYYY-MM-DD" (why: only for a decision or something dropped; "now:" likewise for something outdated; the date last). No second item like one that is there: make that one better. Write only what was said, read or done, never a guess. Not a diary: a small edit or a plain question leaves nothing to write.
+Leave the other files in .overtree alone.`;
 
-/** What the agent is told: the mode, the backlog, the user's words, and where the user is, so that "this paragraph" means something. */
-function promptFor(plan, text, p, before = "") {
+/** What the agent is told: the mode, the backlog, the user's words, and where the user is, so that "this paragraph" means
+ * something. `mode`: "build", "plan", or "read" for a skill that only answers. `backlog`: its text if this agent has not
+ * seen it so, null if it has. `note`: it can write there. */
+function promptFor(mode, text, p, { before = "", backlog = null, note = false } = {}) {
   const place = p.file ? `\n\n(In the editor: ${p.file}, ${p.fromLine === p.toLine ? `at line ${p.fromLine}` : `selected: line ${p.fromLine} to ${p.toLine}`}.)` : "";
-  return `${plan ? PLAN : BUILD}${BACKLOG}${plan ? "" : KEEP}]\n\n${before}${text}${place}`;
+  const known = backlog === null ? `The project's backlog, ${NOTES}, is as you last saw it.` : backlog.length > 40000 ? `Read the project's backlog, ${NOTES}, first. ${KNOWS}` : isBlank(backlog) ? `The project's backlog, ${NOTES}, is empty as yet.` : `The project's backlog, ${NOTES}, as it is now:\n<backlog>\n${backlog.trim()}\n</backlog>\n${KNOWS}`;
+  return `${{ plan: PLAN, build: BUILD, read: READ }[mode]}${HONEST}[${known}${note ? `\n${KEEP}` : ""}]\n\n${before}${text}${place}${/(^|\s)@\S/.test(text) ? "\n\n(A name after @ is a file of this project.)" : ""}`;
+}
+/** Whether a backlog has nothing in it: headings and the rules only. */
+const isBlank = (backlog) => !/^\s*[-*] /m.test(backlog.replace(/<!--[\s\S]*?-->/g, ""));
+
+/** What "/" offers, the same for every agent: `text` is what the agent is told. `edits`: it changes the paper (in Build);
+ * the others only read it, whatever the mode, and write in the backlog. `then`: said with the
+ * messages that follow, where a skill is a talk. */
+const SKILLS = [
+  {
+    name: "analyze",
+    about: "Read the whole project and write down what it is",
+    text: `Get to know this project once, so that nobody has to again. Read the main file and every file it includes, in order, and the .bib. Then fill the backlog from what stands there:
+- Goals: what the paper claims and what it contributes, in its own terms. Where it goes and by when only if a file says so.
+- State now: a line for each section (its file, what it does, how finished it is); the main numbers and the table they stand in; the terms and the notation that are easy to get wrong; macros of its own.
+- To do: the twelve that matter most at the most, the worst first, each with its file: placeholders and TODOs (quoted, not filled), claims without evidence or source, numbers that disagree, references that lead nowhere.
+- Decisions: only what a file or a comment says was decided, not what the paper merely does.
+What the files do not say is not to be guessed. Keep what the user has put in the backlog. End with a summary of at most five lines, then up to five questions that only the user can answer, and say that /interview asks them one by one.`,
+  },
+  {
+    name: "interview",
+    about: "Answer questions about your goals; it writes them down",
+    then: "(You are interviewing the user: write this answer in the backlog, then ask the next question. If they want something else or the interview is over, do what they say instead.)",
+    text: `Interview the user about this project, to learn what the files cannot say. Look first at what the backlog and the paper answer, and never ask that. Ask ONE question in a message, a short and concrete one, with two to four likely answers to pick from where that helps. After each answer write it in the backlog at once, then ask the next. Go by what matters most for this paper, among:
+the one result a reader should remember, and why it matters to whom; where it is to be submitted, the deadline and the page limit; what is finished, what is missing, what holds it up; what the supervisor, the co-authors or the reviewers asked for; what is settled and must not be touched; what was tried and given up, and why; how you may help (only point things out, correct the language, or write text), and the style and the kind of English they want.
+Stop after about eight questions, or when the user says so, with a summary of what you wrote down. Begin now with the first question.`,
+  },
+  {
+    name: "next",
+    about: "Where I stopped, and what to do next",
+    text: "The user comes back to this project. Say in a few lines where it stands and what was done last, then the three most useful next steps in order, each with its file, why it comes now, and whether it is a matter of minutes, hours or days. Name what is blocked, and by what. Go by the deadline if one is known. If the backlog is empty, say that /analyze fills it.",
+  },
+  {
+    name: "review",
+    about: "Read it as a strict reviewer would",
+    text: "Review this paper (or the part named below) as a strict but fair reviewer of the place it goes to. First say in two sentences what it claims. Then at most seven problems, the worst first: file and line, the words in question, why a reviewer would object, and what would answer it. Tell apart what lacks evidence, what is unclear, and what is only style. Do not raise what the backlog says is dropped or decided. No praise for its own sake. End with the questions a reviewer would ask. Ask the user which of the problems to put in the backlog's To do; do not put them there yourself.",
+  },
+  {
+    name: "check",
+    about: "Look for slips before submission",
+    text: "Check this paper (or the part named below) for slips before it is submitted, by reading the files: placeholders and TODOs; \\ref, \\eqref and \\cite whose target does not exist; figures and tables never mentioned; numbers that differ between the abstract, the text and the tables; terms, symbols and abbreviations used before they are defined or in two forms; British and American spelling mixed; .bib entries that lack a year, a title or a venue, or stand there twice; names, thanks or links that give the authors away, if the review is blind. List what you found by file and line, the worst first, correct nothing, and name what you could not check. Put what is to be corrected in the backlog's To do.",
+  },
+  {
+    name: "cite",
+    about: "Find claims that need a source",
+    text: "Find the statements in this paper (or the part named below) that a reader would want a source for and that have none, and citations that do not seem to fit what they stand by. For each: file and line, the statement, and either an entry already in the .bib that may fit (say that you go by its title only) or what to search for. Never name a paper that is not in the .bib as if you had checked it.",
+  },
+  {
+    name: "polish",
+    about: "Correct the language of the selected text",
+    edits: true,
+    text: "Correct the language of the text selected in the editor, or of what is named below; if there is neither, ask which part and stop. Grammar, word order, clumsy or needless words, an academic tone, in the kind of English the paper already uses. Keep the meaning, the strength of each claim, the author's voice, all numbers, citations, labels, commands and placeholders. Change nothing outside that part. Then list the changes that a careful author should look at.",
+  },
+  {
+    name: "rebuttal",
+    about: "Plan the answer to reviewers (paste the reviews)",
+    text: "Below are reviews of this paper; if they are missing, ask for them and stop. Split them into single points. For each: who asks for what; whether the paper already answers it (file and line); whether the reviewer is right; and what to do: a change in the text (where), a new experiment or analysis, or a polite disagreement with its reason. Put first what decides over acceptance. Promise nothing that has not been done. Put the changes in the backlog's To do, with the reviewer's number. Do not write the letter until the user asks for it.",
+  },
+];
+/** The skill a message starts with, and what the agent is told for it; other text stays as it is ("/home/x is ..."). */
+function readSkill(message) {
+  const [, name, rest] = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(message) || [];
+  const skill = SKILLS.find((s) => s.name === name);
+  return { skill, words: skill ? `${skill.text}${rest ? `\n\nThe user adds: ${rest}` : ""}` : message };
+}
+
+/** What is being picked where the cursor is: a skill at the start of a message, a file after an @. */
+function picking(text, at) {
+  const m = /(^|\s)([/@])(\S*)$/.exec(text.slice(0, at));
+  if (!m || (m[2] === "/" && m.index + m[1].length)) return null;
+  return { sign: m[2], typed: m[3].toLowerCase(), from: m.index + m[1].length };
 }
 
 // ---- the pane ----
 
 async function start() {
   document.body.innerHTML = `
-    <div id="log" role="log" aria-label="Conversation with the agent" data-empty="Ask for a change in this project. The agent edits the files here; nothing is published until you Sync, and Compare shows what it changed. It gets no shell (Codex runs commands in a sandbox of its own), and it sends what it reads to its provider."></div>
+    <div id="log" role="log" aria-label="Conversation with the agent" data-empty="Ask for a change in this project. The agent edits the files here; nothing is published until you Sync, and Compare shows what it changed. It writes what matters in the backlog (Tools > Backlog), and reads it there the next time. It gets no shell (Codex runs commands in a sandbox of its own), and it sends what it reads to its provider."></div>
     <div id="ask">
       <div id="none" hidden><p></p><div class="row"><button id="install" type="button" class="primary">Install OpenCode</button><button id="again" type="button">Look again</button></div></div>
       <div id="options" role="dialog" aria-label="Agent and model" hidden>
@@ -213,9 +297,11 @@ async function start() {
         <label class="check" title="Off: the PDF stays as it is until you press Compile. The agent's edits are marked then."><input type="checkbox" id="rebuild"> Rebuild the PDF as it edits</label>
         <p id="hint"></p>
       </div>
+      <div id="begin" class="row" hidden></div>
       <p id="work" hidden></p>
+      <div id="picks" role="listbox" aria-label="Skills and files" hidden></div>
       <div id="box">
-        <textarea id="msg" rows="2" placeholder="What should be done?" aria-label="Message to the agent" title="Enter sends, ⇧Enter starts a line"></textarea>
+        <textarea id="msg" rows="2" placeholder="What should be done? / for skills, @ for files" aria-controls="picks" aria-autocomplete="list" aria-label="Message to the agent" title="Enter sends, ⇧Enter starts a line"></textarea>
         <div id="bar">
           <select id="mode" aria-label="What the agent may do" title="Plan: it reads the project and says what it would do, and cannot change a file. Build: it edits the files."><option value="build">Build</option><option value="plan">Plan</option></select>
           <button id="choice" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="options"></button>
@@ -232,7 +318,7 @@ async function start() {
   const button = (label, title, onclick, cls = "") => Object.assign(document.createElement("button"), { type: "button", textContent: label, title, onclick, className: cls });
 
   // What is said and done in a project, by its folder: the rows on screen, the messages ({by: agent or "" for the user,
-  // text}), and each agent's own id of the conversation, with how many of the messages it has `seen`.
+  // text}), and each agent's own id of the conversation, with how many of the messages it has `seen` and the `backlog` as it knows it.
   // shortcut: gone when the app closes; keep the ids in overtree.storage if people miss them
   const chats = new Map();
   const chatOf = (folder) => chats.get(folder) || chats.set(folder, { rows: [], turns: [], sessions: {} }).get(folder);
@@ -257,6 +343,7 @@ async function start() {
     $("stop").hidden = !running;
     $("send").disabled = !sel.value || !project;
     $("new").hidden = !chat || !chat.rows.length || running === project.folder;
+    offer().catch(() => {});
     rebuild.disabled = !!running; // a run keeps the choice it began with
     clearInterval(clock);
     $("work").hidden = !running;
@@ -267,6 +354,12 @@ async function start() {
     };
     tick();
     clock = setInterval(tick, 1000);
+  }
+  /** In a project with an empty backlog and no conversation: the two ways to fill it. */
+  async function offer() {
+    const p = project;
+    const fresh = () => !!p && p === project && !running && !!sel.value && !chatOf(p.folder).rows.length;
+    $("begin").hidden = !(fresh() && isBlank(await overtree.backlog()) && fresh());
   }
   function follow(change) {
     const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40; // a reader who scrolled up stays there
@@ -412,6 +505,51 @@ async function start() {
   };
 
   const failed = (e) => overtree.status(e.message, true);
+  const say = (text) => project && ask(sel.value, text, false).catch(failed);
+  $("begin").append(
+    button("Analyze this project", "It reads the project once and writes in the backlog what it is, so that no agent asks or searches again", () => say("/analyze"), "primary"),
+    button("Tell it your goals", "It asks about the venue, the deadline and what matters, one question at a time, and writes the answers in the backlog", () => say("/interview")),
+  );
+
+  // What "/" and "@" offer, over the message; the cursor stays in the message.
+  const picks = $("picks");
+  let picked = null; // what is being picked: {sign, typed, from}
+  let files = []; // of the project, read when an @ is typed
+  const close = () => ((picked = null), (picks.hidden = true), msg.removeAttribute("aria-activedescendant"));
+  function mark(i) {
+    [...picks.children].forEach((o, n) => o.setAttribute("aria-selected", String(n === i)));
+    picks.children[i].scrollIntoView({ block: "nearest" });
+    msg.setAttribute("aria-activedescendant", picks.children[i].id);
+  }
+  const marked = () => [...picks.children].findIndex((o) => o.getAttribute("aria-selected") === "true");
+  function take(name) {
+    msg.setRangeText(`${picked.sign}${name} `, picked.from, msg.selectionStart, "end");
+    close();
+    msg.focus();
+  }
+  async function pick() {
+    const now = picking(msg.value, msg.selectionStart);
+    if (now?.sign === "@" && picked?.sign !== "@") files = await overtree.files.list().catch(() => []);
+    picked = now && picking(msg.value, msg.selectionStart); // it was typed on meanwhile
+    if (!picked) return close();
+    const all = picked.sign === "/" ? SKILLS.map((k) => [k.name, k.about]) : files.map((x) => [x, ""]);
+    const tex = (x) => (/\.(tex|bib)$/.test(x) ? 0 : 1);
+    const found = all.filter(([x]) => (picked.sign === "/" ? x.startsWith(picked.typed) : x.toLowerCase().includes(picked.typed) && !/\s/.test(x)));
+    if (picked.sign === "@") found.sort(([a], [b]) => tex(a) - tex(b) || a.localeCompare(b));
+    if (!found.length) return close();
+    picks.replaceChildren(
+      ...found.slice(0, 50).map(([name, about], i) => {
+        const o = Object.assign(row("pick"), { id: `pick${i}`, role: "option", onpointerdown: (e) => (e.preventDefault(), take(name)) });
+        o.append(Object.assign(document.createElement("b"), { textContent: picked.sign + name }), about);
+        o.dataset.name = name;
+        return o;
+      }),
+    );
+    picks.hidden = false;
+    mark(0);
+  }
+  msg.oninput = () => pick();
+  msg.onblur = close;
   $("new").onclick = () => {
     chats.delete(project.folder);
     paint();
@@ -419,6 +557,20 @@ async function start() {
   };
   $("stop").onclick = () => overtree.stop().catch(failed);
   msg.onkeydown = (e) => {
+    const whole = e.key === "Enter" && picked && marked() >= 0 && picks.children[marked()].dataset.name.toLowerCase() === picked.typed;
+    if (whole) close(); // nothing left to pick: Enter sends
+    if (picked && !picks.hidden && !e.isComposing) {
+      const [i, n] = [marked(), picks.children.length];
+      const to = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n }[e.key];
+      const enter = e.key === "Tab" || (e.key === "Enter" && !e.shiftKey);
+      if (to !== undefined || enter || e.key === "Escape") {
+        e.preventDefault();
+        if (to !== undefined) mark(to);
+        else if (enter) take(picks.children[i].dataset.name);
+        else close();
+        return;
+      }
+    }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     if (!running) send();
@@ -471,8 +623,14 @@ async function start() {
     if (running) return;
     const p = project;
     const { folder } = p;
-    const plan = mode.value === "plan";
     const chat = chatOf(folder);
+    let { skill, words } = readSkill(text);
+    if (skill) chat.then = skill.then;
+    else if (chat.then) words = `${text}\n\n${chat.then}`;
+    const how = (skill && !skill.edits) || (chat.then && mode.value === "plan") ? "read" : mode.value;
+    // an agent that cannot be held to the backlog alone gets leave to write for a skill, and is told not to touch the paper
+    const plan = how === "plan" || (how === "read" && canNote(agent, true));
+    const note = canNote(agent, plan);
     const { turns, sessions } = chat;
     let [session, answer, worked, until, error] = [sessions[agent]?.id, "", false, 0, ""];
     let part = null; // the message that comes in pieces: {id, kind, row, text}
@@ -510,12 +668,13 @@ async function start() {
     if (typed) msg.value = "";
     if (again && turns.length && !turns.at(-1).by) turns.pop(); // it is said once
     const before = earlier(turns.slice(sessions[agent]?.seen || 0));
-    turns.push({ by: "", text });
+    turns.push({ by: "", text: words });
     try {
       await listing;
-      const { args, stdin, env } = invocation(agent, plan, modelOf(agent), session, promptFor(plan, text, p, before), effortOf(agent));
+      const backlog = await overtree.backlog();
+      const { args, stdin, env } = invocation(agent, plan, modelOf(agent), session, promptFor(how, words, p, { before, note, backlog: backlog === sessions[agent]?.backlog ? null : backlog }), effortOf(agent));
       // `edits`: overtree marks what changes in the PDF, and holds the sync until the user has looked
-      const r = await overtree.run(agent, args, { stdin, env, edits: !plan, rebuild: rebuild.checked }, (l) => readLine(agent, l, folder).forEach(draw));
+      const r = await overtree.run(agent, args, { stdin, env, edits: !plan, backlog: note, rebuild: rebuild.checked }, (l) => readLine(agent, l, folder).forEach(draw));
       if (r.stopped) error = "";
       else if (r.code && !error) error = r.stderr;
       if (error && last && last.textContent.trim() === error.trim()) {
@@ -526,7 +685,9 @@ async function start() {
         worked = !!answer;
       }
       if (r.stopped) add(folder, row("error", "Stopped"));
-      if (plan && !r.code && !error) {
+      const after = await overtree.backlog().catch(() => backlog);
+      if (after !== backlog && !(isBlank(after) && isBlank(backlog))) add(folder, row("note", "Backlog updated (Tools > Backlog)"));
+      if (how === "plan" && !r.code && !error) {
         const go = row("");
         go.append(
           button("Carry out the plan", "Switches to Build: the agent then edits the files", () => {
@@ -547,7 +708,7 @@ async function start() {
       // a conversation that failed before it began is not one to go on with
       if (worked || (!r.code && !error)) {
         turns.push({ by: agent, text: answer.trim() || (r.code ? "(It ended before it answered. It may have changed files.)" : "(Done, without a word.)") });
-        if (session) sessions[agent] = { id: session, seen: turns.length };
+        if (session) sessions[agent] = { id: session, seen: turns.length, backlog: after };
       }
     } catch (e) {
       error = e.message; // it was not started

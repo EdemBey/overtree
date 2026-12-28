@@ -20,6 +20,7 @@ test("a call asks for what it touches", () => {
   assert.deepEqual(requires("run", ["latexmk"]), ["run:latexmk"]);
   assert.deepEqual(requires("run", ["claude", [], { edits: true }]), ["run:claude", "project:write"]);
   assert.deepEqual([requires("install", ["opencode"]), requires("compare", []), requires("programs", [])], [["run:opencode"], ["project:read"], []]);
+  assert.deepEqual([requires("backlog", []), requires("run", ["claude", [], { backlog: true }])], [["project:read"], ["run:claude", "project:write"]]);
   assert.throws(() => requires("install", ["/bin/sh"]), TypeError);
   assert.deepEqual(requires("editor.open", ["main.tex", 3]), ["project:read"]);
   for (const free of [["project", []], ["stop", []], ["status", ["hi"]], ["storage.get", ["k"]], ["storage.set", ["k", 1]]] as const) assert.deepEqual(requires(free[0], [...free[1]]), [], free[0]);

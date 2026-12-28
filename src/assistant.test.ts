@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 type Agent = "claude" | "codex" | "agy" | "opencode";
 const code = readFileSync(new URL("../plugins/assistant/main.js", import.meta.url), "utf8");
-const { invocation, readLine, promptFor, readModels, explain, earlier, LIST } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier, LIST };`)();
+const { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS };`)();
 const manifest = JSON.parse(readFileSync(new URL("../plugins/assistant/plugin.json", import.meta.url), "utf8"));
 const AGENTS: Agent[] = ["claude", "codex", "agy", "opencode"];
 
@@ -21,18 +21,32 @@ test("a message is never an argument", () => {
   assert.deepEqual(invocation("codex", false, "", "s1", "x", "high").args.slice(-5), ["-c", 'model_reasoning_effort="high"', "resume", "s1", "-"]);
   assert.ok(invocation("opencode", false, "a/b", "", "x", "high").args.includes("a/b#high") && invocation("claude", false, "", "", "x", "high").args.join(" ").includes("--effort high"));
 });
-test("a plan has nothing to write with", () => {
+test("a plan can write in the backlog at most", () => {
   const args = (a: Agent, plan: boolean) => invocation(a, plan, "", "", "x").args.join(" ");
-  assert.ok(args("claude", true).includes("--tools=Read,Glob,Grep") && !args("claude", true).includes("Edit,"));
+  const c = args("claude", true);
+  assert.ok(c.includes("--permission-mode default --tools=Read,Edit,Glob,Grep --allowedTools=Edit(/.overtree/backlog.md)") && !c.includes("acceptEdits") && !c.includes("Write"));
   assert.ok(args("codex", true).includes("--sandbox read-only") && args("agy", true).includes("write_file(*)"));
   const rules = (plan: boolean) => JSON.parse(invocation("opencode", plan, "", "", "x").env.OPENCODE_CONFIG_CONTENT).permission;
-  assert.deepEqual([rules(true).edit, rules(true).write, rules(true)["*"], rules(false).edit["*"], rules(false).edit[".git/**"]], ["deny", "deny", "deny", "allow", "deny"]);
+  assert.deepEqual([rules(true).edit, rules(true).write, rules(true)["*"], rules(false).edit["*"], rules(false).edit[".git/**"]], [{ "*": "deny", ".overtree/backlog.md": "allow" }, undefined, "deny", "allow", "deny"]);
   for (const plan of [true, false]) assert.deepEqual([rules(plan).bash, rules(plan).webfetch, rules(plan).external_directory], ["deny", "deny", "deny"]);
 });
-test("the agent is told of the backlog, and to keep it only when it may write", () => {
+test("the agent is given the backlog, and keeps it only where it may write", () => {
   const p = { file: "a.tex", fromLine: 3, toLine: 5 };
-  assert.match(promptFor(false, "Do it", p), /backlog\.md[\s\S]*Before you finish[\s\S]*Do it[\s\S]*line 3 to 5/);
-  assert.doesNotMatch(promptFor(true, "Do it", { file: null }), /Before you finish|In the editor/);
+  const full = "# Backlog\n<!-- - rules -->\n## Goals\n- CVPR\n";
+  assert.match(promptFor("build", "Do it", p, { backlog: full, note: true }), /<backlog>[\s\S]*- CVPR[\s\S]*before you finish[\s\S]*Do it[\s\S]*line 3 to 5/);
+  assert.doesNotMatch(promptFor("plan", "Do it", { file: null }, { backlog: full }), /before you finish|In the editor/);
+  assert.match(promptFor("plan", "Do it", p, { backlog: null }), /as you last saw it/);
+  assert.match(promptFor("plan", "Look at @a.tex", p, { backlog: full.replace("- CVPR", "") }), /empty as yet[\s\S]*after @ is a file/);
+  assert.ok(isBlank("") && !isBlank(full));
+});
+test("skills and files are picked in the message", () => {
+  assert.equal(readSkill("/review the method section").skill.name, "review");
+  assert.match(readSkill("/review the method section").words, /strict[\s\S]*The user adds: the method section$/);
+  for (const t of ["/home/x is wrong", "/nothing", "do /review", "/reviewer"]) assert.deepEqual(readSkill(t), { skill: undefined, words: t });
+  assert.deepEqual(SKILLS.filter((k: { edits?: boolean }) => k.edits).map((k: { name: string }) => k.name), ["polish"]);
+  assert.deepEqual(picking("/Re", 3), { sign: "/", typed: "re", from: 0 });
+  assert.deepEqual(picking("see @sec/In and", 11), { sign: "@", typed: "sec/in", from: 4 });
+  for (const [t, at] of [["and/or", 6], ["a /re", 5], ["me@x.org", 8], ["/review it", 10]] as const) assert.equal(picking(t, at), null, t);
 });
 
 const read = (a: Agent, ...lines: object[]) => lines.flatMap((l) => readLine(a, JSON.stringify(l), "/p"));
@@ -129,7 +143,7 @@ test("an agent that takes over is told what was said", () => {
   const turns = [{ by: "", text: "a".repeat(30000) }, { by: "claude", text: "I made it shorter" }];
   assert.match(earlier(turns), /^\[Earlier[^\]]*\]\n… a+\n\nAnswer by Claude Code: I made it shorter\n\[End/);
   assert.ok(earlier(turns).length < 24500);
-  assert.match(promptFor(false, "Now this", { file: null }, earlier(turns)), /shorter\n\[End[^\]]*\]\n\nNow this$/);
+  assert.match(promptFor("build", "Now this", { file: null }, { before: earlier(turns) }), /shorter\n\[End[^\]]*\]\n\nNow this$/);
 });
 test("what an agent thinks", () => {
   const delta = (index: number, delta: object) => ({ type: "stream_event", event: { type: "content_block_delta", index, delta } });

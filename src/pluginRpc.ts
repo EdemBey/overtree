@@ -71,6 +71,7 @@ export function requires(m: string, a: unknown[]): string[] {
     case "install":
       if (!PROGRAM.test(str(m, a[0], "the program"))) bad(m, "the program is a bare name");
       return [`run:${a[0]}`];
+    case "backlog":
     case "compare": // it shows the project's text
     case "files.list":
       return ["project:read"];
@@ -89,7 +90,7 @@ export function requires(m: string, a: unknown[]): string[] {
       str(m, a[0], "the text", 300);
       return [];
     case "run": {
-      const [program, args, opts] = [str(m, a[0], "the program"), a[1] ?? [], (a[2] ?? {}) as { stdin?: unknown; env?: unknown; edits?: unknown }];
+      const [program, args, opts] = [str(m, a[0], "the program"), a[1] ?? [], (a[2] ?? {}) as { stdin?: unknown; env?: unknown; edits?: unknown; backlog?: unknown }];
       if (!PROGRAM.test(program) || program.includes("..")) bad(m, "the program is a bare name, no path");
       if (!Array.isArray(args) || args.length > 1000 || args.some((x) => typeof x !== "string" || x.length > 1 << 16)) bad(m, "the arguments are a list of texts");
       if (opts.stdin !== undefined) str(m, opts.stdin, "stdin", 4 << 20);
@@ -97,7 +98,7 @@ export function requires(m: string, a: unknown[]): string[] {
       if (typeof env !== "object" || env === null || Array.isArray(env)) return bad(m, "env is an object of texts");
       const names = Object.keys(env);
       if (names.some((k) => !ENV.test(k) || typeof (env as Record<string, unknown>)[k] !== "string")) bad(m, "env names are upper case, the values texts");
-      return [`run:${program}`, ...names.map((k) => `env:${k}`), ...(opts.edits ? ["project:write"] : [])];
+      return [`run:${program}`, ...names.map((k) => `env:${k}`), ...(opts.edits || opts.backlog ? ["project:write"] : [])];
     }
     default:
       return bad(m, "no such call");

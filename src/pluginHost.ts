@@ -6,6 +6,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { $, dark, el } from "./util";
+import { noteBacklogChange, startBacklog } from "./backlog";
 import { enterCompare } from "./compareView";
 import { editRun } from "./edits";
 import { editSplit } from "./layout";
@@ -55,6 +56,8 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
       const yes = await confirm(`${L.name} asks to install ${a[0]}.\n\novertree downloads its newest release from GitHub (about 130 MB), checks it, and puts it in the .opencode folder of your home folder.`, { title: `Install ${a[0]}?`, kind: "info", okLabel: "Install", cancelLabel: "Cancel" });
       return yes ? invoke("plugin_install_program", { id, program: a[0] }) : null;
     }
+    case "backlog":
+      return (await invoke<{ text: string }>("backlog_read", { path: need(project).path })).text;
     case "compare":
       need(project);
       return enterCompare().then(() => null);
@@ -82,8 +85,11 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
         await new Promise((done) => setTimeout(done, 50)); // shortcut: a Channel's last lines can come after the command's answer; give them a moment, since the plugin ends its run with the answer
         return r;
       };
+      if (opts.backlog) await startBacklog(p);
       if (opts.edits) return editRun(p, opts.rebuild !== false, go);
+      if (opts.backlog) await noteBacklogChange(p, "file"); // what was changed by hand before is not the program's
       const r = await go();
+      if (opts.backlog) await noteBacklogChange(p, "agent");
       await changed(p.path);
       return r;
     }

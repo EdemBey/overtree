@@ -73,6 +73,7 @@ var api = {
   stop: function(){ return call("stop", []); },
   programs: function(){ return call("programs", []); },
   install: function(program){ return call("install", [program]); },
+  backlog: function(){ return call("backlog", []); },
   compare: function(){ return call("compare", []); },
   editor: { open: function(rel, line){ return call("editor.open", [rel, line]); } },
   status: function(text, error){ return call("status", [String(text), !!error]); },

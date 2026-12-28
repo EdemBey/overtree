@@ -24,8 +24,8 @@
       "files": [
         {
           "path": "main.js",
-          "size": 34330,
-          "sha256": "c1bd784cc23d03d2ac403968d5758595d360535b66cc9109d5178eed171dacd4"
+          "size": 48598,
+          "sha256": "593f0abf9e8ebd5b3ab415a41eed98e328615894b07d59a55159f383ea11c26d"
         },
         {
           "path": "plugin.json",
@@ -34,8 +34,8 @@
         },
         {
           "path": "style.css",
-          "size": 3745,
-          "sha256": "2b7215de8d1022bd57a1d60c853cf7634c7a382e0becee167f03f096e672f8c2"
+          "size": 4371,
+          "sha256": "4a6e3b4669fcd96128cee5f089342fe567ad27f5df135c12cfde2cb3686b2175"
         }
       ]
     },
