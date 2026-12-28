@@ -18,9 +18,9 @@ test("parseCsv: stops at the limit and says so", () => {
 
 test("dataCode: the command says what was chosen and no more", () => {
   const names = ["model", "acc", "loss %", "acc", "2,5"];
-  assert.equal(dataCode("a.csv", names, { kind: "table" }), "\\datatable{a.csv}");
+  assert.equal(dataCode("a.csv", names, { kind: "table" }), "\\begin{center}\n  \\datatable{a.csv}\n\\end{center}");
   assert.equal(dataCode("d/my run.csv", names, { kind: "bar", x: 0, y: [1, 2], group: 4, caption: "50% of {all}" }), "\\plot[type=bar, x=model, y={acc, 3}, group=5, caption={50\\% of all}, label=fig:my-run]{d/my run.csv}");
-  assert.equal(dataCode("a.csv", names, { kind: "hist", y: [3] }), "\\plot[type=hist, y=4]{a.csv}", "the second acc goes by its number");
+  assert.equal(dataCode("a.csv", names, { kind: "hist", y: [3], caption: "c" }), "\\plot[type=hist, y=4, caption={c}, label=fig:a]{a.csv}", "the second acc goes by its number");
 });
 
 test("isNumbers, besideMain", () => {

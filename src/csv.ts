@@ -58,7 +58,9 @@ export function dataCode(file: string, names: string[], w: Wish) {
     const stem = file.slice(file.lastIndexOf("/") + 1).replace(/\.\w+$/, "").replace(/[^\p{L}\p{N}]+/gu, "-");
     o.push(`caption={${caption}}`, `label=${w.kind === "table" ? "tab" : "fig"}:${stem}`);
   }
-  return `\\${w.kind === "table" ? "datatable" : "plot"}${o.length ? `[${o.join(", ")}]` : ""}{${file}}`;
+  const code = `\\${w.kind === "table" ? "datatable" : "plot"}${o.length ? `[${o.join(", ")}]` : ""}{${file}}`;
+  // with a caption it is a figure of its own; without one it would stand in the line of text
+  return caption ? code : `\\begin{center}\n  ${code}\n\\end{center}`;
 }
 
 /** Names `file` as TeX does, which runs in the main file's folder; both are from the project's. */
