@@ -24,8 +24,8 @@ test("dataCode: the command says what was chosen and no more", () => {
 });
 
 test("columnName: a name the package finds, or a number no column is called", () => {
-  const names = ["model", "acc %", "1", "2", " model", "a,b", "a_b", ""];
-  assert.deepEqual(names.map((_, i) => columnName(names, i)), ["model", "acc \\%", "1", "2", "5", "6", "a_b", "8"]);
+  const names = ["model", "acc %", "1", "2", " model", "a,b", "a_b", "", "a  b"];
+  assert.deepEqual(names.map((_, i) => columnName(names, i)), ["model", "acc \\%", "1", "2", "5", "6", "a_b", "8", "9"], "TeX makes one space of two");
   assert.equal(columnName(["a,b", "1", "01"], 0), "001");
   assert.ok(isNumbers([["v"], ["1,234"], ["12,500.5"]], 0));
 });

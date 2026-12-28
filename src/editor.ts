@@ -414,30 +414,35 @@ const insertCommand = (template: string) => (v: EditorView, c: Completion, from:
 };
 
 let dataFor = ""; // the main file this was looked after for: once, so that a line the user takes out stays out
-const OWN_PLOT = /^[^%\n]*\\(?:(?:(?:re)?new|provide)command|(?:New|Renew|Provide|Declare)\w*DocumentCommand|def|let)\s*\*?\s*\{?\\plot(?![a-zA-Z])/m;
+const OWN_PLOT = /^[^%\n]*\\(?:(?:(?:re)?new|provide)command|(?:New|Renew|Provide|Declare)\w*DocumentCommand|def|let)\s{0,20}\*?\s{0,20}\{?\\plot(?![a-zA-Z])/m;
 /** After a \plot{runs.csv} is written the project gets what it needs, if it has it not: overtree-data.sty beside the main
  * file, and the line that loads it. */
-async function useData() {
+async function useData(command: string) {
   const [p, main] = [project!, mainSel.value];
   const key = `${p.path}/${main}`;
   if (!main || dataFor === key) return;
   dataFor = key;
   // what could not be done now is done at the next one
-  if (!(await addData(p, main).catch((e) => fail(e))) && dataFor === key) dataFor = "";
+  if (!(await addData(p, main, command).catch((e) => fail(e))) && dataFor === key) dataFor = "";
 }
-async function addData(p: Project, main: string) {
-  const rel = main.slice(0, main.lastIndexOf("/") + 1) + "overtree-data.sty";
+/** The main file, and what is read before its text begins. */
+async function preambles(p: Project, main: string) {
   const read = (f: string) => (f === file ? Promise.resolve(view.state.doc.toString()) : invoke<string>("read_file", { path: p.path, rel: f }));
+  const text = await read(main);
+  const own = preambleFiles(text).map((f) => besideRoot(f, main)).filter((f) => texFiles.includes(f) && !f.endsWith("overtree-data.sty"));
+  return [text, ...(await Promise.all(own.map((f) => read(f).catch(() => ""))))];
+}
+async function addData(p: Project, main: string, command: string) {
+  const rel = main.slice(0, main.lastIndexOf("/") + 1) + "overtree-data.sty";
   const added: string[] = [];
   let note = "";
-  const text = await read(main);
-  const own = preambleFiles(text).map((f) => besideRoot(f, main)).filter((f) => texFiles.includes(f) && f !== rel);
-  const all = [text, ...(await Promise.all(own.map((f) => read(f).catch(() => ""))))];
+  const all = await preambles(p, main);
+  const text = all[0];
   if (!isOpen(p) || view.state.readOnly) return false;
   const loaded = all.some((t) => /^[^%\n]*\\(?:usepackage|RequirePackage)[^%\n]*\bovertree-data\b/m.test(t));
-  if (!loaded && all.some((t) => OWN_PLOT.test(t))) return true; // the project's own \\plot, which is none of ours
+  if (!loaded && command === "plot" && all.some((t) => OWN_PLOT.test(t))) return false; // the project's own \\plot, which is none of ours
   // shortcut: a file that is there stays as it is; compare versions once the package has a second one
-  if (!texFiles.includes(rel) && (await read(rel).catch(() => null)) === null) {
+  if (!texFiles.includes(rel) && (await invoke("read_file", { path: p.path, rel }).catch(() => null)) === null) {
     await invoke("write_file", { path: p.path, rel, content: dataSty });
     added.push(rel);
     if (!isOpen(p)) return false;
@@ -466,7 +471,8 @@ const wroteData = (u: ViewUpdate) => {
   if (!file.endsWith(".tex") || !u.transactions.some((t) => t.isUserEvent("input"))) return;
   const head = u.state.selection.main.head;
   // not inside the update: this may write into the editor
-  if (READS_DATA.test(u.state.sliceDoc(Math.max(0, head - 1000), u.state.doc.lineAt(head).to).replace(/(^|[^\\])%.*/gm, "$1"))) setTimeout(useData);
+  const command = READS_DATA.exec(u.state.sliceDoc(Math.max(0, head - 1000), u.state.doc.lineAt(head).to).replace(/(^|[^\\])%.*/gm, "$1"))?.[1];
+  if (command) setTimeout(() => useData(command));
 };
 const besideRoot = (f: string, main: string) => main.slice(0, main.lastIndexOf("/") + 1) + f;
 export const mainFile = () => mainSel.value;
@@ -475,6 +481,7 @@ export const mainFile = () => mainSel.value;
 export async function insertData(code: string) {
   const [p, f] = [project!, file];
   const taken = (await readIndex()).labels.map((l) => l.label);
+  if (mainSel.value && (await preambles(p, mainSel.value)).some((t) => OWN_PLOT.test(t))) code = code.replace("\\plot", "\\dataplot");
   if (!isOpen(p) || f !== file) return;
   // a second plot of the same file has a label of its own
   code = code.replace(/(\blabel=)((?:fig|tab):[^,\]]+)/, (_, key, label) => {
@@ -500,7 +507,7 @@ export async function insertData(code: string) {
   const [from, insert] = line.text.trim() ? [line.to, `\n${code}`] : [line.from, code];
   view.dispatch({ changes: { from, to: line.text.trim() ? from : line.to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input" });
   view.focus();
-  useData();
+  useData("dataplot");
 }
 
 /** The columns of a data file, by the name that TeX has for it. */

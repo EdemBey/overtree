@@ -90,6 +90,7 @@
 \str_const:Nn \c__otd_quote_str { " }
 \regex_const:Nn \c__otd_num_regex { \A [+\-]? (\d+\.?\d*|\.\d+) ([eE][+\-]?\d+)? \Z }
 \regex_const:Nn \c__otd_thousands_regex { \A [+\-]? [1-9]\d{0,2} (,\d{3})+ (\.\d*)? \Z }
+\regex_const:Nn \c__otd_sure_regex { \A [+\-]? [1-9]\d{0,2} ( (,\d{3}){2,} (\.\d*)? | ,\d{3} \.\d* ) \Z } % no decimal comma can be this
 \regex_const:Nn \c__otd_comma_regex { \A [+\-]? \d* , \d+ ([eE][+\-]?\d+)? \Z }
 \regex_const:Nn \c__otd_where_regex { \A \s* (.+?) \s* (!=|<=|>=|=|<|>) \s* (.*?) \s* \Z }
 
@@ -116,7 +117,7 @@
 \cs_generate_variant:Nn \str_case:nnF { V }
 \cs_generate_variant:Nn \str_case:nn { V }
 \cs_generate_variant:Nn \str_if_eq:nnTF { VV }
-\cs_generate_variant:Nn \str_if_eq:nnT { v }
+\cs_generate_variant:Nn \str_if_eq:nnTF { v }
 \cs_generate_variant:Nn \seq_set_split:Nnn { NVV , NnV }
 \cs_generate_variant:Nn \seq_if_in:NnF { NV }
 \cs_generate_variant:Nn \regex_match:NnTF { NV }
@@ -281,7 +282,7 @@
         \int_zero:N \l__otd_n_int
         \tl_set:Nn \l__otd_sepnow_tl { , }
         \tl_set_eq:NN \l__otd_b_tl \l__otd_line_tl % what is in quotes parts nothing
-        \regex_replace_all:nnN { " [^"]* ("|\Z) } { } \l__otd_b_tl
+        \regex_replace_all:nnN { (\A|[,;\t\|]) \s* " ([^"]|"")* ("|\Z) } { \1 } \l__otd_b_tl
         \tl_map_inline:nn { , ; \c__otd_tab_str | }
           {
             \tl_set:Nx \l__otd_a_tl {##1}
@@ -411,19 +412,24 @@
 \cs_new_protected:Npn \__otd_commas:n #1
   {
     \bool_set_false:N \l__otd_thousands_bool
-    \str_if_eq:vnT { g__otd_sep_ \int_use:N \l__otd_id_int _tl } { , }
+    \str_if_eq:vnTF { g__otd_sep_ \int_use:N \l__otd_id_int _tl } { , }
+      { \__otd_commas:nN {#1} \c__otd_thousands_regex } { \__otd_commas:nN {#1} \c__otd_sure_regex }
+  }
+\cs_new_protected:Npn \__otd_commas:nN #1#2
+  {
+    \int_step_inline:nn { \__otd_rows: }
       {
-        \int_step_inline:nn { \__otd_rows: }
+        \tl_set:Nx \l__otd_a_tl { \__otd_get:nn {##1} {#1} }
+        \str_if_in:NnT \l__otd_a_tl { , }
           {
-            \tl_set:Nx \l__otd_a_tl { \__otd_get:nn {##1} {#1} }
-            \str_if_in:NnT \l__otd_a_tl { , }
+            \regex_match:NVTF #2 \l__otd_a_tl { \bool_set_true:N \l__otd_thousands_bool }
               {
-                \regex_match:NVTF \c__otd_thousands_regex \l__otd_a_tl { \bool_set_true:N \l__otd_thousands_bool }
+                \regex_match:NVTF \c__otd_thousands_regex \l__otd_a_tl { }
                   { \regex_match:NVTF \c__otd_comma_regex \l__otd_a_tl { \bool_set_false:N \l__otd_thousands_bool \prg_break: } { } }
               }
           }
-        \prg_break_point:
       }
+    \prg_break_point:
   }
 \cs_new_protected:Npn \__otd_numbers:n #1
   {

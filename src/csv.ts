@@ -49,7 +49,7 @@ export const unreadable = (file: string) => /[%#$&^~\\{}"]/.test(file);
  * otherwise, or stands twice. */
 export function columnName(names: string[], i: number) {
   const name = names[i].trim();
-  if (/^[\p{L}\p{N} _.()/:%#&$-]+$/u.test(name) && names.findIndex((n) => n.trim() === name) === i) return name.replace(/[%#&$]/g, "\\$&");
+  if (/^[\p{L}\p{N} _.()/:%#&$-]+$/u.test(name) && !/\s\s/.test(name) && names.findIndex((n) => n.trim() === name) === i) return name.replace(/[%#&$]/g, "\\$&");
   let n = String(i + 1);
   while (names.some((x) => x.trim() === n)) n = `0${n}`; // a column may be called 2, and names go first
   return n;

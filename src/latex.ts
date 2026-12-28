@@ -101,7 +101,7 @@ export const DATA_VALUES: Record<string, string[]> = {
   bold: ["max", "min"],
 };
 /** One of these commands with its file. */
-export const READS_DATA = /\\(?:plot|dataplot|datatable|datastat|datacell)(?:\[(?:[^\]{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\])?\{[^{}]+\.(?:csv|tsv|dat|txt)\}/i;
+export const READS_DATA = /\\(plot|dataplot|datatable|datastat|datacell)(?:\[(?:[^\]{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\])?\{[^{}]+\.(?:csv|tsv|dat|txt)\}/i;
 /** The options that name columns of the file. */
 export const DATA_COLUMNS = /^(x|y|group|error|columns|sort|where|bold)$/;
 export const STATS = "mean sd median min max sum count".split(" ");

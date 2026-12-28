@@ -296,7 +296,8 @@ export function selectionToSource() {
 /** Selects in the open file what the reader has just selected in the PDF. The PDF keeps its selection and the focus. */
 async function selectInSource() {
   const sel = printedSelection();
-  if (!sel || document.querySelector(".menu")) return;
+  // a picture or a table over the editor hides its cursor, which Insert and Zotero write at: it stays where it was
+  if (!sel || document.querySelector(".menu") || !$("viewer").hidden) return;
   const live = passageSearch();
   const at = await passageLines(sel);
   if (!at || !live() || !pdfSelection()) return;
