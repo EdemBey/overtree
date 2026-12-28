@@ -131,7 +131,7 @@ export const preambleFiles = (text: string) =>
     return names.split(",").map((n) => n.trim().replace(/^\.\//, "")).filter(Boolean).map((f) => (/\.\w+$/.test(f) ? f : f + ext));
   });
 
-const NOTE = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/y;
+const NOTE = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]{0,500}\])?\{/y;
 /** Splits `sel` into the stretches that print together: the running text, and each footnote's words (a selection may
  * start inside one, which `before`, the source just before it, tells). A comment is skipped, braces and all. */
 export function printedParts(before: string, sel: string): string[] {
@@ -164,22 +164,127 @@ export function printedParts(before: string, sel: string): string[] {
   return [main.join(""), ...notes];
 }
 
-/** Drops whole \footnote{…} (and \marginpar, \thanks) groups: they print elsewhere, not beside the words around them. */
-export function dropNotes(t: string) {
-  const re = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/g;
-  let out = "";
-  let last = 0;
+/** Where the whole \footnote{…} (and \marginpar, \thanks) groups of `t` are. */
+function noteSpans(t: string) {
+  const re = new RegExp(NOTE.source, "g");
+  const out: [number, number][] = [];
   for (let m = re.exec(t); m; m = re.exec(t)) {
     let [i, depth] = [m.index + m[0].length, 1];
     for (; i < t.length && depth; i++) if (t[i] === "{" && t[i - 1] !== "\\") depth++; else if (t[i] === "}" && t[i - 1] !== "\\") depth--;
     if (depth) break; // not closed in this stretch: keep it, it may be the one the selection is in
-    out += t.slice(last, m.index);
-    last = re.lastIndex = i;
+    out.push([m.index, (re.lastIndex = i)]);
   }
+  return out;
+}
+
+/** Drops those groups: they print elsewhere, not beside the words around them. */
+export function dropNotes(t: string) {
+  let out = "";
+  let last = 0;
+  for (const [from, to] of noteSpans(t)) (out += t.slice(last, from)), (last = to);
   return out + t.slice(last);
 }
 
+const COMMENT = /(^|[^\\])(%.*)$/gm;
+// these print as something else; bounded like `LOADS`
+const REFERS = /\\(?:[a-zA-Z]{0,20}cite|(?:eq|auto|page|name|[cCvV])?ref|label)\w*\*?(?:\[[^\]]{0,500}\]){0,3}\{[^}]{0,2000}\}/g;
+/** What prints nothing where it stands: a macro's definition, a part that is switched off. */
+const UNPRINTED = /\\(?:(?:new|renew|provide)command|[gex]?def|DeclareMathOperator)(?![a-zA-Z]).*$|\\iffalse(?![a-zA-Z])[^]{0,5000}?\\fi(?![a-zA-Z])/gm;
+
 /** What a stretch of LaTeX prints, roughly: no comments, command names, braces or math dollars. */
 export function sourceText(t: string) {
-  return t.replace(/(^|[^\\])%.*$/gm, "$1").replace(/\\(?:cite|ref|eqref|label)\w*\*?(?:\[[^\]]*\])*\{[^}]*\}/g, " ").replace(/\\([%&$#_{}])|\\[a-zA-Z@]+\*?|[{}$~&]/g, (_, c) => c ?? " "); // \cite and \ref print as something else; \% prints %
+  return t.replace(COMMENT, "$1").replace(REFERS, " ").replace(/\\([%&$#_{}])|\\[a-zA-Z@]+\*?|[{}$~&]/g, (_, c) => c ?? " "); // \% prints %
+}
+
+type Word = { w: string; from: number; to: number };
+const wordsAt = (t: string): Word[] => [...t.matchAll(/\p{N}+(?:\.\p{N}+)+|[\p{L}\p{N}]+/gu)].map((m) => ({ w: m[0].normalize("NFKC").toLowerCase(), from: m.index, to: m.index + m[0].length }));
+
+/** The words `text` prints and where they are in it, in runs that print together: the running text first, then each
+ * footnote. */
+function printedRuns(text: string): Word[][] {
+  const blank = (s: string) => " ".repeat(s.length); // what does not print keeps its length, and the places stay right
+  const code = text.replace(COMMENT, (_, a: string, c: string) => a + blank(c)).replace(UNPRINTED, blank);
+  const notes = noteSpans(code);
+  const runs: Word[][] = [[], ...notes.map(() => [])];
+  let n = 0;
+  for (const w of wordsAt(code.replace(REFERS, blank).replace(/\\\\|\\[a-zA-Z@]+/g, blank))) {
+    while (n < notes.length && notes[n][1] <= w.from) n++;
+    runs[n < notes.length && notes[n][0] <= w.from ? n + 1 : 0].push(w);
+  }
+  return runs;
+}
+
+const NEAR_LINES = 30; // SyncTeX may name another line of the paragraph
+/** The stretch of `text` that prints what is selected in the PDF: chars `from` to `to` of the printed text `printed`.
+ * SyncTeX says that it begins about line `a` and ends about line `b`. Whole words are taken. A word at either end that
+ * has no certain place in the source (a citation, a symbol, a page's head) is left out. Null when the ends are not
+ * certain, or when what lies between them is mostly not what is selected. */
+export function findPassage(text: string, a: number, b: number, printed: string, from: number, to: number): [number, number] | null {
+  const runs = printedRuns(text);
+  const known = new Set(runs.flatMap((r) => r.map((x) => x.w)));
+  const all: Word[] = [];
+  for (const x of wordsAt(printed)) {
+    const p = all[all.length - 1];
+    // the hyphen of a line break: "detec- tor" is "detector", if the source has that word
+    if (p && /^[-\u00ad\u2010]\s+$/.test(printed.slice(p.to, x.from)) && known.has(p.w + x.w)) (p.w += x.w), (p.to = x.to);
+    else all.push(x);
+  }
+  for (const x of all) if (!known.has(x.w)) x.w = bareWord(x.w);
+  const picked = all.filter((x) => x.to > from && x.from < to);
+  if (!picked.length) return null;
+  const lo = all.indexOf(picked[0]);
+  const hi = lo + picked.length - 1;
+
+  const starts = [0, ...[...text.matchAll(/\n/g)].map((m) => m.index + 1)];
+  const around = (line: number) => {
+    const [first, last] = [starts[Math.max(0, line - 1 - NEAR_LINES)] ?? text.length, starts[line + NEAR_LINES] ?? text.length];
+    return runs.flatMap((run, r) => run.flatMap((x, i) => (x.from >= first && x.from < last ? [{ ...x, r, i }] : [])));
+  };
+  const side = (ws: Word[], k: number): [string[], string[]] => [ws.slice(Math.max(0, k - 10), k).map((x) => x.w), ws.slice(k + 1, k + 11).map((x) => x.w)];
+  const alike = (x: [string[], string[]], y: [string[], string[]]) => nearScore(x[0], y[0], true) + nearScore(x[1], y[1], false);
+  const until = performance.now() + 500; // a file of one long line, as in `findPrinted`
+  /** The one place where printed word `k` stands among the words printed around it. */
+  const place = (k: number, among: ReturnType<typeof around>) => {
+    if (performance.now() > until) return null;
+    const ctx = side(all, k);
+    let score = Math.min(4, Math.ceil(alike(ctx, ctx) / 2));
+    let best: (typeof among)[number] | null = null;
+    for (const c of among) {
+      if (c.w !== all[k].w) continue;
+      const s = alike(side(runs[c.r], c.i), ctx);
+      if (s > score || (s === score && !best)) [best, score] = [c, s];
+      else if (s === score) best = { ...c, r: -1 }; // two places alike
+    }
+    return best && best.r >= 0 ? best : null;
+  };
+
+  const half = (hi - lo) / 2; // with more than that left out, the rest is not the passage
+  let first: ReturnType<typeof place> = null;
+  let last: ReturnType<typeof place> = null;
+  let k = lo;
+  for (const near = around(a); !first && k <= lo + half; k++) first = place(k, near);
+  if (!first) return null;
+  // both ends in the running text, or both in one footnote
+  const near = around(b).filter((x) => x.r === first.r && x.i >= first.i);
+  let j = hi;
+  for (; !last && j >= k - 1 && j >= hi - half; j--) last = place(j, near);
+  if (!last) return null;
+  // words were left out at an end: the source goes on there as the print does, or it is another sentence much like it
+  const [before, after] = [runs[first.r][first.i - 1], runs[last.r][last.i + 1]];
+  if (k - 1 > lo && before && !side(all, k - 1)[0].includes(before.w)) return null;
+  if (j + 1 < hi && after && !side(all, j + 1)[1].includes(after.w)) return null;
+
+  // most of what is selected is in the stretch, and most of the stretch is selected: a table of contents names every
+  // chapter, and does not stand for their text
+  const wordy = (ws: Word[]) => ws.map((x) => x.w).filter((w) => !/^\d+$/.test(w));
+  const share = (ws: string[], of: string[]) => {
+    const left = new Map<string, number>();
+    for (const w of of) left.set(w, (left.get(w) ?? 0) + 1);
+    const n = ws.filter((w) => (left.get(w) ?? 0) > 0 && left.set(w, left.get(w)! - 1)).length;
+    return ws.length ? n / ws.length : 0;
+  };
+  const chosen = wordy(picked);
+  const inside = runs.flatMap((r) => r.filter((x) => x.from >= first.from && x.to <= last.to));
+  if (share(chosen, wordy(inside)) < 0.5 || share(wordy(runs[first.r].slice(first.i, last.i + 1)), chosen) < 0.5) return null;
+  return [first.from, last.to];
 }

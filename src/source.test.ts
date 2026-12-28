@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bareWord, chooseSource, dropNotes, findPrinted, holdsContext, neededEngines, pickInLine, pickWord, preambleFiles, printedParts, rankSources, reached, sourceText } from "./source.ts";
+import { bareWord, chooseSource, dropNotes, findPassage, findPrinted, holdsContext, neededEngines, pickInLine, pickWord, preambleFiles, printedParts, rankSources, reached, sourceText } from "./source.ts";
 
 // ---- printedParts: the stretches of a selection that print together ----
 
@@ -178,4 +178,92 @@ test("neededEngines, preambleFiles: a hostile file does not hold up the window",
 
 test("preambleFiles: what is read before the text begins", () => {
   assert.deepEqual(preambleFiles("\\documentclass[a4paper]{thesis}\n\\input{preamble}\n% \\input{old}\n\\usepackage{style, other}\n\\input{./sty/a.tex}\n\\begin{document}\n\\include{ch1}"), ["thesis.cls", "preamble.tex", "style.sty", "other.sty", "sty/a.tex"]);
+});
+
+// ---- findPassage: the stretch of source a selection in the PDF stands for ----
+
+const CHAPTER = [
+  "\\section{Introduction}\\label{sec:intro}",
+  "",
+  "Sparse arrays are attractive wherever hardware is expensive: a nested layout can resolve more sources than it has elements \\citep{pal2010nested}. The price is \\emph{sensitivity}: the co-array is only as good as the assumed positions.",
+  "",
+  "In practice positions are never exact. Arrays mounted on a vehicle flex, and towed arrays sway.\\footnote{Ibarra measured this on the harbour data set.}",
+  "Calibration with a known source removes % not all of it",
+  "most of the error, but it needs the source, the angle $\\theta$ and an array that stays put afterwards.",
+].join("\n");
+const PAGE = "1 Introduction Sparse arrays are attractive wherever hardware is expensive: a nested layout can resolve more sour- ces than it has elements (Pal and Vaidyanathan, 2010). The price is sensitivity: the co-array is only as good as the assumed positions. In practice positions are never exact. Arrays mounted on a vehicle flex, and towed arrays sway.1 Calibration with a known source removes most of the error, but it needs the source, the angle θ and an array that stays put afterwards. 1Ibarra measured this on the harbour data set. 3";
+/** The source selected for the printed text from `a` to the end of `z`. */
+const passage = (a: string, z: string, lines: [number, number], [src, page] = [CHAPTER, PAGE]) => {
+  const from = page.indexOf(a);
+  const hit = findPassage(src, ...lines, page, from, page.indexOf(z, from) + z.length);
+  return hit && src.slice(...hit);
+};
+
+test("findPassage: from the first to the last word, over commands, comments and lines", () => {
+  assert.equal(passage("price is", "good as", [3, 3]), "price is \\emph{sensitivity}: the co-array is only as good as");
+  assert.equal(passage("known source", "of the error", [6, 7]), "known source removes % not all of it\nmost of the error");
+  assert.equal(passage("never exact", "it needs", [5, 7])?.split("\n").length, 3); // the footnote between them is not in the way
+  assert.equal(passage("vehicle", "vehicle", [5, 5]), "vehicle");
+  assert.equal(passage("ounted on a veh", "ounted on a veh", [5, 5]), "mounted on a vehicle"); // whole words
+  assert.equal(passage("known source", "of the error", [4, 5]), "known source removes % not all of it\nmost of the error"); // SyncTeX a little off
+});
+
+test("findPassage: a word broken at the line's end", () => {
+  assert.equal(passage("layout", "sour-", [3, 3]), "layout can resolve more sources");
+  assert.equal(passage("ces than", "elements", [3, 3]), "sources than it has elements");
+});
+
+test("findPassage: a citation or a symbol at an end is left out, inside it does not matter", () => {
+  assert.equal(passage("more", "Vaidyanathan, 2010", [3, 3]), "more sources than it has elements");
+  assert.match(passage("than it has", "The price", [3, 3])!, /^than it has elements .*The price$/);
+  assert.equal(passage("θ", "stays put", [7, 7]), "and an array that stays put");
+  assert.equal(passage("Pal", "2010", [3, 3]), null);
+  assert.equal(passage("θ", "θ", [7, 7]), null);
+});
+
+test("findPassage: a footnote alone, and never from the text into a footnote", () => {
+  assert.equal(passage("1Ibarra", "harbour", [5, 5]), "Ibarra measured this on the harbour");
+  assert.equal(passage("towed arrays", "sway.1", [5, 5]), "towed arrays sway");
+  // the running text up to its end, its footnote inside the stretch
+  assert.match(passage("In practice", "harbour data set.", [5, 5])!, /^In practice .*stays put afterwards$/s);
+  assert.equal(passage("stays put", "harbour data set.", [7, 5]), null);
+});
+
+test("findPassage: nothing when it is not sure", () => {
+  const twice = "one two three four five six\n\none two three four five six";
+  assert.equal(passage("three", "four", [1, 1], [twice, "one two three four five six"]), null);
+  assert.equal(passage("Sparse", "layout", [3, 3], ["Something else altogether is here", PAGE]), null);
+  assert.equal(findPassage(CHAPTER, 3, 3, "a - b", 2, 3), null); // no word
+  assert.equal(findPassage("", 1, 1, "word", 0, 4), null);
+  // the sentence is gone from the source, one much like it is not
+  const lake = "The boats went out at noon. The first network was trained on the lake data for four days. The second network was trained on the lake data for five weeks. All went well.";
+  const now = "The boats went out at noon. The second network was trained on the lake data for five weeks. All went well.";
+  assert.equal(passage("first", "lake data", [1, 1], [now, lake]), null);
+  assert.equal(passage("trained", "four days", [1, 1], [now, lake]), null);
+  // a table of contents names the chapters; it is not their text
+  const body = (t: string) => `\\section{${t}}\n${"Many words stand in the text of this chapter and say much more. ".repeat(5)}\n`;
+  const src = body("The first method of the paper") + body("A long list of the results") + body("What we learned from it all");
+  const toc = "Contents 1 The first method of the paper 2 A long list of the results 3 What we learned from it all";
+  assert.equal(passage("The first", "it all", [1, 5], [src, toc]), null);
+});
+
+test("findPassage: a macro's definition and what is switched off are not the text", () => {
+  const src = "\\newcommand{\\sys}{Trident}\n\\iffalse\nTrident was trained on the harbour data in May.\n\\fi\n\\sys{} was trained on the harbour data in \\autocite{key} May.";
+  const page = "Results Trident was trained on the harbour data in (Lee, 2020) May.";
+  assert.equal(passage("Trident", "Trident", [5, 5], [src, page]), null);
+  assert.match(passage("was trained", "data in", [5, 5], [src, page])!, /^was trained .* in$/);
+  assert.ok(findPassage(src, 5, 5, page, page.indexOf("was"), page.length)![0] > src.indexOf("\\fi"));
+});
+
+test("findPassage: a decimal number is one word", () => {
+  const src = "ours & 0.91 & 0.87 \\\\\ntheirs & 0.45 & 0.91 \\\\";
+  assert.equal(passage("0.91", "0.87", [1, 1], [src, "ours 0.91 0.87 theirs 0.45 0.91"]), "0.91 & 0.87");
+});
+
+test("findPassage: a long file and a long selection are quick", () => {
+  const many = Array.from({ length: 60000 }, (_, i) => `word${i % 977} the of`).join(" ");
+  const t = performance.now();
+  findPassage(many, 1, 1, many, 0, many.length);
+  for (const bad of ["\\footnote{", "\\footnote[", "\\cite{", "\\cite[", "\\iffalse ", "\\def "]) findPassage(bad.repeat(20000), 1, 1, "a b c", 0, 5);
+  assert.ok(performance.now() - t < 3000, `${performance.now() - t} ms`);
 });
