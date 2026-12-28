@@ -54,7 +54,7 @@ function build() {
   head.append(el("h2", "", "Settings"), ...tabs, el("span", "sp"), Object.assign(button("Close", () => dlg!.close()), { className: "quiet" }));
   const body = el("div", "pl-body");
   const parts = [el("div", "st-accounts"), el("div", "st-usage")];
-  parts[1].append(el("div", "st-limits"), el("div", "st-counted"));
+  parts[1].append(el("div", "st-spent"), el("div", "st-limits"), el("div", "st-counted"));
   body.append(...parts);
   const tab = (at: number) => {
     parts.forEach((p, i) => (p.hidden = i !== at));
@@ -206,39 +206,49 @@ async function limits() {
   box.replaceChildren(title, ...(found.length ? found.map(card) : [el("p", "muted", "No agent is installed.")]), el("p", "muted", "From the agents themselves, for the whole account: what you used outside overtree counts too."));
 }
 
+/** A table of what was used, one row for each of `rows`. */
+function table(title: string, rows: [string, Used][]) {
+  const t = el("table");
+  const line = (tag: "th" | "td", cells: string[], hint = "") => {
+    const tr = Object.assign(el("tr"), { title: hint });
+    tr.append(...cells.map((c) => el(tag, "", c)));
+    return tr;
+  };
+  t.append(
+    line("th", [title, "Runs", "Tokens read", "Written", "API price"]),
+    ...rows.map(([name, u]) => line("td", [name, String(u.runs), short(u.in + u.cached), short(u.out), money(u.usd)], `Read: ${u.in.toLocaleString()} new, ${u.cached.toLocaleString()} from the provider's cache (cheaper)`)),
+  );
+  return t;
+}
+
+const SPANS: [string, number][] = [["Today", 1], ["Last 7 days", 7], ["Last 30 days", 30], ["Last year", 365]];
+/** What overtree itself used: the sums first, and below the plan limits, on what. */
 async function usage() {
-  const box = dlg!.querySelector(".st-counted")!;
   const rows: Row[] = await invoke<string>("plugin_storage_get", { id: "assistant" }).then((s) => JSON.parse(s).usage ?? [], () => []);
+  const sums = el("div", "st-tables");
+  sums.append(table("Period", SPANS.map(([name, n]) => [name, tally(rows, since(n), () => "").all])));
+  dlg!.querySelector(".st-spent")!.replaceChildren(
+    el("h3", "", "Spent by overtree"),
+    sums,
+    el("p", "muted", "Only what you asked in overtree, counted from the first message with this version. The API price is what these tokens would cost without a subscription, by the agent's own figure; with one you do not pay it. “—”: the agent names no price, and sums leave it out. A run you stopped can be missing or too low."),
+  );
+
   const span = Object.assign(el("select"), { onchange: () => ((days = Number(span.value)), paint()) });
   span.setAttribute("aria-label", "Which days");
-  span.append(new Option("Last 7 days", "7"), new Option("Last 30 days", "30"), new Option("Last year", "365"));
+  span.append(...SPANS.map(([name, n]) => new Option(name, String(n))));
   span.value = String(days);
   const head = el("div", "row");
-  head.append(el("h3", "", "Used in overtree"), el("span", "sp"), span);
+  head.append(el("h3", "", "What overtree spent it on"), el("span", "sp"), span);
   const out = el("div", "st-tables");
-  box.replaceChildren(head, out);
+  dlg!.querySelector(".st-counted")!.replaceChildren(head, out);
 
   function paint() {
-    const from = since(days);
-    const { all } = tally(rows, from, () => "");
-    if (!all.runs) return out.replaceChildren(el("p", "muted", "Nothing in these days. It is counted from the first message you send with this version."));
-    const table = (title: string, key: (r: Row) => string) => {
-      const t = el("table");
-      const line = (tag: "th" | "td", cells: string[], hint = "") => {
-        const tr = Object.assign(el("tr"), { title: hint });
-        tr.append(...cells.map((c) => el(tag, "", c)));
-        return tr;
-      };
-      const cells = (name: string, u: Used) => line("td", [name, String(u.runs), short(u.in + u.cached), short(u.out), money(u.usd)], `Read: ${u.in.toLocaleString()} new, ${u.cached.toLocaleString()} from the provider's cache (cheaper)`);
-      t.append(line("th", [title, "Runs", "Tokens read", "Written", "API price"]), ...tally(rows, from, key).by.map(([k, u]) => cells(k, u)));
-      return t;
-    };
+    const by = (title: string, key: (r: Row) => string) => table(title, tally(rows, since(days), key).by);
+    if (!tally(rows, since(days), () => "").all.runs) return out.replaceChildren(el("p", "muted", "Nothing in these days."));
     out.replaceChildren(
-      el("p", "", `${all.runs} ${all.runs === 1 ? "run" : "runs"} · ${short(all.in + all.cached)} tokens read · ${short(all.out)} written · ${all.usd === null ? "no price known" : `would cost ${money(all.usd)} through the API`}`),
-      table("Model", (r) => `${r.model === "default" ? "Default model" : r.model} · ${AGENTS[r.agent]?.[0] ?? r.agent}`),
-      table("Task", (r) => r.task),
-      table("Project", (r) => r.project),
-      el("p", "muted", "The API price is what these tokens would cost without a subscription, by the agent's own figure. With a subscription you do not pay it. “—”: the agent names no price. A run you stopped can be missing or too low. Only what was asked in overtree is here."),
+      by("Model", (r) => `${r.model === "default" ? "Default model" : r.model} · ${AGENTS[r.agent]?.[0] ?? r.agent}`),
+      by("Task", (r) => r.task),
+      by("Project", (r) => r.project),
     );
   }
   paint();

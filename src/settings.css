@@ -1,5 +1,5 @@
 /* The Settings window; the frame and the rows are the Plugins window's (plugins.css). */
-.st-accounts, .st-usage, .st-limits, .st-counted, .st-tables { display: grid; gap: var(--s2); min-width: 0; }
+.st-accounts, .st-usage, .st-spent, .st-limits, .st-counted, .st-tables { display: grid; gap: var(--s2); min-width: 0; }
 .st-accounts[hidden], .st-usage[hidden] { display: none; }
 .st-ai { padding: 0; overflow: visible; }
 .settings p { margin: 0; }
