@@ -1556,6 +1556,7 @@ pub fn run() {
             write_file,
             compile,
             compile_pages,
+            compile_part,
             build_version,
             list_commits,
             diff_tex,

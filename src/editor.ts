@@ -96,6 +96,20 @@ function setMain(rel: string) {
 
 type Dir = { dirs: Map<string, Dir>; files: string[] };
 
+let part: string | null = null; // the one file the PDF pane shows, or none: the whole document
+export function setPart(rel: string | null) {
+  part = rel;
+  $("pdftitle").textContent = rel ? `PDF · only ${rel.slice(rel.lastIndexOf("/") + 1)}` : "PDF";
+  $("wholebtn").hidden = !rel;
+  offerPart();
+}
+/** The button is there while the open file is a part of the document and not the one shown. */
+function offerPart() {
+  $("partbtn").hidden = !!asset || !file.endsWith(".tex") || file === part || file === mainSel.value;
+}
+$("partbtn").onclick = () => (setPart(file), compile());
+$("wholebtn").onclick = () => (setPart(null), compile());
+
 /** Folder tree on the left: folders collapse, the open file is highlighted, ★ marks main. */
 export function buildTree(files: string[]) {
   drawTree(files);
@@ -157,6 +171,7 @@ function drawTree(files: string[]) {
 
 export function markActive() {
   const main = project ? localStorage.getItem(mainKey()) : null;
+  offerPart();
   for (const b of $("tree").querySelectorAll<HTMLElement>(".tfile")) {
     const on = b.dataset.file === (asset ?? file);
     b.classList.toggle("active", on);
@@ -541,6 +556,7 @@ export async function openProject(p: Project) {
   pdfRun++;
   $("pdf").replaceChildren();
   $("pdf").dataset.empty = NO_PDF;
+  setPart(null);
   $("agentmarks").hidden = $("enginebar").hidden = true;
   setPreviewPdf(null);
   setPreviewMain(null);
@@ -610,6 +626,12 @@ export function buildWork(args: { path: string; main: string | null; engine: str
   return b;
 }
 
+function buildPart(args: { path: string; main: string; engine: string; part: string }) {
+  const b = workBuilt.then(() => invoke<Build>("compile_part", args)); // in turn with the builds: it copies their files
+  workBuilt = b.catch(() => {});
+  return b;
+}
+
 /** Shows the agent's edits without waiting for the whole document: TeX stops after the last page that has one, and the
  * pages after it stay as they were, until `compile` builds them all. False where that does not pay or work. */
 export async function compileEdited(p: Project) {
@@ -639,17 +661,19 @@ export async function compile(full = false, after = "") {
   if (!p) return;
   const say = (text: string, error = false) => status(after ? `${after} · ${text}` : text, error);
   if (engineAsked()) return say(PICK_ENGINE);
+  if (full) setPart(null);
+  const only = part;
   const main = localStorage.getItem(mainKey())!;
   const btns = [$<HTMLButtonElement>("compile"), $<HTMLButtonElement>("fullbuild")];
   btns.forEach((x) => (x.disabled = true));
-  say(full ? `Full build of ${main}…` : `Compiling ${main}…`);
+  say(full ? `Full build of ${main}…` : `Compiling ${only ?? main}…`);
   const t = performance.now();
   let texSecs = "";
   try {
     await save();
-    const b = await buildWork({ path: p.path, main, engine: engineSel.value, fast: !full });
+    const b = only ? await buildPart({ path: p.path, main, engine: engineSel.value, part: only }) : await buildWork({ path: p.path, main, engine: engineSel.value, fast: !full });
     texSecs = ((performance.now() - t) / 1000).toFixed(1);
-    if (p !== project) return; // the user left for another project during the build
+    if (p !== project || only !== part) return; // the user left for another project during the build, or asked for another file
     errors = b.errors;
     showErrors(b.log);
     showDiagnostics();
@@ -659,21 +683,27 @@ export async function compile(full = false, after = "") {
     const r = ++pdfRun;
     if (b.pdf) {
       const marks = await agentMarks(p, b.pdf);
+      if (r !== pdfRun) return;
       await renderPdf(() => r === pdfRun, $("pdf"), b.pdf, marks.deco);
       if (r === pdfRun) {
         marks.shown();
         setPreviewPdf(b.pdf);
-        setPreviewMain(main);
+        setPreviewMain(only ?? main); // notes made on a file shown alone are that file's: its pages are not the document's
         drawNotes();
-        reanchor(p, r, b.pdf); // in the background: it reads the whole PDF, and the build is already done
+        if (!only) reanchor(p, r, b.pdf); // in the background: it reads the whole PDF, and the build is already done
       }
+    } else if (previewMain !== (only ?? main)) {
+      $("pdf").replaceChildren(); // the pages there are another document's
+      setPreviewPdf(null);
+      setPreviewMain(null);
     }
     const shown = ((performance.now() - t) / 1000 - Number(texSecs)).toFixed(1);
     const failed = errors.length > 0 || !b.pdf || !!b.log; // a failed build can still leave an older PDF behind
-    const what = errors.length ? plural(errors.length) : failed ? "Build failed" : b.quick ? "Quick pass (refs may lag — Full for final)" : "Compiled";
+    const what = errors.length ? plural(errors.length) : failed ? "Build failed" : only ? `${only} alone` : b.quick ? "Quick pass (refs may lag — Full for final)" : "Compiled";
     say(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
   } catch (e) {
     const err = String(e);
+    if (only && only === part && p === project && previewMain !== only) setPart(null); // the pane still shows what it did
     say(err.startsWith("cannot run") ? `${err} — is TeX installed (MacTeX, TeX Live or MiKTeX)?` : err, true);
   } finally {
     btns.forEach((x) => (x.disabled = false));
@@ -686,6 +716,7 @@ engineSel.onchange = () => {
 };
 mainSel.onchange = () => {
   setMain(mainSel.value);
+  setPart(null);
   engineFits();
   status(`${mainSel.value} is now the main file`);
 };
