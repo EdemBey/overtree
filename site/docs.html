@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OverTree documentation</title>
+<meta name="description" content="How to use OverTree: projects, building, the editor, tables and plots from CSV files, sync, compare, Zotero, the AI assistant, shortcuts.">
+<script>
+  // before first paint, so a dark page never flashes light
+  // localStorage throws where storage is blocked (cookies off): then only the system's theme counts
+  window.saved = { get: () => { try { return localStorage.getItem('theme'); } catch { return null; } },
+    set: t => { try { t ? localStorage.setItem('theme', t) : localStorage.removeItem('theme'); } catch {} } };
+  document.documentElement.dataset.theme = saved.get() || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --primary: #4a55a2; --on-primary: #fff; --primary-container: #dfe0ff; --on-primary-container: #00105b;
+    --secondary-container: #e0e1f9; --on-secondary-container: #191a2c;
+    --surface: #fbf8ff; --surface-1: #f4f2fb; --surface-2: #efedf6; --surface-3: #e9e7f0;
+    --on-surface: #1b1b21; --on-surface-variant: #46464f; --outline: #767680; --outline-variant: #c7c5d0;
+    --code-bg: #1d1f33; --code-fg: #dfe0ff;
+    --shadow: 0 1px 3px rgb(0 0 0 / .12), 0 4px 12px rgb(0 0 0 / .06);
+    color-scheme: light;
+  }
+  /* data-theme is set before first paint by the script in <head>: the saved choice, else the system's */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --primary: #bac3ff; --on-primary: #1a2570; --primary-container: #323c88; --on-primary-container: #dfe0ff;
+    --secondary-container: #444559; --on-secondary-container: #e0e1f9;
+    --surface: #121318; --surface-1: #1b1b21; --surface-2: #1f1f25; --surface-3: #292930;
+    --on-surface: #e4e1e9; --on-surface-variant: #c7c5d0; --outline: #90909a; --outline-variant: #46464f;
+    --code-bg: #0c0d14; --shadow: 0 1px 3px rgb(0 0 0 / .5), 0 8px 24px rgb(0 0 0 / .35);
+  }
+  * { box-sizing: border-box; }
+  .theme { width: 40px; padding: 0; }
+  :root[data-theme="dark"] .theme .moon, :root:not([data-theme="dark"]) .theme .sun { display: none; }
+  body { margin: 0; background: var(--surface); color: var(--on-surface); font: 16px/1.6 "Google Sans Text", "Google Sans", Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--primary); }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 0 24px; }
+  h1, h2, h3 { font-family: "Google Sans Display", "Google Sans", Roboto, system-ui, sans-serif; font-weight: 500; letter-spacing: -.01em; }
+  header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--surface) 85%, transparent); backdrop-filter: blur(12px); }
+  header .wrap { display: flex; align-items: center; gap: 12px; height: 64px; max-width: 1120px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 500; color: var(--on-surface); text-decoration: none; }
+  .brand img { width: 32px; height: 32px; border-radius: 8px; }
+  header nav { margin-left: auto; display: flex; gap: 4px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 100px; border: 0; background: none; color: var(--primary); font: inherit; font-size: 14px; font-weight: 500; text-decoration: none; cursor: pointer; }
+  .btn:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+  .btn svg { width: 18px; height: 18px; fill: currentColor; }
+  main { padding: 32px 0 24px; }
+  h1 { font-size: clamp(32px, 6vw, 48px); line-height: 1.1; margin: 0 0 12px; }
+  h2 { font-size: 26px; margin: 48px 0 8px; }
+  h3 { font-size: 18px; margin: 28px 0 4px; }
+  .lead { font-size: 18px; color: var(--on-surface-variant); }
+  code, pre { font: 13.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  :not(pre) > code { background: var(--surface-3); padding: 1px 6px; border-radius: 6px; overflow-wrap: anywhere; }
+  pre { background: var(--code-bg); color: var(--code-fg); border-radius: 16px; padding: 16px 20px; overflow-x: auto; color-scheme: dark; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--outline-variant); text-align: left; vertical-align: top; }
+  th { color: var(--on-surface-variant); font-weight: 500; }
+    .note { background: var(--surface-1); border-radius: 16px; padding: 12px 18px; }
+  footer { padding: 40px 0 56px; color: var(--on-surface-variant); font-size: 14px; }
+  footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--outline-variant); padding-top: 24px; }
+  footer nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px; }
+  footer nav a { padding: 10px 8px; }
+  html { scroll-padding-top: 80px; }
+  .page { display: grid; grid-template-columns: 220px minmax(0, 820px); gap: 48px; justify-content: center; padding: 0 24px; }
+  .toc { position: sticky; top: 64px; align-self: start; max-height: calc(100vh - 64px); overflow: auto; padding: 40px 0 24px; font-size: 14px; }
+  .toc a { display: block; padding: 5px 12px; border-radius: 100px; color: var(--on-surface-variant); text-decoration: none; }
+  .toc a:hover { background: var(--surface-2); color: var(--on-surface); }
+  kbd { padding: 1px 6px; border-radius: 6px; background: var(--surface-3); font: 13px/1.5 system-ui, sans-serif; white-space: nowrap; }
+  .shot img { display: block; width: 100%; height: auto; border: 1px solid var(--outline-variant); border-radius: 16px; }
+  :root[data-theme="dark"] .shot-light, :root:not([data-theme="dark"]) .shot-dark { display: none !important; }
+  .ex { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: center; margin: 16px 0; }
+  .ex pre { margin: 0; }
+  .ex img { max-width: 100%; height: auto; justify-self: center; padding: 8px; border-radius: 16px; background: #fff; } /* white: made for paper */
+  @media (max-width: 960px) {
+    .page { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .toc { position: static; max-height: none; padding: 24px 0 0; columns: 2; }
+    td:first-child { white-space: normal; }
+  }
+  @media (max-width: 620px) { .ex { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 21q-3.75 0-6.37-2.63T3 12t2.63-6.37T12 3q.35 0 .69.03t.66.07q-1.02.73-1.63 1.89T11.1 7.5q0 2.25 1.58 3.82t3.82 1.58q1.38 0 2.53-.61t1.87-1.64q.05.33.07.66T21 12q0 3.75-2.63 6.38T12 21z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 17q-2.08 0-3.54-1.46T7 12t1.46-3.54T12 7t3.54 1.46T17 12t-1.46 3.54T12 17zM11 5V1h2v4zm0 18v-4h2v4zm8-10v-2h4v2zM1 13v-2h4v2zm16.66-5.24-1.42-1.42 2.83-2.83 1.42 1.42zM4.93 20.49l-1.42-1.42 2.83-2.83 1.42 1.42zm14.14 0-2.83-2.83 1.42-1.42 2.83 2.83zM6.34 7.76 3.51 4.93l1.42-1.42 2.83 2.83z"/></symbol>
+</svg>
+<header>
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="">OverTree</a>
+    <nav>
+      <button class="btn theme" aria-label="Switch light or dark theme" title="Light or dark theme"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
+      <a class="btn" href="./#download">Download</a>
+      <a class="btn" href="https://github.com/EdemBey/overtree">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="page">
+  <nav class="toc" aria-label="On this page">
+    <a href="#start">First steps</a>
+    <a href="#accounts">Accounts and tokens</a>
+    <a href="#projects">Projects</a>
+    <a href="#files">Files</a>
+    <a href="#build">Building the PDF</a>
+    <a href="#editor">The editor</a>
+    <a href="#jump">From the source to the PDF and back</a>
+    <a href="#notes">Highlights and notes</a>
+    <a href="#search">Search</a>
+    <a href="#data">Tables and plots from CSV files</a>
+    <a href="#sync">Sync</a>
+    <a href="#compare">Compare and restore</a>
+    <a href="#zotero">Zotero</a>
+    <a href="#assistant">AI assistant</a>
+    <a href="#backlog">Project notes</a>
+    <a href="#plugins">Plugins</a>
+    <a href="#settings">Settings</a>
+    <a href="#keys">Keyboard shortcuts</a>
+    <a href="#where">Where things are kept</a>
+    <a href="#safety">Projects from other people</a>
+    <a href="#trouble">When something does not work</a>
+  </nav>
+<main>
+  <h1>Documentation</h1>
+  <p class="lead">Everything OverTree does, and how to do it. Shortcuts are written for a Mac; on Windows and Linux press Ctrl for ⌘, Alt for ⌥ and Shift for ⇧. All of them are in <a href="#keys">one table</a>.</p>
+
+  <h2 id="start">First steps</h2>
+  <ol>
+    <li><b>Install OverTree</b> from the <a href="./#download">download page</a>.</li>
+    <li><b>Install what it works with:</b> git, and a TeX distribution that has <code>latexmk</code> and <code>synctex</code>. On macOS that is <a href="https://www.tug.org/mactex/">MacTeX</a>; on Windows <a href="https://tug.org/texlive/windows.html">TeX Live</a>, or <a href="https://miktex.org/">MiKTeX</a> with Perl; on Linux the TeX Live of your distribution. The <a href="https://github.com/EdemBey/overtree#requirements">README</a> has the exact commands.</li>
+    <li><b>Clone a project:</b> paste an Overleaf link (<code>overleaf.com/project/…</code>) or any git address at the top of the window, choose the folder beside it, and press <b>Clone</b>.</li>
+    <li>If the server wants a <b>token</b>, OverTree asks for it. <b>Get a token</b> opens the page that makes one.</li>
+    <li>Click the project, press <b>Compile</b> (<kbd>⌘↵</kbd>), and the PDF appears beside the source.</li>
+  </ol>
+  <p class="note">Overleaf gives git access to projects whose owner has a paid plan. Projects from GitHub, GitLab or your own server need nothing from Overleaf.</p>
+
+  <h2 id="accounts">Accounts and tokens</h2>
+  <p>Each is asked for only when it is first needed. All of them are in <b>Settings</b> (<kbd>⌘,</kbd>), where you can replace, forget or disconnect them.</p>
+  <table>
+    <tr><th>What</th><th>What it is for, and where to get it</th></tr>
+    <tr><td>Git token</td><td>To clone, fetch and sync. One for each server. Overleaf: <a href="https://www.overleaf.com/user/settings">Account settings</a>, the Git integration part. GitHub: a <a href="https://github.com/settings/personal-access-tokens/new">fine-grained token</a> with <i>Contents: Read and write</i>. GitLab: a token with <code>read_repository</code> and <code>write_repository</code>.</td></tr>
+    <tr><td>Overleaf account</td><td>Optional. Shows who wrote each change, and Overleaf's own versions in Compare. Press <b>Connect Overleaf</b> over the project list and sign in on Overleaf's own page. OverTree keeps the sign-in, not your password.</td></tr>
+    <tr><td>Zotero key</td><td>Optional, for the <a href="#zotero">Zotero</a> button. Allow library access, and write access if you want to add and edit sources from OverTree.</td></tr>
+  </table>
+  <p>A token you forget in OverTree stays valid on the server until you revoke it there.</p>
+
+  <h2 id="projects">Projects</h2>
+  <p>The first screen lists your projects. Every one is checked for new commits when OverTree starts; <b>Fetch all</b> checks again.</p>
+  <ul>
+    <li><b>What is new.</b> A chip on the card and a line over the list name the co-authors whose commits you have not seen. Click the chip to compare what you last saw with the newest version.</li>
+    <li><b>Groups.</b> <b>New group</b> makes one. Drag a card onto a group's header, or use the card's <b>Group</b> menu.</li>
+    <li><b>Tags.</b> Add them on a card; click one to see only its projects.</li>
+    <li><b>Order.</b> By last edit, by name, or your own: choose <i>My order</i> and drag the cards.</li>
+    <li><b>Graph.</b> Projects and the people they were written with. A shared person pulls projects together.</li>
+    <li><b>Forget</b> takes a project off the list. Its files stay on your disk.</li>
+  </ul>
+  <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/groups.png" alt="The project list in groups" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/groups.png" alt="The project list in groups" width="2880" height="1800"></p>
+
+  <h2 id="files">Files</h2>
+  <p>The left pane shows every file of the project. TeX files, scripts and notes open as text. Others open in a viewer:</p>
+  <ul>
+    <li><b>Pictures</b> (PNG, JPEG, GIF, WebP, SVG) and <b>PDFs</b>.</li>
+    <li><b>Tables of data</b> (CSV, TSV), with a form that makes a table or a plot of them: see <a href="#data">Tables and plots from CSV files</a>.</li>
+  </ul>
+  <p>The star marks the main file, the one TeX starts with. Change it with <b>Main file</b> in the status bar. Files are saved as you type.</p>
+
+  <h2 id="build">Building the PDF</h2>
+  <table>
+    <tr><th>Button</th><th></th></tr>
+    <tr><td><b>Compile</b> <kbd>⌘↵</kbd></td><td>One quick pass. References and the table of contents may be one build behind. The first build is always a full one.</td></tr>
+    <tr><td><b>Full</b> <kbd>⇧⌘↵</kbd></td><td>Runs latexmk until references and the bibliography settle.</td></tr>
+    <tr><td><b>This file only</b></td><td>Over the PDF, when a chapter or another part is open. Builds and shows that file alone, with the preamble of the project. References take their numbers from the last build of the whole document; chapters and pages count from 1. <b>Whole document</b> goes back. It works with pdfLaTeX, XeLaTeX and LuaLaTeX.</td></tr>
+  </table>
+  <p><b>The engine</b> is chosen in the status bar: pdfLaTeX, LaTeX, XeLaTeX or LuaLaTeX. When the project seems to need another one than is set, a bar over the PDF asks whether to switch.</p>
+  <p><b>Errors</b> are listed under the editor. Click one to go to its line. If nothing has changed since the last build, TeX does not run again.</p>
+
+  <h2 id="editor">The editor</h2>
+  <p><b>Completion.</b> Type <code>\</code> for commands, those most used first and those of your project too. Inside the braces it offers what belongs there:</p>
+  <table>
+    <tr><th>After</th><th>It offers</th></tr>
+    <tr><td><code>\cite{</code></td><td>The keys of your <code>.bib</code>, with titles</td></tr>
+    <tr><td><code>\ref{</code>, <code>\eqref{</code>, <code>\cref{</code></td><td>The labels of the project</td></tr>
+    <tr><td><code>\begin{</code></td><td>Environments; the <code>\end</code> is written with it</td></tr>
+    <tr><td><code>\input{</code>, <code>\includegraphics{</code></td><td>The files that fit</td></tr>
+    <tr><td><code>\usepackage{</code>, <code>\documentclass{</code></td><td>Common packages and classes</td></tr>
+    <tr><td><code>\plot{</code>, <code>\datatable{</code></td><td>Your CSV files; in the brackets, options and column names</td></tr>
+  </table>
+  <p><b>Comments.</b> <kbd>⌘/</kbd> comments lines out and in again. <kbd>⇧⌘C</kbd> starts a comment for your co-authors: a <code>%</code> line with your name and the date.</p>
+  <p><b>Bold and italic:</b> <kbd>⌘B</kbd> and <kbd>⌘I</kbd> put the selected text in <code>\textbf</code> or <code>\textit</code>.</p>
+  <p><b>Right-click</b> for the same actions. With Shift you get the system's menu instead, with its spelling suggestions.</p>
+  <p><b>Vim.</b> The <b>Vim Mode</b> button over the editor turns it on. <code>:w</code> compiles.</p>
+
+  <h2 id="jump">From the source to the PDF and back</h2>
+  <ul>
+    <li><b>Source to PDF:</b> text you select in the source is marked in the PDF. <b>Show in PDF</b> (<kbd>⌥⌘J</kbd>) goes to the line of the cursor.</li>
+    <li><b>PDF to source:</b> double-click a word, or ⌘-click it, and the editor goes to that place, in whichever file it is.</li>
+    <li><b>A whole passage:</b> select text in the PDF and the same passage is selected in the source. When it is in another file, the status bar names the file, and <b>Show in source</b> by the selection opens it. Where the place is not certain, nothing is selected.</li>
+  </ul>
+  <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/selection.png" alt="A sentence selected in the source and marked in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/selection.png" alt="A sentence selected in the source and marked in the PDF" width="2880" height="1800"></p>
+
+  <h2 id="notes">Highlights and notes</h2>
+  <p>Select text in the PDF and choose <b>Highlight</b> (<kbd>⇧⌘H</kbd>) or <b>Note</b>. With ⌥ held, a double-click anywhere on the page leaves a note there. <b>Highlights</b> over the PDF lists them all; <b>Copy all</b> gives them as text.</p>
+  <p>They are yours: they stay on this computer and are never sent with a sync.</p>
+
+  <h2 id="search">Search</h2>
+  <ul>
+    <li><kbd>⇧⌘F</kbd> searches every text file of the project.</li>
+    <li><kbd>⌘F</kbd> searches the open file, or the PDF when the pointer is on it.</li>
+  </ul>
+
+  <h2 id="data">Tables and plots from CSV files</h2>
+  <p>Write a command in your text, and OverTree makes a table, a plot or a number from a CSV file. When the file changes, the paper changes with the next build.</p>
+  <pre>\plot{training.csv}
+\datatable{runs.csv}
+The mean accuracy is \datastat{runs.csv}{accuracy}{mean}.</pre>
+  <p><b>Nothing to install.</b> With the first such command OverTree adds the file <code>overtree-data.sty</code> beside your main file and the line <code>\usepackage{overtree-data}</code> to its preamble. It is an ordinary LaTeX package, so the paper also builds on Overleaf and for co-authors who do not use OverTree.</p>
+  <p><b>Without writing it yourself:</b> open the CSV file from the list of files, choose what to make and which columns, and press <b>Insert</b>. The command goes where the cursor is in your <code>.tex</code> file.</p>
+
+  <h3 id="data-commands">The four commands</h3>
+  <table>
+    <tr><th>Command</th><th>What it gives</th></tr>
+    <tr><td><code>\datatable[options]{file}</code></td><td>A table</td></tr>
+    <tr><td><code>\plot[options]{file}</code></td><td>A plot. <code>\dataplot</code> is the same, for when another package has a <code>\plot</code></td></tr>
+    <tr><td><code>\datastat[options]{file}{column}{mean}</code></td><td>A number in the text: <code>mean</code>, <code>sd</code>, <code>median</code>, <code>min</code>, <code>max</code>, <code>sum</code> or <code>count</code></td></tr>
+    <tr><td><code>\datacell[options]{file}{column}{3}</code></td><td>One cell, here the one in the third row</td></tr>
+  </table>
+  <p>Options go in the brackets, with commas between them. A value that has a comma itself goes in braces: <code>y={train, test}</code>. The path of the file starts at the folder of the main file. A column is its name in the first line of the file, or its number.</p>
+
+  <h3 id="data-examples">Examples</h3>
+  <p>These use three made-up files. <code>runs.csv</code> has the columns model, task, accuracy, sd and loss; <code>training.csv</code> has epoch, train and test; <code>scores.csv</code> has a method and a score for each task.</p>
+  <div class="ex"><pre>\datatable[
+  columns={model, task, accuracy, loss},
+  bold={accuracy=max, loss=min},
+  digits=2
+]{runs.csv}</pre><img loading="lazy" src="shots/data/table.svg" alt="A table with the best accuracy and the best loss in bold" width="220" height="137"></div>
+  <div class="ex"><pre>\plot[
+  xlabel=Epoch, ylabel=Loss,
+  names={Train, Test}
+]{training.csv}</pre><img loading="lazy" src="shots/data/line.svg" alt="Two lines, the loss in training and in the test by epoch" width="285" height="194"></div>
+  <div class="ex"><pre>\plot[
+  x=task, y=accuracy, group=model,
+  error=sd, ylabel=Accuracy
+]{runs.csv}</pre><img loading="lazy" src="shots/data/bar.svg" alt="Bars for two models on three tasks, with error bars" width="287" height="196"></div>
+  <div class="ex"><pre>\plot[type=heatmap, digits=2]{scores.csv}</pre><img loading="lazy" src="shots/data/heat.svg" alt="A heat map of three methods by three tasks" width="291" height="155"></div>
+  <div class="ex"><pre>\plot[
+  type=scatter, x=accuracy, y=loss,
+  trend
+]{runs.csv}</pre><img loading="lazy" src="shots/data/scatter.svg" alt="Points with a straight trend line" width="285" height="169"></div>
+  <div class="ex"><pre>\plot[
+  type=box, y={Day, Night, Rain}
+]{scores.csv}</pre><img loading="lazy" src="shots/data/box.svg" alt="Three box plots side by side" width="268" height="155"></div>
+
+  <h3 id="data-types">Types of plot</h3>
+  <table>
+    <tr><th><code>type=</code></th><th></th></tr>
+    <tr><td><code>line</code></td><td>Lines with markers. The default when x is a number</td></tr>
+    <tr><td><code>bar</code>, <code>hbar</code></td><td>Upright bars, and bars that lie. <code>bar</code> is the default when x is text</td></tr>
+    <tr><td><code>stacked</code>, <code>area</code></td><td>Bars or areas on top of each other. A missing value counts as 0</td></tr>
+    <tr><td><code>scatter</code></td><td>Points</td></tr>
+    <tr><td><code>step</code></td><td>A line that goes in steps</td></tr>
+    <tr><td><code>hist</code></td><td>A histogram of a column; <code>bins=20</code> sets the number of bars</td></tr>
+    <tr><td><code>box</code></td><td>A box plot for each column</td></tr>
+    <tr><td><code>heatmap</code></td><td>A coloured square for each number. It needs two rows and two columns or more</td></tr>
+  </table>
+
+  <h3 id="data-options">Options for all four commands</h3>
+  <table>
+    <tr><th>Option</th><th></th></tr>
+    <tr><td><code>where={model=A, epoch&gt;10}</code></td><td>Only these rows. All conditions have to hold. Signs: <code>= != &lt; &gt; &lt;= &gt;=</code></td></tr>
+    <tr><td><code>rows=1-20</code>, <code>every=10</code></td><td>A part of the rows; every tenth row</td></tr>
+    <tr><td><code>sort=acc</code>, <code>sort=-acc</code></td><td>From low to high; from high to low</td></tr>
+    <tr><td><code>digits=2</code></td><td>Digits after the point</td></tr>
+    <tr><td><code>sep=;</code></td><td>The sign between the cells. It is found by itself when it is a comma, a semicolon, a bar or a tab; <code>sep=tab</code> names a tab</td></tr>
+    <tr><td><code>header=false</code></td><td>The first line is data too. Columns then go by number</td></tr>
+    <tr><td><code>tex</code></td><td>The cells hold LaTeX, such as <code>$x^2$</code>. Otherwise they are printed as plain text</td></tr>
+  </table>
+
+  <h3>Options for tables and plots</h3>
+  <table>
+    <tr><th>Option</th><th></th></tr>
+    <tr><td><code>caption={…}</code></td><td>Makes it a numbered table or figure that floats. Without a caption it stands where you write it</td></tr>
+    <tr><td><code>label=fig:loss</code></td><td>For <code>\ref</code>. It needs a caption</td></tr>
+    <tr><td><code>place=t</code></td><td>Where it may float, as in <code>\begin{figure}[t]</code></td></tr>
+    <tr><td><code>names={A, B}</code></td><td>Other names for the columns, or for the lines in the legend. An empty one keeps the name in the file</td></tr>
+  </table>
+
+  <h3>Options for tables</h3>
+  <table>
+    <tr><th>Option</th><th></th></tr>
+    <tr><td><code>columns={a, b}</code></td><td>Which columns, and in what order</td></tr>
+    <tr><td><code>bold=max</code>, <code>bold={acc=max, loss=min}</code></td><td>The best number of each column in bold</td></tr>
+    <tr><td><code>align=lrr</code></td><td>Left, right or centred. By itself numbers go right and text left</td></tr>
+    <tr><td><code>font=\small</code>, <code>fit</code></td><td>Smaller type; shrink the table to the width of the text</td></tr>
+    <tr><td><code>long</code>, <code>long=false</code></td><td>Over several pages, or not. By itself a table does this when it has more than 45 rows, except in two columns, inside a float and on slides</td></tr>
+  </table>
+
+  <h3>Options for plots</h3>
+  <table>
+    <tr><th>Option</th><th></th></tr>
+    <tr><td><code>x=epoch</code>, <code>y={train, test}</code></td><td>Which columns. By itself x is the first column, and y all the others that hold numbers</td></tr>
+    <tr><td><code>group=model</code></td><td>One line, or one colour of bars, for each value of that column</td></tr>
+    <tr><td><code>error=sd</code></td><td>Error bars from a column</td></tr>
+    <tr><td><code>trend</code></td><td>The straight line nearest to the points</td></tr>
+    <tr><td><code>xlabel</code>, <code>ylabel</code>, <code>title</code></td><td>Texts. By itself an axis has the name of its column</td></tr>
+    <tr><td><code>legend=south east</code></td><td>Where the legend stands; also <code>outside</code> and <code>none</code></td></tr>
+    <tr><td><code>xmin</code>, <code>xmax</code>, <code>ymin</code>, <code>ymax</code></td><td>The ends of the axes</td></tr>
+    <tr><td><code>log=y</code></td><td>A logarithmic axis: <code>x</code>, <code>y</code> or <code>xy</code></td></tr>
+    <tr><td><code>values</code></td><td>Write the numbers on the plot</td></tr>
+    <tr><td><code>markers=false</code>, <code>smooth</code>, <code>grid=false</code></td><td>No markers; rounded lines; no grid</td></tr>
+    <tr><td><code>width=8cm</code>, <code>height=5cm</code></td><td>The size. By itself 0.8 of the width of the text</td></tr>
+    <tr><td><code>axis={…}</code>, <code>style={…}</code></td><td>Anything else that <a href="https://ctan.org/pkg/pgfplots">pgfplots</a> knows, for the axis or for the lines</td></tr>
+  </table>
+
+  <h3 id="data-good">Good to know</h3>
+  <ul>
+    <li><b>Commas in numbers.</b> <code>0,5</code> is read as 0.5. In a file whose cells are parted by commas, <code>"1,234"</code> is 1234, unless the same column also has numbers such as <code>0,5</code>.</li>
+    <li><b>Empty cells</b>, <code>NA</code>, <code>NaN</code>, <code>null</code> and <code>-</code> count as no number and are left out.</li>
+    <li><b><code>sd</code></b> is the standard deviation of a sample (it divides by n − 1), so it needs two numbers or more.</li>
+    <li><b>A name with <code>%</code>, <code>#</code>, <code>&amp;</code> or <code>$</code></b> is written with a backslash: <code>y=acc \%</code>. A name with a comma goes by the number of its column.</li>
+    <li><b>File names</b> with <code>% # $ &amp; ^ ~ \ { }</code> or a quote in them do not work: TeX cannot read them.</li>
+    <li><b>Big files</b> take time: 10,000 rows add a few seconds to each build. Use <code>rows</code> or <code>every</code>, or make a smaller file.</li>
+    <li>The package needs a TeX from the end of 2020 or later, with <code>pgfplots</code>.</li>
+  </ul>
+
+  <h2 id="sync">Sync</h2>
+  <p>One button: it commits what you changed, brings the commits of your co-authors, merges, and pushes. The commit message is written from the changes; click the state beside the button to read or change it.</p>
+  <ul>
+    <li><b>Same paragraph, different words:</b> such edits merge by themselves.</li>
+    <li><b>A real conflict</b> stops the sync before anything is pushed. Over each conflict in the editor choose <b>Keep mine</b>, <b>Keep theirs</b> or <b>Keep both</b>, then press Sync. Or undo the merge, and your files are as they were before.</li>
+    <li><b>Auto-sync</b> (status bar) syncs one minute after you stop typing, and when co-authors push. Unfinished text is published too, as on Overleaf. It waits when a conflict is open or an AI agent has changed files you have not looked at.</li>
+    <li><b>Never published:</b> new files that look like keys or passwords (<code>.env</code>, <code>.pem</code>, SSH keys), and what TeX leaves beside the source.</li>
+  </ul>
+  <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/conflict.png" alt="A conflict in the editor with Keep mine, Keep theirs and Keep both above it" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/conflict.png" alt="A conflict in the editor with Keep mine, Keep theirs and Keep both above it" width="2880" height="1800"></p>
+
+  <h2 id="compare">Compare and restore</h2>
+  <p>Press <b>Compare</b> and choose an old and a new version: commits, Overleaf's own versions, or your work that is not committed yet. The changes are listed word by word under their sections and marked in the new PDF. <kbd>J</kbd> and <kbd>K</kbd> go to the next and the previous one; <b>Old PDF</b> shows the old version beside the new.</p>
+  <p><b>Restore this version</b> makes all your files the old version; a single file can be restored from the list. This changes only your copy. What was there is kept in the history, and nothing is published until you sync.</p>
+  <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/compare-fetch.png" alt="Changes of co-authors listed word by word and marked in the new PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/compare-fetch.png" alt="Changes of co-authors listed word by word and marked in the new PDF" width="2880" height="1800"></p>
+
+  <h2 id="zotero">Zotero</h2>
+  <ol>
+    <li>Press <b>Zotero</b> in the status bar, paste a key, and choose a collection and the <code>.bib</code> file it goes into.</li>
+    <li><b>Update</b> in the same menu brings the papers of the collection into the file. The next sync publishes them.</li>
+    <li><b>Find, cite or add a source…</b> searches your library. Click a source to cite it at the cursor. Paste a DOI or an arXiv link to add a new paper.</li>
+  </ol>
+  <p>Entries that did not come from your collection are never changed or removed, and a paper that is already in the file keeps its key, so no <code>\cite</code> breaks. Papers in subcollections are not included, and a paper you remove from Zotero stays in the <code>.bib</code>.</p>
+
+  <h2 id="assistant">AI assistant</h2>
+  <p>A plugin that puts a coding agent beside your paper. Install <b>AI assistant</b> in the Plugins window (<kbd>⇧⌘X</kbd>). It works with an agent on your computer: Claude Code, Codex, Antigravity, or OpenCode, which takes an API key of any provider. If you have none, it offers to install OpenCode.</p>
+  <table>
+    <tr><th>Mode</th><th></th></tr>
+    <tr><td><b>Plan</b></td><td>Reads the project and says what it would do. It cannot change the paper.</td></tr>
+    <tr><td><b>Build</b></td><td>Edits the files. Its edits are marked in the PDF, auto-sync waits until you have looked, and nothing is published until you sync.</td></tr>
+  </table>
+  <p>Type <code>@</code> to name a file, or <code>/</code> at the start of a message for a skill:</p>
+  <table>
+    <tr><th>Skill</th><th></th></tr>
+    <tr><td><code>/analyze</code></td><td>Reads the whole project and writes down what it is</td></tr>
+    <tr><td><code>/interview</code></td><td>Asks about your goals and writes them down</td></tr>
+    <tr><td><code>/next</code></td><td>Where you stopped, and what to do next</td></tr>
+    <tr><td><code>/review</code></td><td>Reads the paper as a strict reviewer would</td></tr>
+    <tr><td><code>/check</code></td><td>Looks for slips before you submit</td></tr>
+    <tr><td><code>/cite</code></td><td>Finds claims that need a source</td></tr>
+    <tr><td><code>/polish</code></td><td>Corrects the language of the selected text</td></tr>
+    <tr><td><code>/rebuttal</code></td><td>Plans the answer to reviewers; paste the reviews after it</td></tr>
+  </table>
+  <p>In its answers, files, lines and pictures of the project are links: click one to open it.</p>
+  <p class="note">What the agent reads goes to its provider, under your own account there. It gets no shell. Codex can also read files outside the project: in a project you do not trust, use Claude Code.</p>
+
+  <h2 id="backlog">Project notes</h2>
+  <p><b>Tools → Project notes</b> (<kbd>⇧⌘B</kbd>): one short page for each project, with its goals, what is true now, what is left to do, decisions, and ideas that were dropped. The assistant reads it before it works and keeps it up to date. The page is a plain file, <code>.overtree/backlog.md</code>, that stays on this computer.</p>
+
+  <h2 id="plugins">Plugins</h2>
+  <p><b>Tools → Plugins…</b> (<kbd>⇧⌘X</kbd>) installs, updates, switches off and removes them. Before a plugin is installed you see what it will be able to do. There are two now: the AI assistant, and a word count by section. You can also <a href="plugins.html">write your own</a>.</p>
+
+  <h2 id="settings">Settings</h2>
+  <p><kbd>⌘,</kbd> or the ⋯ menu on the first screen. Here are the saved git tokens, the Overleaf and Zotero sign-ins, the AI agents on this computer, and how much of each AI plan is used. OverTree looks for a new version once a day; <b>Check for updates</b> in the ⋯ menu does it now.</p>
+
+  <h2 id="keys">Keyboard shortcuts</h2>
+  <table>
+    <tr><th>Mac</th><th>Windows, Linux</th><th></th></tr>
+    <tr><td><kbd>⌘↵</kbd></td><td><kbd>Ctrl+Enter</kbd></td><td>Compile; in Compare, compare again</td></tr>
+    <tr><td><kbd>⇧⌘↵</kbd></td><td><kbd>Ctrl+Shift+Enter</kbd></td><td>Full build</td></tr>
+    <tr><td><kbd>⌘S</kbd></td><td><kbd>Ctrl+S</kbd></td><td>Save now</td></tr>
+    <tr><td><kbd>⌥⌘J</kbd></td><td><kbd>Ctrl+Alt+J</kbd></td><td>Show in PDF, or the selected PDF text in the source</td></tr>
+    <tr><td><kbd>⌘F</kbd></td><td><kbd>Ctrl+F</kbd></td><td>Search the open file, or the PDF under the pointer</td></tr>
+    <tr><td><kbd>⇧⌘F</kbd></td><td><kbd>Ctrl+Shift+F</kbd></td><td>Search all files</td></tr>
+    <tr><td><kbd>⌘B</kbd>, <kbd>⌘I</kbd></td><td><kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd></td><td>Bold, italic</td></tr>
+    <tr><td><kbd>⌘/</kbd></td><td><kbd>Ctrl+/</kbd></td><td>Comment out, and back</td></tr>
+    <tr><td><kbd>⇧⌘C</kbd></td><td><kbd>Ctrl+Shift+C</kbd></td><td>Comment for co-authors</td></tr>
+    <tr><td><kbd>⇧⌘H</kbd></td><td><kbd>Ctrl+Shift+H</kbd></td><td>Highlight the selected PDF text</td></tr>
+    <tr><td><kbd>⌥⌘1</kbd>, <kbd>2</kbd>, <kbd>3</kbd></td><td><kbd>Ctrl+Alt+1</kbd>, <kbd>2</kbd>, <kbd>3</kbd></td><td>Fold or open a pane</td></tr>
+    <tr><td><kbd>J</kbd>, <kbd>K</kbd></td><td><kbd>J</kbd>, <kbd>K</kbd></td><td>In Compare: next, previous change</td></tr>
+    <tr><td><kbd>⇧⌘B</kbd></td><td><kbd>Ctrl+Shift+B</kbd></td><td>Project notes</td></tr>
+    <tr><td><kbd>⇧⌘X</kbd></td><td><kbd>Ctrl+Shift+X</kbd></td><td>Plugins</td></tr>
+    <tr><td><kbd>⌘,</kbd></td><td><kbd>Ctrl+,</kbd></td><td>Settings</td></tr>
+  </table>
+
+  <h2 id="where">Where things are kept</h2>
+  <p>A project is an ordinary git folder: you can use it with any other program. OverTree adds three folders that never go into git:</p>
+  <table>
+    <tr><th>Folder</th><th></th></tr>
+    <tr><td><code>.cache/</code></td><td>What TeX makes while it builds. Safe to delete</td></tr>
+    <tr><td><code>builds/</code></td><td>PDFs of the last 20 committed versions</td></tr>
+    <tr><td><code>.overtree/</code></td><td>Your highlights and notes, the project notes, the link to Zotero</td></tr>
+  </table>
+  <p>The list of projects, tokens and sign-ins are in OverTree's own settings folder, never in a project. The <a href="https://github.com/EdemBey/overtree#where-things-are-kept">README</a> has the exact paths.</p>
+
+  <h2 id="safety">Projects from other people</h2>
+  <p>A LaTeX file is a program: TeX does what it says. On <b>macOS</b> OverTree runs TeX in a sandbox. It has no network, writes only in the project and in TeX's own cache, and cannot read the rest of your home folder. On <b>Windows and Linux</b> there is no sandbox, only a limit of 10 minutes, so build only projects you trust there.</p>
+
+  <h2 id="trouble">When something does not work</h2>
+  <table>
+    <tr><th>What you see</th><th>What to do</th></tr>
+    <tr><td>macOS or Windows does not open the app</td><td>The builds are not signed. macOS: System Settings → Privacy &amp; Security → <b>Open Anyway</b>. Windows: <b>More info</b>, then <b>Run anyway</b>. The one-line install on the <a href="./#download">download page</a> avoids this on macOS.</td></tr>
+    <tr><td>latexmk is not found</td><td>Install a TeX distribution, then start OverTree again. On Windows with MiKTeX, latexmk also needs Perl.</td></tr>
+    <tr><td>Fonts or packages fail to load</td><td>The project may need another engine: try XeLaTeX or LuaLaTeX in the status bar.</td></tr>
+    <tr><td>References show ??</td><td>Press <b>Full</b>.</td></tr>
+    <tr><td>The PDF does not jump to the source</td><td>Build once more: the link between the two is made by the build. Text that TeX makes itself, such as a table of contents, has no place in the source.</td></tr>
+    <tr><td>The server rejected the token</td><td>It has run out or was revoked. Make a new one and paste it in Settings.</td></tr>
+    <tr><td><code>\plot</code> is an undefined command</td><td>Check that the main file has <code>\usepackage{overtree-data}</code> before <code>\begin{document}</code>, and that <code>overtree-data.sty</code> is beside it.</td></tr>
+  </table>
+  <p>Something else? <a href="https://github.com/EdemBey/overtree/issues">Open an issue</a>, and say which system you use and what the status bar says.</p>
+</main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>OverTree · built with Tauri</span>
+    <nav>
+      <a href="./">Home</a>
+      <a href="plugins.html">Writing a plugin</a>
+      <a href="https://github.com/EdemBey/overtree/issues">Issues</a>
+    </nav>
+  </div>
+</footer>
+<script>
+  document.querySelector('.theme').onclick = () => {
+    const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    // back to the system's own theme: forget the choice, so the page follows the system again
+    saved.set(t === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') ? null : t);
+  };
+</script>
+</body>
+</html>

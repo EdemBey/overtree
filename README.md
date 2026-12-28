@@ -22,6 +22,7 @@
   <a href="https://edembey.github.io/overtree/">Website</a> ·
   <a href="#download--build">Install</a> ·
   <a href="#features">Features</a> ·
+  <a href="https://edembey.github.io/overtree/docs.html">Documentation</a> ·
   <a href="https://github.com/EdemBey/overtree/releases">Releases</a> ·
   <a href="#support">Support</a>
 </p>
