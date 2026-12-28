@@ -363,16 +363,21 @@ fn drop_tokens(path: &Path, pick: impl Fn(&str) -> bool) -> Result<usize, String
     Ok(gone)
 }
 
-/// The hosts that have a saved git token (names only, never a value). The Overleaf web session is not one.
+/// Whether `k` in the tokens file names a git host: the Overleaf web session and the Zotero key do not.
+fn is_git_host(k: &str) -> bool {
+    k != OVERLEAF_SESSION && k != ZOTERO
+}
+
+/// The hosts that have a saved git token (names only, never a value).
 #[tauri::command]
 fn git_token_hosts() -> Vec<String> {
-    load_tokens().into_keys().filter(|k| k != OVERLEAF_SESSION).collect()
+    load_tokens().into_keys().filter(|k| is_git_host(k)).collect()
 }
 
 /// Forgets the git token of `host`, or of every host when it is None; the next Sync or Fetch asks again.
 #[tauri::command]
 fn forget_git_tokens(host: Option<String>) -> Result<usize, String> {
-    drop_tokens(&tokens_path()?, |k| k != OVERLEAF_SESSION && host.as_deref().is_none_or(|h| h == k))
+    drop_tokens(&tokens_path()?, |k| is_git_host(k) && host.as_deref().is_none_or(|h| h == k))
 }
 
 /// Clones `url` into `parent/<repo name>`. Errors with `AUTH_REQUIRED:<host>` when the
@@ -797,25 +802,162 @@ fn overleaf_curl(url: &str, cookie: &str, to: Option<&Path>) -> Result<String, S
     if let Some(f) = to {
         c.arg("-o").arg(f);
     }
+    curl_with(c, &format!("url = \"{url}\"\nheader = \"Cookie: {cookie}\"\nheader = \"Accept: application/json\"\n")).map_err(|err| {
+        // only 401 (or a login page, see the parsers) means signed out; a 403 is one project we may not read
+        if is_http_401(&err) { "OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into() } else { format!("Overleaf: {err}") }
+    })
+}
+
+/// Runs `c`, a curl that reads its config from stdin (`-K -`), with `cfg` as that config: secrets stay off the
+/// command line. Gives the body, or curl's own message.
+fn curl_with(mut c: Command, cfg: &str) -> Result<String, String> {
     let mut child = c
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot run curl: {e}"))?;
-    let cfg = format!("url = \"{url}\"\nheader = \"Cookie: {cookie}\"\nheader = \"Accept: application/json\"\n");
     std::io::Write::write_all(child.stdin.as_mut().unwrap(), cfg.as_bytes()).map_err(|e| e.to_string())?;
     drop(child.stdin.take());
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        // only 401 (or a login page, see the parsers) means signed out; a 403 is one project we may not read
-        if is_http_401(&err) {
-            return Err("OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into());
-        }
-        return Err(format!("Overleaf: {err}"));
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+// ---- Zotero: its web API, with the user's own key ----
+
+const ZOTERO: &str = "zotero"; // key in tokens.toml: a Zotero API key
+const ZOTERO_412: &str = "This source was changed in Zotero meanwhile, so nothing was saved: open it again";
+
+#[tauri::command]
+fn zotero_connected() -> bool {
+    token_for(ZOTERO).is_some()
+}
+
+#[tauri::command]
+fn zotero_disconnect() -> Result<(), String> {
+    drop_tokens(&tokens_path()?, |k| k == ZOTERO).map(drop)
+}
+
+/// One request to Zotero's web API with the saved key; `more` is further lines of curl's config (a write has some).
+fn zotero_curl(path: &str, query: &str, more: &str) -> Result<String, String> {
+    let key = token_for(ZOTERO).ok_or("ZOTERO_KEY: Zotero is not connected")?;
+    if !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("ZOTERO_KEY: this is not a Zotero API key (letters and digits only)".into());
+    }
+    if !path.chars().all(|c| c.is_ascii_alphanumeric() || c == '/') {
+        return Err(format!("bad path: {path}"));
+    }
+    let mut c = cmd("curl");
+    c.args(["-sS", "--fail", "--max-time", "60", "-K", "-"]);
+    let cfg = format!("url = \"https://api.zotero.org/{path}?{query}\"\nheader = \"Zotero-API-Key: {key}\"\nheader = \"Zotero-API-Version: 3\"\n{more}");
+    curl_with(c, &cfg).map_err(|e| {
+        if e.contains("error: 403") && more.is_empty() {
+            "ZOTERO_KEY: Zotero refused the key, or the key may not read this library".into()
+        } else if e.contains("error: 403") {
+            "ZOTERO_KEY: nothing was saved, this key may not write to this library. Make one with write access to change sources from here".into()
+        } else if e.contains("error: 404") {
+            "Zotero has no such collection or source any more".into()
+        } else if e.contains("error: 412") {
+            ZOTERO_412.into()
+        } else {
+            format!("Zotero: {e}")
+        }
+    })
+}
+
+/// `body` as a quoted value of curl's config file, in ASCII: how curl reads other letters there depends on the system.
+fn curl_json(body: &serde_json::Value) -> String {
+    let mut out = String::from("\"");
+    for c in body.to_string().chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c.is_ascii() => out.push(c),
+            c => c.encode_utf16(&mut [0; 2]).iter().for_each(|u| out.push_str(&format!("\\\\u{u:04x}"))),
+        }
+    }
+    out + "\""
+}
+
+/// Makes the items in `body` at `path`, once per `token` however often it is asked; or, given the `version` that was read, changes the one item there: only the
+/// fields in `body`, and Zotero refuses if the item changed since.
+#[tauri::command]
+async fn zotero_write(path: String, body: serde_json::Value, version: Option<u64>, token: Option<String>) -> Result<serde_json::Value, String> {
+    let how = match (version, token) {
+        (Some(v), _) => format!("request = \"PATCH\"\nheader = \"If-Unmodified-Since-Version: {v}\"\n"),
+        (None, Some(t)) if t.chars().all(|c| c.is_ascii_alphanumeric()) => format!("header = \"Zotero-Write-Token: {t}\"\n"),
+        _ => return Err("a new source needs a write token".into()),
+    };
+    match zotero_curl(&path, "", &format!("{how}header = \"Content-Type: application/json\"\ndata-binary = {}\n", curl_json(&body))) {
+        Ok(answer) => Ok(serde_json::from_str(&answer).unwrap_or_default()), // a PATCH answers with nothing
+        Err(e) if e == ZOTERO_412 && version.is_none() => Ok(serde_json::Value::Null), // the token was used: Zotero took it the first time
+        Err(e) => Err(e),
+    }
+}
+
+/// What doi.org knows of a paper, as CSL JSON.
+#[tauri::command]
+async fn doi_lookup(doi: String) -> Result<serde_json::Value, String> {
+    if !doi.starts_with("10.") {
+        return Err(format!("not a DOI: {doi}"));
+    }
+    let mut url = url::Url::parse("https://doi.org/").unwrap();
+    url.set_path(&doi);
+    let out = cmd("curl")
+        .args(["-sS", "-L", "-g", "--fail", "--max-time", "30", "--proto", "=https", "--proto-redir", "=https", "-H", "Accept: application/vnd.citationstyles.csl+json", url.as_str()])
+        .output()
+        .map_err(|e| format!("cannot run curl: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(if err.contains("error: 404") { format!("doi.org knows no {doi}") } else { format!("doi.org: {}", err.trim()) });
+    }
+    serde_json::from_slice(&out.stdout).map_err(|_| format!("doi.org has no details of {doi}: add the source by hand"))
+}
+
+/// GET `path` ("users/1/collections/AB/items") from Zotero's web API: a list comes whole, all its pages, or with a
+/// `query` just what that asks for. Items of a whole list carry their BibTeX entry, and an attached file that is on
+/// this computer its path, as `file`.
+#[tauri::command]
+async fn zotero_get(path: String, query: Option<BTreeMap<String, String>>) -> Result<serde_json::Value, String> {
+    let asked = query.map(|q| url::form_urlencoded::Serializer::new(String::new()).extend_pairs(q).finish());
+    let include = if path.ends_with("/items") { "&include=bibtex,data" } else { "" };
+    let mut all = vec![];
+    loop {
+        let page = format!("limit=100&start={}{include}", all.len());
+        let body = zotero_curl(&path, asked.as_deref().unwrap_or(&page), "")?;
+        match serde_json::from_str(&body).map_err(|e| format!("Zotero's answer was not understood: {e}"))? {
+            serde_json::Value::Array(page) => {
+                let last = asked.is_some() || page.len() < 100;
+                all.extend(page);
+                if last {
+                    break;
+                }
+            }
+            mut one => {
+                if let Some(o) = one.as_object_mut() {
+                    o.remove("key"); // keys/current repeats the secret: it stays out of the web view
+                }
+                return Ok(one);
+            }
+        }
+    }
+    if let Some(storage) = directories::UserDirs::new().map(|d| d.home_dir().join("Zotero/storage")) {
+        for item in &mut all {
+            if let Some(f) = zotero_file(&storage, &item["data"]) {
+                item["file"] = f.to_string_lossy().into();
+            }
+        }
+    }
+    Ok(all.into())
+}
+
+/// The file of an attachment, if Zotero keeps it on this computer.
+/// shortcut: Zotero's default data folder only; read its prefs.js once someone has moved theirs
+fn zotero_file(storage: &Path, data: &serde_json::Value) -> Option<PathBuf> {
+    let f = inside(&inside(storage, data["key"].as_str()?).ok()?, data["filename"].as_str()?).ok()?;
+    f.is_file().then_some(f)
 }
 
 /// (name, email) of each entry in `{"members": [{first_name, last_name, email, …}]}`.
@@ -1352,6 +1494,10 @@ fn write_file(path: PathBuf, rel: String, content: String, base: Option<String>)
         return Err(format!("CHANGED_ON_DISK: {rel} was changed by another program"));
     }
     git_exclude(&path, &format!("*{TMP_SUFFIX}")); // before the first save can leave one behind
+    if rel.starts_with(".overtree/") {
+        fs::create_dir_all(path.join(".overtree")).map_err(|e| e.to_string())?;
+        git_exclude(&path, "/.overtree/");
+    }
     save_atomic(&file, &content)
 }
 
@@ -1976,6 +2122,7 @@ fn token_page(host: &str) -> &'static str {
         "www.overleaf.com" | "git.overleaf.com" | "overleaf.com" => "https://www.overleaf.com/user/settings",
         "github.com" => "https://github.com/settings/personal-access-tokens/new",
         "gitlab.com" => "https://gitlab.com/-/user_settings/personal_access_tokens",
+        ZOTERO => "https://www.zotero.org/settings/keys/new",
         _ => "https://github.com/EdemBey/overtree#signing-in",
     }
 }
@@ -3093,7 +3240,12 @@ pub fn run() {
             open_release,
             open_token_page,
             overleaf_versions,
-            overleaf_version_commit
+            overleaf_version_commit,
+            zotero_connected,
+            zotero_disconnect,
+            zotero_get,
+            zotero_write,
+            doi_lookup
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -3126,6 +3278,25 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn zotero_key_is_no_git_token_and_files_stay_in_its_storage() {
+        assert!(!is_git_host(ZOTERO) && !is_git_host(OVERLEAF_SESSION) && is_git_host("github.com"));
+        let d = scratch("zotero");
+        fs::create_dir_all(d.join("AB12")).unwrap();
+        fs::write(d.join("AB12/a.pdf"), "x").unwrap();
+        fs::write(d.join("out.pdf"), "x").unwrap();
+        let at = |f: &str| zotero_file(&d, &serde_json::json!({ "key": "AB12", "filename": f }));
+        assert_eq!(at("a.pdf"), Some(d.join("AB12").join("a.pdf")));
+        assert_eq!(at("../out.pdf"), None);
+        assert_eq!(at("gone.pdf"), None);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn json_goes_to_curl_quoted_and_in_ascii() {
+        assert_eq!(curl_json(&serde_json::json!({ "t": "a\"b\nй😀" })), r#""{\"t\":\"a\\\"b\\n\\u0439\\ud83d\\ude00\"}""#);
     }
 
     #[test]

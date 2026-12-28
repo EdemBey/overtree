@@ -64,6 +64,12 @@
           <button type="button" id="gtokhelp" class="quiet" title="Open the page where this server makes tokens">Get a token</button>
           <button type="button" id="gtokcancel" class="quiet">Cancel</button>
         </form>
+        <form id="ztokform" class="group fill edit-only" hidden>
+          <input id="ztok" type="password" placeholder="Zotero API key (with write access, to add and edit sources from here)" aria-label="Zotero API key" required />
+          <button class="primary">Connect</button>
+          <button type="button" id="ztokhelp" class="quiet" title="Open the page where Zotero makes keys. Tick “Allow library access” and “Allow write access”, and the same for your groups if you cite from them. A key that only reads can still update the .bib.">Get a key</button>
+          <button type="button" id="ztokcancel" class="quiet">Cancel</button>
+        </form>
         <form id="commitform" class="group fill edit-only" hidden>
           <input id="cmsg" placeholder="Commit message (empty: the one written for you)" aria-label="Commit message" spellcheck="true" autocomplete="off" />
           <button class="primary">Sync</button>
@@ -98,6 +104,7 @@
           <h3 class="panehead">
             <span class="ptitle" id="fname">Editor</span><i class="sp"></i>
             <button id="vimmode" class="quiet" aria-pressed=false title="Toggle vim mode in editor.">Vim Mode</button>
+            <button id="sources" class="quiet" title="Find a source in Zotero and cite it, add one by DOI, or edit one">Sources</button>
             <button id="addcomment" class="quiet" title="Leave a comment for your co-authors above the cursor's line (⇧⌘C): a signed % line that git carries to them and the PDF does not print. ⌘/ comments the selected lines out.">Comment</button>
             <button id="topdf" class="quiet" title="Show where the cursor's line is printed in the PDF (⌥⌘J). The other way: double-click a word in the PDF, or ⌘-click it.">Show in PDF</button>
           </h3>
@@ -108,6 +115,15 @@
               <button id="psx" class="quiet" aria-label="Close the search" title="Close (Esc)">×</button>
             </div>
             <ul id="psl"></ul>
+          </div>
+          <div id="zpanel" hidden>
+            <div class="row">
+              <input id="zq" placeholder="Title, author, year; or a DOI or arXiv link to add" aria-label="Find or add a source" spellcheck="false" autocomplete="off" />
+              <button id="znew" class="quiet" title="Fill in a new source by hand">New</button>
+              <button id="zx" class="quiet" aria-label="Close the sources" title="Close (Esc)">×</button>
+            </div>
+            <ul id="zl"></ul>
+            <form id="zform" hidden></form>
           </div>
           <div id="editor"></div>
           <details id="errors" open hidden>
@@ -159,6 +175,7 @@
 
       <div class="statusbar">
         <span id="status" role="status"></span>
+        <button id="zotero" class="quiet spin edit-only" aria-haspopup="menu" title="Bring the papers of a Zotero collection into this project's .bib. Your co-authors' entries stay as they are.">Zotero</button>
         <label class="edit-only" title="Syncs with Overleaf by itself when you pause typing and when co-authors push. Your unfinished text is published too, as on Overleaf."><input type="checkbox" id="autosync" /> Auto-sync</label>
         <label title="The root document that Compile and Compare build">Main file <select id="mainsel"></select></label>
         <select id="engine" aria-label="TeX engine" title="The TeX engine that Compile and Compare build with">

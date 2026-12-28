@@ -393,10 +393,10 @@ export async function openProject(p: Project) {
   setNotes(saved.filter((n) => !isHighlight(n)) as Note[]);
   closeFinds();
   renderMenu();
-  $("psearch").hidden = true;
+  $("psearch").hidden = $("zpanel").hidden = true;
   $("psl").replaceChildren();
   psRun++;
-  $("commitform").hidden = $("gtokform").hidden = true; // neither a message nor a token asked for in the last project
+  $("commitform").hidden = $("gtokform").hidden = $("ztokform").hidden = true; // neither a message nor a token asked for in the last project
   $("gitgroup").hidden = false;
   setGit(null);
   refreshGit(true);
