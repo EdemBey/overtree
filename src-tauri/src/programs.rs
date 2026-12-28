@@ -226,7 +226,7 @@ pub struct Limits {
     name: &'static str,
     windows: Vec<Window>,
     /// Why there are none.
-    note: &'static str,
+    note: String,
 }
 
 /// Whether `v` says that the agent could not find out (offline, or not signed in).
@@ -350,9 +350,14 @@ pub async fn agent_limits() -> Result<Vec<Limits>, String> {
         let ask = |name: &'static str| {
             let exe = find(name, &path)?;
             let (windows, note) = match ask_limits(name, exe.to_str()?, path.as_ref()) {
-                Some(w) if w.is_empty() => (w, "It names no limits: an account without a plan, or not signed in."),
-                Some(w) => (w, ""),
-                None => (vec![], "It did not say. It may be signed out, offline, or too old."),
+                Some(w) if w.is_empty() && name == "opencode" => {
+                    let exe = exe.to_string_lossy();
+                    let run = if exe.contains(".opencode") { &exe } else { "opencode" }; // that one is not on the terminal's PATH
+                    (w, format!("OpenCode tells the limits only to a signed-in OpenCode account; an API key is not enough. To sign in, run in a terminal: {run} auth login opencode --method device"))
+                }
+                Some(w) if w.is_empty() => (w, "It names no limits: an account without a plan, or not signed in.".into()),
+                Some(w) => (w, String::new()),
+                None => (vec![], "It did not say. It may be signed out, offline, or too old.".into()),
             };
             Some(Limits { name, windows, note })
         };
