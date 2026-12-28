@@ -44,6 +44,70 @@ function invocation(agent, plan, model, session, prompt) {
   };
 }
 
+/** How to ask an agent for its models; it runs no model for that. */
+const LIST = {
+  claude: [["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config", "--tools="], '{"type":"control_request","request_id":"m","request":{"subtype":"initialize"}}\n'],
+  codex: [["debug", "models"], ""],
+  agy: [["models"], ""],
+  opencode: [["models"], ""],
+};
+
+/** The models in what LIST's command printed, as [{id, name, group}]; empty if there are none in it. */
+function readModels(agent, lines) {
+  const json = (t) => {
+    try {
+      return JSON.parse(t);
+    } catch {
+      return null; // a warning between the lines
+    }
+  };
+  switch (agent) {
+    case "claude": // its `default` is the pane's own "Default"
+      return (lines.map(json).find((e) => e?.type === "control_response")?.response?.response?.models ?? [])
+        .filter((m) => m.value !== "default")
+        .map((m) => ({ id: m.value, name: m.displayName || m.value, group: m.overflow ? "Older" : "" }));
+    case "codex":
+      return (json(lines.join("\n"))?.models ?? []).filter((m) => m.visibility === "list").sort((a, b) => a.priority - b.priority).map((m) => ({ id: m.slug, name: m.display_name || m.slug, group: "" }));
+    case "agy":
+      return lines.map((l) => l.trim().split("\t")).filter((l) => l.length === 2).map(([id, name]) => ({ id, name, group: "" }));
+    case "opencode":
+      return lines.map((l) => /^([^\s/]+)\/(\S+)$/.exec(l.trim())).filter(Boolean).map(([id, group, name]) => ({ id, name, group }));
+  }
+  return [];
+}
+
+/** Why an agent failed, from its own words: {kind, until}. `until`: when a limit ends, in ms, if it says so. */
+function explain(raw, now = Date.now()) {
+  const kinds = [
+    ["session", /no conversation found|(session|conversation|thread) (was )?not found|no rollout found/i],
+    ["long", /prompt is too long|context.?(length|window)/i],
+    ["limit", /(usage|session|weekly|hour|rate).?limit|hit your limit|quota|resource.?exhausted|too many requests|insufficient.{0,9}(balance|credit|funds)|credit balance|\b429\b/i],
+    ["model", /model.*(unavailable|may not exist|does not exist|not (found|exist|recognized|supported|available))|(invalid|unknown) model/i],
+    ["auth", /not logged in|logged out|\blog.?in\b|sign in|authentication|unauthori[sz]ed|api.?key|\b401\b/i],
+    ["busy", /overloaded|at capacity|temporarily unavailable|\b(503|529)\b/i],
+    ["network", /ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|getaddrinfo|fetch failed|unable to connect|no such host|network|connection (error|refused|reset)|timed out/i],
+  ];
+  const kind = (kinds.find(([, re]) => re.test(raw)) || ["other"])[0];
+  const left = /resets? in (?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i.exec(raw);
+  const ms = left ? [86400, 3600, 60, 1].reduce((t, n, i) => t + n * 1000 * (left[i + 1] || 0), 0) : 0;
+  return { kind, until: kind === "limit" && ms ? now + ms : 0 };
+}
+
+/** What was said that this agent has not seen, from the end, for one that takes over a conversation. */
+function earlier(turns, budget = 24000) {
+  const parts = [];
+  for (const t of [...turns].reverse()) {
+    const part = `${t.by ? `Answer by ${NAMES[t.by]}` : "User"}: ${t.text}`;
+    if (budget < part.length) {
+      parts.unshift(`… ${budget > 0 ? part.slice(-budget) : ""}`);
+      break;
+    }
+    budget -= part.length;
+    parts.unshift(part);
+  }
+  return parts.length ? `[Earlier in this conversation: the part you have not seen. Each answer has the name of the agent that gave it; the user can go from one agent to another. Take it as known, but do not do again what is asked in it: the files are already as that left them.]\n${parts.join("\n\n")}\n[End of what was said earlier.]\n\n` : "";
+}
+
 /** "Edit main.tex": the tool, and the file, pattern or command it was given. */
 function tool(name, input, root) {
   const what = ["file_path", "filePath", "path", "TargetFile", "AbsolutePath", "pattern", "command", "CommandLine"].map((k) => input && input[k]).find((v) => typeof v === "string") || "";
@@ -51,8 +115,8 @@ function tool(name, input, root) {
 }
 
 /** Reads one line `agent` printed; `root` is the project's folder. Gives a list of {kind: "session", id},
- * {kind: "text", text, part} (texts of one `part` are pieces of one message), {kind: "tool" | "error", text}; a line
- * that says nothing for the reader gives []. */
+ * {kind: "text", text, part} (texts of one `part` are pieces of one message), {kind: "tool" | "note" | "error", text},
+ * {kind: "limit", until}; a line that says nothing for the reader gives []. */
 function readLine(agent, line, root) {
   let e;
   try {
@@ -67,6 +131,8 @@ function readLine(agent, line, root) {
   switch (agent) {
     case "claude":
       if (e.type === "system" && e.subtype === "init") return session(e.session_id);
+      if (e.type === "system" && e.subtype === "api_retry") return [{ kind: "note", text: `The provider did not answer. Trying again (${e.attempt} of ${e.max_retries})…` }];
+      if (e.type === "rate_limit_event") return e.rate_limit_info?.status === "rejected" && e.rate_limit_info.resetsAt ? [{ kind: "limit", until: e.rate_limit_info.resetsAt * 1000 }] : [];
       if (e.type === "assistant") return (e.message?.content ?? []).flatMap((c) => (c.type === "text" ? text(c.text) : c.type === "tool_use" ? [tool(c.name, c.input, root)] : []));
       if (e.type === "result" && e.is_error) return error(e.result ?? e.errors?.join("\n"));
       return [];
@@ -107,9 +173,9 @@ const BACKLOG = '[If .overtree/backlog.md exists, read it before anything else i
 const KEEP = " Before you finish, bring it up to date with what you did or learned, by the rules at its top; a finished to-do is ticked (- [x]), not deleted. Do not create it, and leave the other files in .overtree alone.";
 
 /** What the agent is told: the mode, the backlog, the user's words, and where the user is, so that "this paragraph" means something. */
-function promptFor(plan, text, p) {
+function promptFor(plan, text, p, before = "") {
   const place = p.file ? `\n\n(In the editor: ${p.file}, ${p.fromLine === p.toLine ? `at line ${p.fromLine}` : `selected: line ${p.fromLine} to ${p.toLine}`}.)` : "";
-  return `${plan ? PLAN : BUILD}${BACKLOG}${plan ? "" : KEEP}]\n\n${text}${place}`;
+  return `${plan ? PLAN : BUILD}${BACKLOG}${plan ? "" : KEEP}]\n\n${before}${text}${place}`;
 }
 
 // ---- the pane ----
@@ -121,10 +187,12 @@ async function start() {
       <div id="none" hidden><p></p><div class="row"><button id="install" type="button" class="primary">Install OpenCode</button><button id="again" type="button">Look again</button></div></div>
       <div id="options" role="dialog" aria-label="Agent and model" hidden>
         <label>Agent <select id="agent"></select></label>
-        <label>Model <input id="model" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></label>
+        <label>Model <select id="model"></select></label>
+        <label id="named" hidden>Name <input id="other" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></label>
         <label class="check" title="Off: the PDF stays as it is until you press Compile. The agent's edits are marked then."><input type="checkbox" id="rebuild"> Rebuild the PDF as it edits</label>
         <p id="hint"></p>
       </div>
+      <p id="work" hidden></p>
       <div id="box">
         <textarea id="msg" rows="2" placeholder="What should be done?" aria-label="Message to the agent" title="Enter sends, ⇧Enter starts a line"></textarea>
         <div id="bar">
@@ -138,15 +206,19 @@ async function start() {
     </div>`;
   const $ = (id) => document.getElementById(id);
   const [log, msg, mode, sel, model, rebuild] = [$("log"), $("msg"), $("mode"), $("agent"), $("model"), $("rebuild")];
+  const other = $("other");
   const row = (cls, text = "") => Object.assign(document.createElement("div"), { className: cls, textContent: text });
   const button = (label, title, onclick, cls = "") => Object.assign(document.createElement("button"), { type: "button", textContent: label, title, onclick, className: cls });
 
-  // What is said and done in a project, by its folder, and each agent's own id of the conversation.
+  // What is said and done in a project, by its folder: the rows on screen, the messages ({by: agent or "" for the user,
+  // text}), and each agent's own id of the conversation, with how many of the messages it has `seen`.
   // shortcut: gone when the app closes; keep the ids in overtree.storage if people miss them
   const chats = new Map();
-  const chatOf = (folder) => chats.get(folder) || chats.set(folder, { rows: [], sessions: {} }).get(folder);
+  const chatOf = (folder) => chats.get(folder) || chats.set(folder, { rows: [], turns: [], sessions: {} }).get(folder);
   let project = null;
   let running = null; // the folder an agent works in: one at a time
+  let since = 0; // when it began
+  let clock = 0;
   let programs = [];
   const saved = (await overtree.storage.get("settings")) || {}; // {mode, agent, rebuild, models: {agent: name}}
   const keep = (change) => overtree.storage.set("settings", Object.assign(saved, change)).catch(() => {});
@@ -164,6 +236,15 @@ async function start() {
     $("send").disabled = !sel.value || !project;
     $("new").hidden = !chat || !chat.rows.length || running === project.folder;
     rebuild.disabled = !!running; // a run keeps the choice it began with
+    clearInterval(clock);
+    $("work").hidden = !running;
+    if (!running) return;
+    const tick = () => {
+      const s = Math.floor((Date.now() - since) / 1000);
+      $("work").textContent = `Working… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    };
+    tick();
+    clock = setInterval(tick, 1000);
   }
   function add(folder, r) {
     chatOf(folder).rows.push(r);
@@ -180,6 +261,7 @@ async function start() {
     if ($("options").hidden === !open) return;
     $("options").hidden = !open;
     choice.setAttribute("aria-expanded", String(open));
+    if (open) paintChoice(), list(sel.value);
     if (focus) (open ? sel : msg).focus();
   }
   choice.onclick = () => options($("options").hidden);
@@ -187,21 +269,80 @@ async function start() {
   addEventListener("pointerdown", (e) => !$("options").contains(e.target) && !choice.contains(e.target) && options(false));
   addEventListener("blur", () => options(false, false)); // a click in overtree itself: the cursor stays there
 
-  /** The chosen agent's model, and how to sign in where that is not plain. */
-  function paintChoice() {
-    model.value = (saved.models || {})[sel.value] || "";
-    model.placeholder = sel.value === "opencode" ? "provider/model" : "Model (its default)";
-    choice.textContent = [(NAMES[sel.value] || "").replace(/ \(.*/, ""), model.value.split("/").pop()].filter(Boolean).join(" · ");
-    choice.title = `${choice.textContent}: change the agent, the model and other options`;
-    choice.hidden = !sel.value;
+  const short = (agent) => (NAMES[agent] || "").replace(/ \(.*/, "");
+  const modelOf = (agent) => (saved.models || {})[agent] || "";
+  /** What to type in a terminal to sign in. */
+  function signIn(agent) {
     // one that overtree or its own installer put in the home folder is not found by name in a terminal
     const path = (programs.find((p) => p.name === "opencode") || {}).path || "";
     const exe = /[\\/]\.opencode[\\/]/.test(path) ? path : "opencode";
-    $("hint").textContent = sel.value === "opencode" ? `OpenCode works with an API key of any provider. Add it once in a terminal: ${exe} auth login` : "";
+    return { claude: "claude auth login", codex: "codex login", agy: "agy", opencode: `${exe} auth login` }[agent];
   }
-  sel.onchange = () => (keep({ agent: sel.value }), paintChoice());
-  model.onchange = () => (keep({ models: { ...saved.models, [sel.value]: model.value.trim() } }), paintChoice());
-  model.addEventListener("keydown", (e) => e.key === "Enter" && options(false)); // as onkeydown, its `false` would cancel every other key
+
+  const OTHER = "-"; // no model's name: one cannot start with a dash
+  const models = {}; // by agent, what `list` found
+  let trouble = ""; // why there is no list
+  /** The chosen agent, its models, and how to sign in where that is not plain. */
+  function paintChoice() {
+    const [agent, now, known] = [sel.value, modelOf(sel.value), models[sel.value] || []];
+    const all = known.some((m) => m.id === now) || !now ? known : [{ id: now, name: now, group: "" }, ...known];
+    const groups = [...new Set(all.map((m) => m.group))].map((g) => {
+      const options = all.filter((m) => m.group === g).map((m) => new Option(m.name, m.id));
+      if (!g) return options;
+      const group = Object.assign(document.createElement("optgroup"), { label: g });
+      group.append(...options);
+      return [group];
+    });
+    model.replaceChildren(new Option("Default", ""), ...groups.flat(), new Option("Other…", OTHER));
+    model.value = now;
+    $("named").hidden = true;
+    const name = (known.find((m) => m.id === now) || {}).name || now.split("/").pop();
+    choice.textContent = [short(agent), name].filter(Boolean).join(" · ");
+    choice.title = `${choice.textContent}: change the agent, the model and other options`;
+    choice.hidden = !agent;
+    $("hint").textContent = [trouble, agent === "opencode" ? `OpenCode works with an API key of any provider. Add it once in a terminal: ${signIn(agent)}` : ""].filter(Boolean).join(" ");
+  }
+  const setModel = (name) => (keep({ models: { ...saved.models, [sel.value]: name } }), paintChoice());
+  sel.onchange = () => ((trouble = ""), keep({ agent: sel.value }), paintChoice(), list(sel.value));
+  model.onchange = () => {
+    if (model.value !== OTHER) return setModel(model.value);
+    $("named").hidden = false;
+    other.value = modelOf(sel.value);
+    other.placeholder = sel.value === "opencode" ? "provider/model" : "The model's name";
+    other.focus();
+  };
+  other.onchange = () => setModel(other.value.trim());
+  other.addEventListener("keydown", (e) => e.key === "Enter" && options(false)); // as onkeydown, its `false` would cancel every other key
+
+  let listing = Promise.resolve(); // one at a time, and a message waits for it: overtree runs one program
+  /** Asks the agent for its models, once while the app is open. */
+  function list(agent) {
+    if (!agent || models[agent] || !project) return;
+    trouble = running ? "The list of models is read when the agent has finished: open this again then." : "Reading the list of models…";
+    paintChoice();
+    if (running) return;
+    listing = listing.then(async () => {
+      if (models[agent] || agent !== sel.value || running) return;
+      const lines = [];
+      let failure = "";
+      const slow = setTimeout(() => overtree.stop().catch(() => {}), 20000); // one that is not signed in can wait for it
+      try {
+        const [args, stdin] = LIST[agent];
+        const r = await overtree.run(agent, args, { stdin }, (l) => lines.push(l));
+        const found = readModels(agent, lines);
+        if (found.length) models[agent] = found;
+        const why = r.stopped ? "it did not answer" : explain(r.stderr).kind === "auth" ? `sign in first, in a terminal: ${signIn(agent)}` : r.stderr.split("\n")[0];
+        if (!found.length) failure = `No list of models from ${short(agent)}${why ? `: ${why}` : ""}. “Other…” takes a name.`;
+      } catch (e) {
+        failure = `No list of models from ${short(agent)}: ${e.message}`;
+      } finally {
+        clearTimeout(slow);
+      }
+      if (agent !== sel.value) return; // the next in line has its own to say
+      trouble = failure;
+      if ($("named").hidden) paintChoice(); // else a name is being typed
+    });
+  }
 
   /** Looks which agents are installed; with none, says how to get one. */
   async function look() {
@@ -251,32 +392,91 @@ async function start() {
     if (project && msg.value.trim() && sel.value) ask(sel.value, msg.value.trim(), true).catch(failed);
   });
 
-  async function ask(agent, text, typed) {
+  /** Under a failure in `folder`: what can be done about it. `retry(agent)` sends the message again. */
+  function remedies(folder, agent, kind, retry) {
+    const r = row("row");
+    const act = (label, title, run) =>
+      r.append(
+        button(label, title, () => {
+          if (running || !project || project.folder !== folder) return;
+          r.remove(); // once
+          chatOf(folder).rows = chatOf(folder).rows.filter((x) => x !== r);
+          run();
+        }),
+      );
+    if (kind !== "long") act("Try again", "Sends the same message again", () => retry(agent));
+    if (kind === "model" || kind === "limit") r.append(button("Choose a model", "Another model may have a limit of its own", () => options(true)));
+    if (kind !== "network")
+      for (const o of [...sel.options].map((x) => x.value).filter((x) => x !== agent))
+        act(`Continue with ${short(o)}`, "It gets this conversation and the same message", () => {
+          sel.value = o;
+          sel.onchange();
+          retry(o);
+        });
+    add(folder, r);
+  }
+  /** A failure in plain words; "" where the agent's own are all there is. */
+  function plainly(agent, kind, until) {
+    const at = until && new Date(until).toLocaleString([], { ...(until - Date.now() > 72e6 ? { month: "short", day: "numeric" } : {}), hour: "2-digit", minute: "2-digit" });
+    return {
+      limit: `${short(agent)} has reached a limit of your plan or provider.${at ? ` It ends at ${at}.` : ""}`,
+      auth: `${short(agent)} is not signed in. In a terminal: ${signIn(agent)}`,
+      model: `${short(agent)} cannot use this model: there is none of that name, or your account has no access to it.`,
+      busy: "The provider is overloaded. Try again in a minute.",
+      network: "The provider cannot be reached. Is the internet there?",
+      long: "This conversation has become too long for the model. Start a new chat (+).",
+      session: `${short(agent)} no longer has this conversation. Try again: it gets what was said here anew.`,
+    }[kind];
+  }
+
+  /** Sends `text`. `again`: it is on the screen already, and failed. */
+  async function ask(agent, text, typed, again) {
     if (running) return;
     const p = project;
     const { folder } = p;
     const plan = mode.value === "plan";
     const chat = chatOf(folder);
-    let said = false; // the agent told its error itself
-    let part = null;
+    const { turns, sessions } = chat;
+    let [session, answer, worked, until, error] = [sessions[agent]?.id, "", false, 0, ""];
+    let part = null; // the message that comes in pieces
+    let last = null; // the last row, if it is text
     const draw = (e) => {
-      if (e.kind === "session") return void (chat.sessions[agent] = e.id);
+      if (e.kind === "session") return void (session = e.id);
+      if (e.kind === "limit") return void (until = e.until);
+      if (e.kind === "error") return void (error = e.text);
+      if (e.kind !== "note") worked = true;
+      if (e.kind === "text") error = ""; // it got over it: Codex reports each lost connection so
+      if (e.kind === "text") answer += e.part && part && part.id === e.part ? e.text : `\n\n${e.text}`;
       if (e.kind === "text" && e.part && part && part.id === e.part) return part.row.append(e.text);
       const r = row(e.kind, e.text);
       part = e.kind === "text" && e.part ? { id: e.part, row: r } : null;
-      said = said || e.kind === "error";
+      last = e.kind === "text" ? r : null;
       add(folder, r);
     };
     running = folder;
+    since = Date.now();
     paint();
-    add(folder, row("you", text));
+    if (!again) add(folder, row("you", text));
     if (typed) msg.value = "";
+    if (again && turns.length && !turns.at(-1).by) turns.pop(); // it is said once
+    const before = earlier(turns.slice(sessions[agent]?.seen || 0));
+    turns.push({ by: "", text });
     try {
-      const { args, stdin, env } = invocation(agent, plan, model.value.trim(), chat.sessions[agent], promptFor(plan, text, p));
+      await listing;
+      const { args, stdin, env } = invocation(agent, plan, modelOf(agent), session, promptFor(plan, text, p, before));
       // `edits`: overtree marks what changes in the PDF, and holds the sync until the user has looked
       const r = await overtree.run(agent, args, { stdin, env, edits: !plan, rebuild: rebuild.checked }, (l) => readLine(agent, l, folder).forEach(draw));
-      if (r.code && !said) draw({ kind: "error", text: r.stopped ? "Stopped" : r.stderr });
-      if (plan && !r.code) {
+      if (r.stopped) error = "";
+      else if (r.code && !error) error = r.stderr;
+      if (error && last && last.textContent.trim() === error.trim()) {
+        // Claude says its error as an answer too
+        last.remove();
+        chat.rows = chat.rows.filter((x) => x !== last);
+        answer = answer.slice(0, -last.textContent.length).trimEnd();
+        worked = !!answer;
+      }
+      if (r.stopped) add(folder, row("error", "Stopped"));
+      if (plan && !r.code && !error) {
         const go = row("");
         go.append(
           button("Carry out the plan", "Switches to Build: the agent then edits the files", () => {
@@ -285,7 +485,7 @@ async function start() {
             keep({ mode: "build" });
             go.remove(); // once
             chat.rows = chat.rows.filter((x) => x !== go);
-            ask(agent, "Carry out the plan.", false).catch(failed);
+            ask(sel.value, "Carry out the plan.", false).catch(failed);
           }, "primary"),
         );
         add(folder, go);
@@ -294,18 +494,33 @@ async function start() {
         see.append(button("Review changes", "Everything not committed yet, against the last commit. A file can be put back from there.", () => overtree.compare().catch(failed)));
         add(folder, see);
       }
+      // a conversation that failed before it began is not one to go on with
+      if (worked || (!r.code && !error)) {
+        turns.push({ by: agent, text: answer.trim() || (r.code ? "(It ended before it answered. It may have changed files.)" : "(Done, without a word.)") });
+        if (session) sessions[agent] = { id: session, seen: turns.length };
+      }
     } catch (e) {
-      draw({ kind: "error", text: e.message }); // it was not started
+      error = e.message; // it was not started
     } finally {
       running = null;
+      if (error) {
+        const why = explain(error);
+        if (why.kind === "session") delete sessions[agent];
+        const words = until ? plainly(agent, "limit", until) : plainly(agent, why.kind, why.until);
+        const raw = (why.kind === "model" ? error.split("\n")[0] : error).slice(0, 1000);
+        const r = row("error", words || raw);
+        if (words) r.append(row("raw", raw));
+        add(folder, r);
+        remedies(folder, agent, until ? "limit" : why.kind, (a) => ask(a, text, false, true).catch(failed));
+      }
       paint();
     }
   }
 
   const opened = (p) => {
-    const other = (p && p.folder) !== (project && project.folder);
+    const changed = (p && p.folder) !== (project && project.folder);
     project = p;
-    if (other) paint();
+    if (changed) paint();
   };
   overtree.on("project", opened);
   opened(await overtree.project());

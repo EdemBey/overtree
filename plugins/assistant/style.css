@@ -5,6 +5,9 @@ body { display: flex; flex-direction: column; }
 #log:empty::before { content: attr(data-empty); color: var(--muted); }
 #log > * { margin-bottom: var(--s2); white-space: pre-wrap; overflow-wrap: anywhere; }
 #log .you { padding: var(--s2) var(--s3); border-radius: var(--radius-lg); background: var(--accent-soft); }
+#log .note { color: var(--muted); }
+#log .raw { margin-top: var(--s1); color: var(--muted); font-size: 12px; }
+#work { margin: 0 0 var(--s2); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 #log .tool { color: var(--muted); font: 12px/1.5 var(--mono); }
 #log .error { color: var(--danger); }
 #ask { position: relative; flex: none; padding: var(--s2) var(--s3) var(--s3); }

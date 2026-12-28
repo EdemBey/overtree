@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 type Agent = "claude" | "codex" | "agy" | "opencode";
 const code = readFileSync(new URL("../plugins/assistant/main.js", import.meta.url), "utf8");
-const { invocation, readLine, promptFor } = new Function(`${code}\nreturn { invocation, readLine, promptFor };`)();
+const { invocation, readLine, promptFor, readModels, explain, earlier } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier };`)();
 const manifest = JSON.parse(readFileSync(new URL("../plugins/assistant/plugin.json", import.meta.url), "utf8"));
 const AGENTS: Agent[] = ["claude", "codex", "agy", "opencode"];
 
@@ -83,4 +83,49 @@ test("antigravity: a message in pieces", () => {
 });
 test("what is no event is passed over", () => {
   for (const a of ["claude", "codex", "agy", "opencode"] as const) for (const l of ["", "warning: x", "null", "3", "{}"]) assert.deepEqual(readLine(a, l, "/p"), []);
+});
+
+// what `LIST` made each CLI print, shortened (Claude Code 2.1, Codex 0.180, Antigravity 1.6, OpenCode 2.5)
+test("the models of each agent", () => {
+  const claude = { type: "control_response", response: { subtype: "success", request_id: "m", response: { models: [{ value: "default", displayName: "Default (recommended)" }, { value: "opus", displayName: "Opus 5.5" }, { value: "claude-opus-5", displayName: "Opus 5", overflow: true }] } } };
+  assert.deepEqual(readModels("claude", ["a warning", JSON.stringify(claude), ""]), [{ id: "opus", name: "Opus 5.5", group: "" }, { id: "claude-opus-5", name: "Opus 5", group: "Older" }]);
+  const codex = { models: [{ slug: "b", display_name: "B", visibility: "list", priority: 2 }, { slug: "h", display_name: "H", visibility: "hide", priority: 0 }, { slug: "a", display_name: "A", visibility: "list", priority: 1 }] };
+  assert.deepEqual(readModels("codex", JSON.stringify(codex, null, 1).split("\n")).map((m: { id: string }) => m.id), ["a", "b"]);
+  assert.deepEqual(readModels("agy", ["gemini-4-neon-high\tGemini Neon (High)\r", ""]), [{ id: "gemini-4-neon-high", name: "Gemini Neon (High)", group: "" }]);
+  assert.deepEqual(readModels("opencode", ["opencode-go/deepseek-v4-pro", "openrouter/z-ai/glm-5", "Some notice"]), [
+    { id: "opencode-go/deepseek-v4-pro", name: "deepseek-v4-pro", group: "opencode-go" },
+    { id: "openrouter/z-ai/glm-5", name: "z-ai/glm-5", group: "openrouter" },
+  ]);
+  for (const a of AGENTS) assert.deepEqual(readModels(a, ["", "null", "{}", "oops"]), []);
+});
+test("why an agent failed", () => {
+  const cases: [string, string][] = [
+    ["There's an issue with the selected model (nope). It may not exist or you may not have access to it.", "model"],
+    ["Model unavailable: opencode-go/nope", "model"],
+    ['invalid model selection (--model "x" --effort ""): model x is not recognized as a known model or custom model in settings', "model"],
+    ["Not logged in · Please run /login", "auth"],
+    ["Error: Not logged in. Run `codex login` or set CODEX_API_KEY.", "auth"],
+    ["Authentication required. Please visit the URL to log in: https://x", "auth"],
+    ["Subscription quota exceeded.", "limit"],
+    ["You've hit your usage limit. Try again at 3:05 PM.", "limit"],
+    ["RESOURCE_EXHAUSTED (code 429): no capacity. Resets in 4m42s.", "limit"],
+    ["API Error: 529 Overloaded", "busy"],
+    ["getaddrinfo ENOTFOUND api.example.com", "network"],
+    ["prompt is too long: 210000 tokens > 200000 maximum", "long"],
+    ["No conversation found with session ID: 1", "session"],
+    ["It failed without saying why", "other"],
+  ];
+  for (const [raw, kind] of cases) assert.equal(explain(raw).kind, kind, raw);
+  assert.equal(explain("Quota. Resets in 1h2m3s", 0).until, 3723000);
+  assert.equal(explain("Subscription quota exceeded.").until, 0);
+  const limit = (status: string) => read("claude", { type: "rate_limit_event", rate_limit_info: { status, resetsAt: 100 } });
+  assert.deepEqual([limit("rejected"), limit("allowed_warning")], [[{ kind: "limit", until: 100000 }], []]);
+  assert.match(read("claude", { type: "system", subtype: "api_retry", attempt: 2, max_retries: 10 })[0].text, /2 of 10/);
+});
+test("an agent that takes over is told what was said", () => {
+  assert.equal(earlier([]), "");
+  const turns = [{ by: "", text: "a".repeat(30000) }, { by: "claude", text: "I made it shorter" }];
+  assert.match(earlier(turns), /^\[Earlier[^\]]*\]\n… a+\n\nAnswer by Claude Code: I made it shorter\n\[End/);
+  assert.ok(earlier(turns).length < 24500);
+  assert.match(promptFor(false, "Now this", { file: null }, earlier(turns)), /shorter\n\[End[^\]]*\]\n\nNow this$/);
 });
