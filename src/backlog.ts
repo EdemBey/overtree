@@ -64,11 +64,11 @@ type Action =
 
 const UI_TITLE: Record<SectionKey, string> = {
   goals: "Goals",
-  state: "State now",
+  state: "State now: what is true today",
   todo: "To do",
   decisions: "Decisions",
-  dropped: "Dropped: do not do again",
-  outdated: "Outdated: not true any more",
+  dropped: "Dropped: ideas not to try again",
+  outdated: "Outdated: old facts, now wrong",
 };
 const SHORT_TITLE: Record<SectionKey, string> = {
   goals: "Goals",
@@ -80,19 +80,19 @@ const SHORT_TITLE: Record<SectionKey, string> = {
 };
 const EMPTY_LINE: Record<SectionKey, string> = {
   goals: "What this project is for. One goal per line.",
-  state: "Facts, numbers and results as they stand today.",
+  state: "Facts and results that hold. A new result goes here: “Lidar finds 91% at night, the camera 64%”.",
   todo: "What is still to be done. Check things off as they finish.",
   decisions: "Choices made, so nobody has to decide them again.",
-  dropped: "Ideas tried and rejected. Kept here so nobody tries them again.",
-  outdated: "Things that were true and are not any more, with what replaced them.",
+  dropped: "Ideas you rejected, and why: “Train on synthetic images”, because it made results worse.",
+  outdated: "Write the old fact, the one that is wrong now: “The sensor runs at 10 Hz”. Then say what is true instead.",
 };
 const ADD_PLACEHOLDER: Record<SectionKey, string> = {
   goals: "Add a goal…",
-  state: "Add a fact or result…",
+  state: "Add a fact or result that is true…",
   todo: "Add a to-do…",
   decisions: "Add a decision…",
   dropped: "Add a rejected idea…",
-  outdated: "Add something no longer true…",
+  outdated: "Add an old fact that is wrong now…",
 };
 const ICON_PATHS: Record<string, string> = {
   backlog: "M5 3h11a2 2 0 0 1 2 2v14l-4-2.5L12 19l-2.5-2.5L7 19V5a2 2 0 0 1 2-2Zm2 5h7M7 11h6",
@@ -624,8 +624,24 @@ function openItemMenu(item: Item, section: SectionKey, anchor: HTMLElement) {
   ]);
 }
 
+/** An item typed into Outdated or Dropped says only half: asks for the other half. Without an answer it stays as typed. */
+async function askRest(section: "outdated" | "dropped", text: string) {
+  const box = () => bodyEl?.querySelector<HTMLInputElement>(`input[data-add="${section}"]`);
+  const add = box()?.getBoundingClientRect();
+  if (!add || overlay?.hidden || !view || !items(view.doc, section).some((i) => i.text === text)) return;
+  const at = new DOMRect(add.left + 260, add.top, add.width, add.height); // askLine puts its box 260 px left of a menu button
+  if (section === "outdated") {
+    const now = await askLine("What is true instead?", "e.g. 20 Hz since the new sensor", "", at, "Save", "Skip");
+    if (now !== null) await runAction({ kind: "outdate", section, text, now });
+  } else {
+    const why = await askLine("Why was this dropped?", "e.g. too slow on 10k points", "", at, "Save", "Skip");
+    if (why !== null) await runAction({ kind: "drop", section, text, why });
+  }
+  box()?.focus();
+}
+
 /** A small inline ask beside the item (not a browser prompt, which the app's webview does not have). */
-function askLine(title: string, placeholder: string, initial: string, anchor: DOMRect, confirmLabel: string): Promise<string | null> {
+function askLine(title: string, placeholder: string, initial: string, anchor: DOMRect, confirmLabel: string, cancelLabel = "Cancel"): Promise<string | null> {
   closeAsk();
   return new Promise((resolve) => {
     const box = el("div", "bl-ask");
@@ -640,7 +656,7 @@ function askLine(title: string, placeholder: string, initial: string, anchor: DO
     input.autocomplete = "off";
     input.spellcheck = true;
     const row = el("div", "bl-ask-row");
-    const cancel = el("button", "quiet", "Cancel");
+    const cancel = el("button", "quiet", cancelLabel);
     cancel.type = "button";
     const ok = el("button", "primary", confirmLabel);
     ok.type = "button";
@@ -720,7 +736,7 @@ function renderItem(item: Item, section: SectionKey, query: string): HTMLElement
   row.append(text);
 
   const subs = el("div", "bl-subs");
-  for (const [k, v] of [["Why", item.why], ["Now", item.now]]) {
+  for (const [k, v] of [["Why", item.why], ["Instead", item.now]]) {
     if (!v) continue;
     const sub = el("div", "bl-sub");
     sub.append(el("span", "bl-sub-k", k), el("span", "bl-sub-v", v));
@@ -848,7 +864,8 @@ function renderSection(key: SectionKey, query: string, quiet = false): HTMLEleme
         if (!text) return;
         inp.value = "";
         delete v.drafts[key];
-        runAction({ kind: "add", section: key, text });
+        const added = runAction({ kind: "add", section: key, text });
+        if (key === "outdated" || key === "dropped") void added.then(() => askRest(key, text));
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -900,7 +917,7 @@ function renderNow(host: HTMLElement) {
   if (dropped || outdated) {
     const band = el("div", "bl-quiet");
     const bandHead = el("div", "bl-quiet-head");
-    bandHead.append(icon("dropped", "bl-ico"), el("span", "", "Set aside"));
+    bandHead.append(icon("dropped", "bl-ico"), el("span", "", "Rejected or out of date"));
     band.append(bandHead);
     const grid = el("div", "bl-quiet-grid");
     if (dropped) grid.append(dropped);
