@@ -199,6 +199,160 @@ pub async fn agent_accounts() -> Result<Vec<Account>, String> {
     .map_err(|e| e.to_string())
 }
 
+// ---- how much of a plan is used ----
+
+/// One limit of a plan, as its agent tells it.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Window {
+    label: String,
+    /// Used, 0 to 100.
+    percent: f64,
+    /// When it starts again: an ISO date, or milliseconds since 1970.
+    resets: serde_json::Value,
+}
+
+#[derive(serde::Serialize)]
+pub struct Limits {
+    name: &'static str,
+    windows: Vec<Window>,
+    /// Why there are none.
+    note: &'static str,
+}
+
+/// Whether `v` says that the agent could not find out (offline, or not signed in).
+fn failed(v: &serde_json::Value) -> bool {
+    let claude = &v["response"]["response"];
+    v.get("error").is_some() || v["response"]["subtype"] == "error" || (claude["rate_limits_available"] == true && claude["rate_limits"].is_null())
+}
+
+/// The limits in `v`, what an agent answered. Empty: a plan without limits, or none at all.
+fn windows(name: &str, v: &serde_json::Value) -> Vec<Window> {
+    let window = |label: String, percent: &serde_json::Value, resets: &serde_json::Value| Some(Window { label, percent: percent.as_f64()?.clamp(0.0, 100.0), resets: resets.clone() });
+    let each = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    match name {
+        "claude" => {
+            let r = &v["response"]["response"]["rate_limits"];
+            let mut all: Vec<_> = [("Session", "five_hour"), ("Weekly", "seven_day")].iter().filter_map(|(l, k)| window(l.to_string(), &r[k]["utilization"], &r[k]["resets_at"])).collect();
+            all.extend(each(&r["model_scoped"]).iter().filter_map(|m| window(format!("Weekly · {}", m["display_name"].as_str()?), &m["utilization"], &m["resets_at"])));
+            all
+        }
+        "codex" => {
+            let of = |k: &str| {
+                let w = &v["result"]["rateLimits"][k];
+                let label = match w["windowDurationMins"].as_i64() {
+                    Some(m) if m >= 43200 => "Monthly",
+                    Some(m) if m >= 10080 => "Weekly",
+                    Some(_) => "Session",
+                    None if k == "primary" => "Session",
+                    None => "Weekly",
+                };
+                window(label.into(), &w["usedPercent"], &w["resetsAt"].as_i64().map(|s| s * 1000).into())
+            };
+            ["primary", "secondary"].into_iter().filter_map(of).collect()
+        }
+        "opencode" => {
+            let go = &v["data"]["go"];
+            let full = serde_json::json!(100);
+            let of = |(l, k): (&str, &str)| window(l.into(), if go[k]["limited"] == true { &full } else { &go[k]["percent"] }, &go[k]["resetsAt"]);
+            [("Session", "rolling"), ("Weekly", "weekly"), ("Monthly", "monthly")].into_iter().filter_map(of).collect()
+        }
+        "agy" => each(&v["command"]["data"]["groups"])
+            .iter()
+            .flat_map(|g| {
+                each(&g["buckets"]).into_iter().filter_map(|b| {
+                    let span = match b["window"].as_str() {
+                        Some("5h") => "Session",
+                        Some("weekly") => "Weekly",
+                        _ => b["name"].as_str().unwrap_or("Quota"),
+                    };
+                    let label = g["name"].as_str().map_or(span.to_string(), |g| format!("{span} · {g}"));
+                    window(label, &((1.0 - b["remaining_fraction"].as_f64()?) * 100.0).into(), &b["reset_time"])
+                })
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// Starts `c`, writes `input`, and gives the first line of its answer that is JSON and `wanted`; then ends it. Its
+/// input stays open until the answer: Codex stops when it closes.
+fn first_line(mut c: Command, input: &str, wanted: fn(&serde_json::Value) -> bool) -> Option<serde_json::Value> {
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0); // for kill_tree
+    let mut child = c.spawn().ok()?;
+    let (mut stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let answer = BufReader::new(stdout).split(b'\n').map_while(Result::ok).filter_map(|l| serde_json::from_slice(&l).ok()).find(wanted);
+        let _ = tell.send(answer);
+    });
+    let _ = stdin.write_all(input.as_bytes());
+    let answer = told.recv_timeout(ASK_LIMIT).ok().flatten();
+    drop(stdin); // both end by themselves then, and tidy up; only one that hangs is killed
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while matches!(child.try_wait(), Ok(None)) {
+        if std::time::Instant::now() > end {
+            kill_tree(child.id(), true);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.wait();
+    answer
+}
+
+const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Asks one agent, in its own way, how much of the plan is used. No model runs, and overtree sees no key. None: it did
+/// not answer.
+fn ask_limits(name: &str, exe: &str, path: &std::ffi::OsStr) -> Option<Vec<Window>> {
+    let mut c = cmd(exe);
+    c.current_dir(home()?).env("PATH", path);
+    let answer = match name {
+        "claude" => {
+            c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""]);
+            first_line(c, "{\"type\":\"control_request\",\"request_id\":\"usage\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n", |v| v["type"] == "control_response")?
+        }
+        "codex" => {
+            c.arg("app-server");
+            let hello = r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"overtree","version":"1"}}}"#;
+            first_line(c, &format!("{hello}\n{{\"method\":\"initialized\"}}\n{{\"id\":2,\"method\":\"account/rateLimits/read\"}}\n"), |v| v["id"] == 2)?
+        }
+        _ => {
+            if name == "agy" {
+                // SSH_CONNECTION: it opens no browser to sign in
+                c.args(["usage", "--json"]).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true").env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0");
+            } else {
+                c.args(["api", "--standalone", "GET", "/api/experimental/usage/limits"]);
+            }
+            let (out, late) = crate::run_limited(c, ASK_LIMIT).ok()?;
+            (!late && out.status.success()).then(|| serde_json::from_slice(&out.stdout).ok())??
+        }
+    };
+    (!failed(&answer)).then(|| windows(name, &answer))
+}
+
+/// How much of each installed agent's plan is used.
+#[tauri::command]
+pub async fn agent_limits() -> Result<Vec<Limits>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let path = agent_path();
+        let ask = |name: &'static str| {
+            let exe = find(name, &path)?;
+            let (windows, note) = match ask_limits(name, exe.to_str()?, path.as_ref()) {
+                Some(w) if w.is_empty() => (w, "It names no limits: an account without a plan, or not signed in."),
+                Some(w) => (w, ""),
+                None => (vec![], "It did not say. It may be signed out, offline, or too old."),
+            };
+            Some(Limits { name, windows, note })
+        };
+        std::thread::scope(|s| AGENTS.map(|(name, _)| s.spawn(move || ask(name))).into_iter().filter_map(|t| t.join().ok().flatten()).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 // ---- installing OpenCode ----
 
 const OPENCODE_API: &str = "https://api.github.com/repos/anomalyco/opencode/releases/latest";
@@ -320,6 +474,27 @@ mod tests {
         assert!(opencode_release(&answer(&url, &format!("sha256:{sha}")), "b.zip").is_err());
         assert!(opencode_release(&answer(&url, "").as_slice(), "a.zip").is_err(), "no checksum, no install");
         assert!(opencode_release(&answer("https://evil.example/a.zip", &format!("sha256:{sha}")), "a.zip").is_err());
+    }
+
+    #[test]
+    fn reads_the_limits_of_a_plan() {
+        let read = |name: &str, s: &str| windows(name, &serde_json::from_str(s).unwrap()).into_iter().map(|w| (w.label, w.percent.round(), w.resets.to_string())).collect::<Vec<_>>();
+        let w = |l: &str, p: f64, r: &str| (l.to_string(), p, r.to_string());
+        // as Claude Code 2.1.346 and OpenCode 2.5.1 answered
+        let claude = r#"{"type":"control_response","response":{"response":{"rate_limits":{"five_hour":{"utilization":19,"resets_at":"2026-12-28T12:00:00+00:00"},"seven_day":{"utilization":11,"resets_at":null},"seven_day_opus":null,"model_scoped":[{"display_name":"Fable","utilization":3,"resets_at":null}]}}}}"#;
+        assert_eq!(read("claude", claude), [w("Session", 19.0, "\"2026-12-28T12:00:00+00:00\""), w("Weekly", 11.0, "null"), w("Weekly · Fable", 3.0, "null")]);
+        assert_eq!(read("claude", r#"{"response":{"response":{"rate_limits_available":false,"rate_limits":null}}}"#), []);
+        let go = r#"{"data":{"go":{"rolling":{"percent":0,"limited":false,"resetsAt":5},"weekly":{"percent":97,"limited":true,"resetsAt":6},"monthly":{"percent":85,"limited":false,"resetsAt":7}},"budgets":[]}}"#;
+        assert_eq!(read("opencode", go), [w("Session", 0.0, "5"), w("Weekly", 100.0, "6"), w("Monthly", 85.0, "7")]);
+        assert_eq!(read("opencode", r#"{"data":null}"#), []);
+        // from their formats
+        assert_eq!(read("codex", r#"{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":40,"windowDurationMins":300,"resetsAt":9},"secondary":null}}}"#), [w("Session", 40.0, "9000")]);
+        let failed = |s: &str| failed(&serde_json::from_str(s).unwrap());
+        assert!(failed(r#"{"id":2,"error":{"message":"authentication required"}}"#));
+        assert!(failed(r#"{"response":{"subtype":"error"}}"#) && failed(r#"{"response":{"response":{"rate_limits_available":true,"rate_limits":null}}}"#));
+        assert!(!failed(claude) && !failed(go) && !failed(r#"{"response":{"response":{"rate_limits_available":false,"rate_limits":null}}}"#));
+        let agy = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.25,"reset_time":"2026-12-28T12:00:00Z"}]}]}}}"#;
+        assert_eq!(read("agy", agy), [w("Session · Gemini", 75.0, "\"2026-12-28T12:00:00Z\"")]);
     }
 
     #[test]

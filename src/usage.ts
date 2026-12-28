@@ -22,6 +22,15 @@ export function tally(rows: Row[], day: string, key: (r: Row) => string): { all:
   return { all: sum(now), by: by.sort(([, a], [, b]) => (b.usd ?? 0) - (a.usd ?? 0) || size(b) - size(a)) };
 }
 
+/** How long until `at`: "2 d 5 h", "3 h 20 min", "4 min"; "" if that is no date or has passed. */
+export function until(at: string | number, now = Date.now()) {
+  const t = new Date(at).getTime();
+  if (!(t > now)) return "";
+  const min = Math.max(1, Math.ceil((t - now) / 60_000));
+  const [d, h, m] = [Math.floor(min / 1440), Math.floor((min % 1440) / 60), min % 60];
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
+
 /** 1234567 → "1.2M" */
 export const short = (n: number) => (n < 1000 ? String(n) : n < 999_950 ? `${+(n / 1000).toFixed(1)}K` : `${+(n / 1e6).toFixed(1)}M`);
 export const money = (usd: number | null) => (usd === null ? "—" : usd > 0 && usd < 0.01 ? "< $0.01" : `$${usd.toFixed(2)}`);

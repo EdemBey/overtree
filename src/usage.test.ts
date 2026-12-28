@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { money, short, since, tally, type Row } from "./usage.ts";
+import { money, short, since, tally, until, type Row } from "./usage.ts";
 
 test("adds up the days asked for, the dearest first; no price is not a price of nothing", () => {
   const row = (day: string, model: string, out: number, usd: number | null): Row => ({ day, project: "P", agent: "a", model, task: "Build", runs: 1, in: 10, cached: 5, out, usd });
@@ -12,4 +12,5 @@ test("adds up the days asked for, the dearest first; no price is not a price of 
   assert.equal(since(7, new Date(2026, 0, 3)), "2025-12-28");
   assert.deepEqual([0, 999, 1500, 999_960, 1_234_567].map(short), ["0", "999", "1.5K", "1M", "1.2M"]);
   assert.deepEqual([null, 0.001, 1.234].map(money), ["—", "< $0.01", "$1.23"]);
+  assert.deepEqual([60_000, 12_000_000, 190_800_000, 0, "0001-01-01T00:00:00Z", "no"].map((t) => until(t, 0)), ["1 min", "3 h 20 min", "2 d 5 h", "", "", ""]);
 });

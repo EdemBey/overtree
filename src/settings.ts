@@ -4,10 +4,11 @@ import "./settings.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { forgetToken, overleafOn, overleafSignOut } from "./account";
-import { money, short, since, tally, type Row, type Used } from "./usage";
+import { money, short, since, tally, until, type Row, type Used } from "./usage";
 import type { Project } from "./types";
 import { el } from "./util";
 
+type Limits = { name: string; windows: { label: string; percent: number; resets: string | number | null }[]; note: string };
 type Agent = { name: string; path: string | null; signed_in: boolean | null; detail: string };
 const AGENTS: Record<string, [string, string]> = { claude: ["Claude Code", "claude auth login"], codex: ["Codex", "codex login"], agy: ["Antigravity", "agy"], opencode: ["OpenCode", "opencode auth login"] };
 
@@ -42,7 +43,7 @@ export async function openSettings() {
   if (!dlg) build();
   say("");
   dlg!.showModal();
-  await Promise.all([accounts(), usage()]);
+  await Promise.all([accounts(), usage(), dlg!.querySelector<HTMLElement>(".st-usage")!.hidden ? null : limits()]);
 }
 
 function build() {
@@ -53,11 +54,13 @@ function build() {
   head.append(el("h2", "", "Settings"), ...tabs, el("span", "sp"), Object.assign(button("Close", () => dlg!.close()), { className: "quiet" }));
   const body = el("div", "pl-body");
   const parts = [el("div", "st-accounts"), el("div", "st-usage")];
+  parts[1].append(el("div", "st-limits"), el("div", "st-counted"));
   body.append(...parts);
   const tab = (at: number) => {
     parts.forEach((p, i) => (p.hidden = i !== at));
     tabs.forEach((b, i) => b.setAttribute("aria-pressed", String(i === at)));
     say("");
+    if (at === 1) void limits();
   };
   dlg.append(head, Object.assign(el("p", "pl-note muted"), { role: "status" }), body);
   dlg.addEventListener("click", (e) => e.target === dlg && dlg!.close()); // a click on the backdrop
@@ -175,15 +178,43 @@ async function accounts() {
 
 // ---- what the assistant used ----
 
+let asking = false;
+/** How much of each agent's plan is used, asked of the agents: what other programs used is in it too. */
+async function limits() {
+  if (asking) return;
+  asking = true;
+  const box = dlg!.querySelector(".st-limits")!;
+  const title = el("h3", "", "Plan limits");
+  if (!box.childNodes.length) box.replaceChildren(title, el("p", "muted", "Asking the agents…")); // else the last answer stays until the new one
+  const found = await invoke<Limits[]>("agent_limits").catch((e) => String(e));
+  asking = false;
+  if (typeof found === "string") return box.replaceChildren(title, el("p", "error", found));
+  const card = (a: Limits) => {
+    const row = el("div", "card pl-row");
+    row.append(el("b", "", AGENTS[a.name][0]));
+    if (a.note) row.append(el("span", "muted pl-desc", a.note));
+    for (const w of a.windows) {
+      const left = w.resets === null ? "" : until(w.resets);
+      const line = el("div", "st-limit");
+      const bar = Object.assign(el("progress"), { max: 100, value: w.percent, className: w.percent >= 90 ? "full" : "" });
+      bar.setAttribute("aria-label", `${AGENTS[a.name][0]}, ${w.label}: used`);
+      line.append(el("span", "", w.label), bar, el("span", "", `${Math.round(w.percent)}% used`), el("span", "muted", left && `resets in ${left}`));
+      row.append(line);
+    }
+    return row;
+  };
+  box.replaceChildren(title, ...(found.length ? found.map(card) : [el("p", "muted", "No agent is installed.")]), el("p", "muted", "From the agents themselves, for the whole account: what you used outside overtree counts too."));
+}
+
 async function usage() {
-  const box = dlg!.querySelector(".st-usage")!;
+  const box = dlg!.querySelector(".st-counted")!;
   const rows: Row[] = await invoke<string>("plugin_storage_get", { id: "assistant" }).then((s) => JSON.parse(s).usage ?? [], () => []);
   const span = Object.assign(el("select"), { onchange: () => ((days = Number(span.value)), paint()) });
   span.setAttribute("aria-label", "Which days");
   span.append(new Option("Last 7 days", "7"), new Option("Last 30 days", "30"), new Option("Last year", "365"));
   span.value = String(days);
   const head = el("div", "row");
-  head.append(el("h3", "", "What the AI assistant used"), el("span", "sp"), span);
+  head.append(el("h3", "", "Used in overtree"), el("span", "sp"), span);
   const out = el("div", "st-tables");
   box.replaceChildren(head, out);
 
@@ -199,15 +230,15 @@ async function usage() {
         return tr;
       };
       const cells = (name: string, u: Used) => line("td", [name, String(u.runs), short(u.in + u.cached), short(u.out), money(u.usd)], `Read: ${u.in.toLocaleString()} new, ${u.cached.toLocaleString()} from the provider's cache (cheaper)`);
-      t.append(line("th", [title, "Runs", "Tokens read", "Written", "Price"]), ...tally(rows, from, key).by.map(([k, u]) => cells(k, u)));
+      t.append(line("th", [title, "Runs", "Tokens read", "Written", "API price"]), ...tally(rows, from, key).by.map(([k, u]) => cells(k, u)));
       return t;
     };
     out.replaceChildren(
-      el("p", "", `${all.runs} ${all.runs === 1 ? "run" : "runs"} · ${short(all.in + all.cached)} tokens read · ${short(all.out)} written · ${all.usd === null ? "no price known" : `${money(all.usd)} at API prices`}`),
+      el("p", "", `${all.runs} ${all.runs === 1 ? "run" : "runs"} · ${short(all.in + all.cached)} tokens read · ${short(all.out)} written · ${all.usd === null ? "no price known" : `would cost ${money(all.usd)} through the API`}`),
       table("Model", (r) => `${r.model === "default" ? "Default model" : r.model} · ${AGENTS[r.agent]?.[0] ?? r.agent}`),
       table("Task", (r) => r.task),
       table("Project", (r) => r.project),
-      el("p", "muted", "The price is the agent's own figure for the same tokens bought through the API. With a subscription you do not pay it. “—”: the agent names no price. A run you stopped can be missing or too low. Only what was asked in overtree is here."),
+      el("p", "muted", "The API price is what these tokens would cost without a subscription, by the agent's own figure. With a subscription you do not pay it. “—”: the agent names no price. A run you stopped can be missing or too low. Only what was asked in overtree is here."),
     );
   }
   paint();

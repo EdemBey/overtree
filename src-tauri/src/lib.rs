@@ -1510,6 +1510,7 @@ pub fn run() {
             overleaf_version_commit,
             programs::edit_snapshot,
             programs::agent_accounts,
+            programs::agent_limits,
             overleaf_saved,
             backlog::backlog_read,
             backlog::backlog_write,
