@@ -355,6 +355,54 @@ pub(crate) async fn compile_pages(path: PathBuf, main: String, engine: String, p
     Ok(Some(pdf).filter(|p| p.exists()))
 }
 
+/// `file` as TeX running in `main`'s folder names it; both are from the project root.
+pub(crate) fn beside_main(file: &str, main: &str) -> String {
+    let (f, m): (Vec<_>, Vec<_>) = (file.split('/').collect(), main.split('/').collect());
+    let (f_dirs, m_dirs) = (&f[..f.len() - 1], &m[..m.len() - 1]);
+    let same = f_dirs.iter().zip(m_dirs).take_while(|(a, b)| a == b).count();
+    "../".repeat(m_dirs.len() - same) + &f[same..].join("/")
+}
+
+/// One .tex file on its own: `main` is started as always, with its preamble, and in place of its text comes `part`.
+/// Numbers of references come from the last build's files, copied to a folder of their own. A file that is a document
+/// itself (`\documentclass`) is built as it is.
+#[tauri::command]
+pub(crate) async fn compile_part(path: PathBuf, main: String, engine: String, part: String) -> Result<Build, String> {
+    let flag = engine_flag(&engine)?;
+    let (src, file) = (inside(&path, &main)?, inside(&path, &part)?);
+    let text = fs::read(&file).map_err(|e| format!("{part}: {e}"))?;
+    let cache = prepare_cache(&path)?;
+    let out = cache.join("part");
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    // before anything is begun: a chapter may quote the line, inside a verbatim or a listing
+    let own = String::from_utf8_lossy(&text)
+        .lines()
+        .map(str::trim_start)
+        .take_while(|l| !l.starts_with("\\begin{") || l.starts_with("\\begin{filecontents"))
+        .any(|l| l.starts_with("\\documentclass"));
+    let root = if own { &part } else { &main };
+    let stem = Path::new(root).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let old = out.join(format!("{stem}.pdf")); // another file's is not this one's
+    let mut b = if own {
+        let _ = fs::remove_file(old);
+        tex_run(path, file, out, None, flag, None, false).await?
+    } else {
+        let (program, first) = quick_engine(&engine).ok_or("A single file can be shown with pdfLaTeX, XeLaTeX or LuaLaTeX, not with LaTeX")?;
+        if !plain_name(&main) || !plain_name(&part) {
+            return Err(format!("{part} cannot be shown alone: TeX does not take a file name with % # $ & ^ ~ \\ {{ }} or a quote in it"));
+        }
+        let _ = fs::remove_file(old);
+        let build = cache.join("build");
+        if build.join(format!("{stem}.aux")).exists() {
+            copy_build(&build, &out).map_err(|e| e.to_string())?;
+        }
+        let only = format!(r"\AddToHook{{begindocument/end}}{{\input{{{}}}\enddocument}}", beside_main(&part, &main));
+        tex_run(path, src, out, Some((program, only + &first)), flag, None, false).await?
+    };
+    under_main(&mut b.errors, root);
+    Ok(b)
+}
+
 /// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept in `builds/`
 /// (see `commit_pdf`) and reused next time without running TeX.
 #[tauri::command]

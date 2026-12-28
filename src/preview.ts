@@ -1,14 +1,15 @@
 // What happens in the PDF preview: notes, highlights, and the way between a spot in the PDF and its source line.
 import { invoke } from "@tauri-apps/api/core";
 import { lines, locate, safeColor, words } from "./find";
-import { bareWord, chooseSource, dropNotes, pickInLine, printedParts, rankSources, sourceText } from "./source";
+import { bareWord, chooseSource, dropNotes, findPassage, findPrinted, holdsContext, pickInLine, printedParts, rankSources, reached, sourceText } from "./source";
 import type { Box } from "./compare";
 import type { Highlight, Note, Project, Rect } from "./types";
 import { keys } from "./keys";
 import { $, el, fail, status } from "./util";
-import { addComment, file, flash, jump, openFile, pdfRun, project, texFiles, view } from "./editor";
+import { addComment, file, flash, jump, openFile, pdfRun, project, selectPassage, texFiles, view } from "./editor";
 import { at, glyph, pageTexts, pdfDocs, refitPdfs } from "./pdf";
 import { editSplit } from "./layout";
+import { popup } from "./home";
 
 // ---- personal notes on the PDF preview (saved in <project>/.overtree/notes.json) ----
 export let notes: Note[] = [];
@@ -166,12 +167,8 @@ function printedContext(range: Range, layer: Element): [string[], string[]] {
   return [side([layer, 0], [range.startContainer, range.startOffset]).slice(-CTX), side([range.endContainer, range.endOffset], [layer, layer.childNodes.length]).slice(0, CTX)];
 }
 
-// double-click a word: its place in the source, the same way ⌘-click finds it. ⌥-double-click leaves a note instead.
-$("pdf").addEventListener("dblclick", (e) => {
-  const page = (e.target as HTMLElement).closest<HTMLElement>(".page");
-  if (!page || !previewPdf || !project) return;
-  const sel = getSelection();
-  const range = sel?.rangeCount && sel.anchorNode && $("pdf").contains(sel.anchorNode) ? sel.getRangeAt(0) : null; // the double click selected the word
+/** Opens the source of what is printed at a point of the window, on the very word when `range` holds one. */
+async function showSource(page: HTMLElement, cx: number, cy: number, range: Range | null) {
   const word = range?.toString().trim() ?? "";
   // how far along its printed line the word is: of several equal words in the source line, the one about there
   let at = 0.5;
@@ -184,47 +181,216 @@ $("pdf").addEventListener("dblclick", (e) => {
     if (r > l) at = Math.min(1, Math.max(0, ((w.left + w.right) / 2 - l) / (r - l)));
     ctx = printedContext(range, layer);
   }
-  sel?.removeAllRanges();
+  getSelection()?.removeAllRanges();
   selbar.hidden = true;
+  const run = ++passageRun;
   const r = page.getBoundingClientRect();
   const sc = Number(page.dataset.scale);
-  const [x, y] = [(e.clientX - r.left) / sc, (e.clientY - r.top) / sc];
-  if (e.altKey) return newNote(page, x, y);
-  sourceAt(Number(page.dataset.page), x, y, bareWord(word))
-    .then(async (hit) => {
-      if (!hit) return status("No source line for this spot: TeX made this part itself");
-      await openFile(hit[0], hit[1]);
-      const line = view.state.doc.line(Math.min(hit[1], view.state.doc.lines));
-      // a footnote mark sticks to its word in the PDF's text ("simulator2", "2CARLA"); see `bareWord`
-      const [w, col] = pickInLine(line.text, word, at, ctx);
-      if (col >= 0) jump(line.number, col, w.length);
-      flash(line.from);
-    })
-    .catch(fail);
+  const p = project;
+  const hit = await sourceAt(Number(page.dataset.page), (cx - r.left) / sc, (cy - r.top) / sc, bareWord(word), ctx);
+  if (p !== project || run !== passageRun) return;
+  // the table of contents and the like come from files TeX wrote itself
+  if (!hit) return status("No source line for this spot: TeX made this part itself");
+  await openFile(hit[0], hit[1]);
+  const line = view.state.doc.line(Math.min(hit[1], view.state.doc.lines));
+  // a footnote mark sticks to its word in the PDF's text ("simulator2", "2CARLA"); see `bareWord`
+  const [w, col] = pickInLine(line.text, word, at, ctx);
+  if (col >= 0) jump(line.number, col, w.length);
+  flash(line.from);
+}
+
+/** The printed word under a point of the window. */
+function wordAt(x: number, y: number) {
+  const r = document.caretRangeFromPoint(x, y);
+  if (r?.startContainer.nodeType !== Node.TEXT_NODE || !r.startContainer.parentElement?.closest("#pdf .textLayer")) return null;
+  const t = r.startContainer.textContent!;
+  const [a, z] = [/[\p{L}\p{N}]*$/u.exec(t.slice(0, r.startOffset))![0].length, /^[\p{L}\p{N}]*/u.exec(t.slice(r.startOffset))![0].length];
+  r.setStart(r.startContainer, r.startOffset - a);
+  r.setEnd(r.startContainer, r.startOffset + a + z);
+  return a + z ? r : null;
+}
+
+type Printed = { text: string; from: number; to: number; first: Range; last: Range };
+/** What is selected in the PDF: the text of the pages it touches, where in it the selection is, and its first and last
+ * words. Null when it holds no word. */
+function printedSelection(): Printed | null {
+  const range = pdfSelection();
+  if (!range || !previewPdf) return null;
+  let [text, from, to] = ["", -1, 0];
+  let first: Range | null = null;
+  let last: Range | null = null;
+  for (const layer of $("pdf").querySelectorAll(".page > .textLayer")) {
+    if (!range.intersectsNode(layer)) continue;
+    const nodes = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let n = nodes.nextNode(); n; n = nodes.nextNode()) {
+      if (n.nodeName === "BR") text += " ";
+      if (n.nodeType !== Node.TEXT_NODE) continue;
+      const t = n.textContent!;
+      const [a, z] = [n === range.startContainer ? range.startOffset : 0, n === range.endContainer ? range.endOffset : t.length];
+      if (a < z && range.intersectsNode(n)) {
+        if (from < 0) from = text.length + a;
+        to = text.length + z;
+        for (const m of t.slice(a, z).matchAll(/[\p{L}\p{N}]+/gu)) {
+          last = document.createRange();
+          last.setStart(n, a + m.index);
+          last.setEnd(n, a + m.index + m[0].length);
+          first ??= last;
+        }
+      }
+      text += t;
+    }
+    text += " ";
+  }
+  return first && last && { text, from, to, first, last };
+}
+
+const middle = (word: Range) => {
+  const page = word.startContainer.parentElement!.closest<HTMLElement>(".page")!;
+  const b = word.getBoundingClientRect(); // it may be out of view: the page's own place counts
+  return [page, b.left + b.width / 2, b.top + b.height / 2] as const;
+};
+
+/** The file and the lines where the selected text begins and ends, roughly; null when they are not in one file. */
+async function passageLines(sel: Printed) {
+  const [a, b] = await Promise.all(
+    [sel.first, sel.last].map((word) => {
+      const [page, x, y] = middle(word);
+      const [r, sc] = [page.getBoundingClientRect(), Number(page.dataset.scale)];
+      return sourceAt(Number(page.dataset.page), (x - r.left) / sc, (y - r.top) / sc, bareWord(word.toString()), printedContext(word, page.querySelector(":scope > .textLayer")!));
+    }),
+  );
+  return a && b && a[0] === b[0] ? { file: a[0], from: a[1], to: b[1] } : null;
+}
+
+let passageRun = 0; // a search that a newer one replaced is dropped
+/** Starts a search for a passage. The answer tells whether it still counts: not after typing, a build or a project change. */
+function passageSearch() {
+  const [run, p, pdf, doc] = [++passageRun, project, pdfRun, view.state.doc];
+  return () => run === passageRun && p === project && pdf === pdfRun && doc === view.state.doc;
+}
+
+/** Opens the source of the selected PDF text and selects it there, or its first word when the rest is not certain.
+ * False when none is selected. */
+export function selectionToSource() {
+  const sel = printedSelection();
+  if (!sel) return false;
+  const live = passageSearch();
+  const p = project;
+  getSelection()?.removeAllRanges();
+  selbar.hidden = true;
+  const show = async () => {
+    const at = await passageLines(sel).catch(() => null); // `showSource` says what is wrong
+    if (!live()) return;
+    if (at) {
+      await openFile(at.file, at.from);
+      if (p !== project || file !== at.file) return;
+      const hit = findPassage(view.state.doc.toString(), at.from, at.to, sel.text, sel.from, sel.to);
+      if (hit) return status(""), selectPassage(...hit, false);
+    }
+    await showSource(...middle(sel.first), sel.first);
+  };
+  show().catch(fail);
+  return true;
+}
+
+/** Selects in the open file what the reader has just selected in the PDF. The PDF keeps its selection and the focus. */
+async function selectInSource() {
+  const sel = printedSelection();
+  // a picture or a table over the editor hides its cursor, which Insert and Zotero write at: it stays where it was
+  if (!sel || document.querySelector(".menu") || !$("viewer").hidden) return;
+  const live = passageSearch();
+  const at = await passageLines(sel);
+  if (!at || !live() || !pdfSelection()) return;
+  if (at.file !== file) return status(keys(`This text is in ${at.file}: ⌥⌘J opens it`));
+  const hit = findPassage(view.state.doc.toString(), at.from, at.to, sel.text, sel.from, sel.to);
+  if (hit) selectPassage(...hit, true);
+}
+let dragging = false; // the mouse went down on the PDF's text: a click elsewhere leaves the editor's selection alone
+document.addEventListener("pointerdown", (e) => {
+  dragging = e.button === 0 && !!(e.target as Element).closest?.("#pdf .page") && !(e.target as Element).closest(".notepop");
+  if (dragging) passageRun++; // an older search must not land in the middle of this drag
+});
+document.addEventListener("pointerup", () => dragging && setTimeout(() => selectInSource().catch(() => {}))); // a build without SyncTeX has no answer, and nobody asked
+
+// double-click a word: its place in the source, the same way ⌘-click finds it. ⌥-double-click leaves a note instead.
+$("pdf").addEventListener("dblclick", (e) => {
+  const page = (e.target as HTMLElement).closest<HTMLElement>(".page");
+  if (!page || !previewPdf || !project) return;
+  if (e.altKey) {
+    getSelection()?.removeAllRanges();
+    selbar.hidden = true;
+    const [r, sc] = [page.getBoundingClientRect(), Number(page.dataset.scale)];
+    return newNote(page, (e.clientX - r.left) / sc, (e.clientY - r.top) / sc);
+  }
+  const sel = getSelection();
+  showSource(page, e.clientX, e.clientY, sel?.rangeCount && sel.anchorNode && $("pdf").contains(sel.anchorNode) ? sel.getRangeAt(0) : null).catch(fail); // the double click selected the word
 });
 
 /** The source line printed at (x, y) of the preview. SyncTeX (LuaTeX's especially) answers line 0 or a wrong line
  * for some spots, a footnote's first words or a footnote mark, so the line is asked for at several spots along the
- * printed line; the answer whose source line holds `word` wins, else the commonest. */
-async function sourceAt(page: number, x: number, y: number, word = ""): Promise<[string, number] | null> {
-  const pdf = previewPdf!;
+ * printed line; the answer whose source line holds `word` wins. When none does, the word is looked for in the files by
+ * the words printed around it; the commonest answer is the last resort. */
+async function sourceAt(page: number, x: number, y: number, word: string, ctx: [string[], string[]]): Promise<[string, number] | null> {
+  const [pdf, path] = [previewPdf!, project!.path];
+  const read = async (f: string) => (f === file ? view.state.doc.toString() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
+  const lineOf = async (h: [string, number]) => (await read(h[0])).split("\n")[h[1] - 1] ?? "";
   const xs = [0, -12, 12, -30, 30, -60, 60, -120, 120].map((d) => x + d).filter((v) => v > 0);
-  const got = await Promise.all(xs.map((px) => invoke<[string, number] | null>("synctex_edit", { path: project!.path, pdf, page, x: px, y }).catch(() => null)));
-  const ranked = rankSources(got, (f) => texFiles.includes(f));
-  return chooseSource(ranked, word, async (h) => ((h[0] === file ? view.state.doc.toString() : await invoke<string>("read_file", { path: project!.path, rel: h[0] }).catch(() => "")).split("\n")[h[1] - 1] ?? ""));
+  const asked = await Promise.allSettled(xs.map((px) => invoke<[string, number] | null>("synctex_edit", { path, pdf, page, x: px, y })));
+  const ranked = rankSources(asked.map((a) => (a.status === "fulfilled" ? a.value : null)), (f) => texFiles.includes(f));
+  const hit = await chooseSource(ranked, word, lineOf);
+  const line = hit ? await lineOf(hit) : "";
+  if (word && pickInLine(line, word, 0.5)[1] < 0 && !holdsContext(line, ctx)) {
+    const all = new Map(await Promise.all(texFiles.filter((f) => f.endsWith(".tex")).map(async (f): Promise<[string, string]> => [f, await read(f)])));
+    const own = reached(previewMain ?? "", all); // an old copy of a chapter is not what was printed
+    const found = findPrinted(own.map((f) => [f, all.get(f)!]), word, ctx) ?? findPrinted([...all].filter(([f]) => !own.includes(f)), word, ctx);
+    if (found) return found;
+  }
+  if (!hit && asked[0]?.status === "rejected") throw asked[0].reason; // no SyncTeX data or program: say so
+  return hit;
 }
 
 // ⌘-click in the preview opens the source of what was clicked
 $("pdf").addEventListener("click", (e) => {
   const page = (e.target as HTMLElement).closest<HTMLElement>(".page");
-  if (!(e.metaKey || e.ctrlKey) || !page || !previewPdf || !project) return;
-  const r = page.getBoundingClientRect();
-  const sc = Number(page.dataset.scale);
-  sourceAt(Number(page.dataset.page), (e.clientX - r.left) / sc, (e.clientY - r.top) / sc)
-    // the table of contents and the like come from files TeX wrote itself
-    .then((hit) => (hit ? openFile(...hit) : status("No source line for this spot: TeX made this part itself")))
-    .catch(fail);
+  if (!(e.metaKey || e.ctrlKey) || !page || !previewPdf || !project || document.querySelector(".menu")) return; // on a Mac ctrl-click opened the menu
+  showSource(page, e.clientX, e.clientY, wordAt(e.clientX, e.clientY)).catch(fail);
 });
+
+// a right click: what can be done with this place. With ⇧ the system's own menu (Look Up, Translate) opens.
+$("pdf").addEventListener("contextmenu", (e) => {
+  const page = (e.target as HTMLElement).closest<HTMLElement>(".page");
+  if (e.shiftKey || !page || !previewPdf || (e.target as HTMLElement).closest(".notepop")) return;
+  e.preventDefault();
+  selbar.hidden = true;
+  const [x, y] = [e.clientX, e.clientY];
+  const sel = pdfSelection()?.cloneRange() ?? null;
+  const text = getSelection()?.toString() ?? ""; // the range's own text runs two printed lines together
+  const again = () => {
+    // a click on the menu may have dropped the selection
+    getSelection()?.removeAllRanges();
+    if (sel) getSelection()?.addRange(sel);
+  };
+  const [r, sc] = [page.getBoundingClientRect(), Number(page.dataset.scale)];
+  const place = [(x - r.left) / sc, (y - r.top) / sc] as const;
+  popup(x, y, [
+    { label: keys("Show in source (⌥⌘J)"), run: () => void showSource(page, x, y, wordAt(x, y)).catch(fail) },
+    "-",
+    { label: keys("Highlight (⇧⌘H)"), disabled: !sel, run: () => (again(), highlightSelection()) },
+    { label: "Note", run: () => (getSelection()?.removeAllRanges(), newNote(page, ...place)) },
+    { label: "Copy", disabled: !sel, run: () => copyText(text).catch(fail) },
+  ]);
+});
+
+// ⌥⌘J in the editor shows the line in the PDF (editor.ts); with text selected in the PDF it goes the other way.
+// Capturing: before CodeMirror, which may still have the focus
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.code !== "KeyJ" || !e.altKey || !(e.metaKey || e.ctrlKey) || e.shiftKey || $("work").hidden) return;
+    if (selectionToSource()) (e.preventDefault(), e.stopPropagation());
+  },
+  true,
+);
 
 // ---- highlights: select text in the preview, keep it marked ----
 const selbar = $("selbar");
@@ -239,18 +405,20 @@ export function pdfSelection() {
 
 /** The little "Highlight" button, by the end of the selection, once the mouse is up. */
 function offerHighlight() {
+  if (document.querySelector(".menu")) return void (selbar.hidden = true); // the right click's menu says it all
   const range = pdfSelection();
   const last = range && [...range.getClientRects()].filter((r) => r.width >= 1 && r.height >= 1).pop();
   selbar.hidden = !last;
   if (!last) return;
-  selbar.style.left = `${Math.max(8, Math.min(last.right, innerWidth - 260))}px`;
+  selbar.style.left = `${Math.max(8, Math.min(last.right, innerWidth - 380))}px`;
   selbar.style.top = `${Math.min(last.bottom + 6, innerHeight - 48)}px`;
 }
 document.addEventListener("pointerup", () => setTimeout(offerHighlight));
 document.addEventListener("selectionchange", () => getSelection()?.isCollapsed && (selbar.hidden = true));
-$("pdf").addEventListener("scroll", () => (selbar.hidden = true), { passive: true });
+$("pdf").addEventListener("scroll", () => ((selbar.hidden = true), document.querySelector(".menu")?.remove()), { passive: true }); // both are about the place that was there
 selbar.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the selection
 $("hlbtn").onclick = () => highlightSelection();
+$("srcbtn").onclick = () => selectionToSource();
 // a note where the selection starts, open for typing
 $("notebtn").onclick = () => {
   const range = pdfSelection();
@@ -450,8 +618,7 @@ $("hlmenu").onclick = () => {
   refitPdfs(); // the PDF column is shorter or taller now; its pages keep their width
 };
 $("hlshow").onchange = renderMenu;
-$("hlcopy").onclick = async () => {
-  const text = menuText();
+async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -462,6 +629,9 @@ $("hlcopy").onclick = async () => {
     document.execCommand("copy");
     ta.remove();
   }
+}
+$("hlcopy").onclick = async () => {
+  await copyText(menuText());
   status(`Copied ${entries().length} highlights and notes as text`);
 };
 
@@ -507,8 +677,9 @@ $("topdf").onclick = () => (view.focus(), findInPdf().catch(fail)); // the curso
 // selecting text in the editor marks where it is printed: SyncTeX finds the line's spot, the PDF's own text the words
 let selTimer = 0;
 let selRun = 0;
-export function selectionMoved() {
+export function selectionMoved(fromPdf: boolean) {
   clearTimeout(selTimer);
+  if (fromPdf) return void (selRun++, $("pdf").querySelectorAll(".selmark").forEach((e) => e.remove())); // the PDF shows it already
   selTimer = window.setTimeout(() => showSelection().catch(() => {}), 250);
 }
 async function showSelection() {

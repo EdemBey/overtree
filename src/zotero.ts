@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { mergeBib, type Item, type Known } from "./bib";
 import { citeInsert, creatorsText, cslType, FIELDS, fromCsl, parseCreators, toDoi, TYPES, type Csl, type Data } from "./item";
-import { buildTree, file, fromDisk, isOpen, locked, markActive, project, save, setIndex, setTexFiles, texFiles, view } from "./editor";
+import { buildTree, file, fromDisk, isOpen, locked, markActive, project, save, setAsset, setIndex, setTexFiles, texFiles, view } from "./editor";
 import { popup } from "./home";
 import { editSplit } from "./layout";
 import { conflictFiles, git, refreshGit } from "./sync";
@@ -144,6 +144,7 @@ btn.onclick = async () => {
   const link = await readLink(p);
   if (!isOpen(p)) return;
   menu([
+    ...(link ? [{ label: "Find, cite or add a source…", run: () => openPanel(p, link) }] : []),
     ...(link ? [{ label: `Update ${link.bib} from “${link.name}”`, run: () => void busy(() => update(p, link)) }] : []),
     { label: link ? "Choose another collection…" : "Choose a collection…", run: () => void busy(choose) },
     "-",
@@ -162,13 +163,7 @@ const libOf = (link: Link) => link.from.split("/").slice(0, 2).join("/");
 /** The collection new sources go into; none when the whole library is linked. */
 const collectionOf = (link: Link) => /\/collections\/(\w+)\//.exec(link.from)?.[1];
 
-$("sources").onclick = async () => {
-  const p = project;
-  if (!p) return;
-  if (!$("zpanel").hidden) return closePanel();
-  const [on, link] = [await invoke<boolean>("zotero_connected").catch(() => false), await readLink(p)];
-  if (!isOpen(p)) return;
-  if (!on || !link) return btn.click(); // the key first, then a collection
+function openPanel(p: Project, link: Link) {
   editSplit.reveal($("editpane"));
   shown = { p, link };
   $("zpanel").hidden = false;
@@ -176,7 +171,7 @@ $("sources").onclick = async () => {
   zq.value = "";
   list();
   zq.focus();
-};
+}
 function closePanel() {
   clearTimeout(timer);
   run++;
@@ -264,6 +259,7 @@ async function afterChange(find: string) {
 function cite(key: string) {
   if (!file.endsWith(".tex")) return status("Open the .tex file to cite in, and put the cursor there", true);
   if (view.state.readOnly) return status("A sync is merging this file: cite in a moment", true);
+  setAsset(null); // a picture may stand before the text
   const head = view.state.selection.main.head;
   const from = Math.max(0, head - 2000); // a \cite may run over several lines
   const { at, insert } = citeInsert(view.state.sliceDoc(from, head + 2000), head - from, key);

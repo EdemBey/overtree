@@ -107,9 +107,7 @@
           <h3 class="panehead">
             <span class="ptitle" id="fname">Editor</span><i class="sp"></i>
             <button id="vimmode" class="quiet" aria-pressed=false title="Toggle vim mode in editor.">Vim Mode</button>
-            <button id="sources" class="quiet" title="Find a source in Zotero and cite it, add one by DOI, or edit one">Sources</button>
-            <button id="addcomment" class="quiet" title="Leave a comment for your co-authors above the cursor's line (⇧⌘C): a signed % line that git carries to them and the PDF does not print. ⌘/ comments the selected lines out.">Comment</button>
-            <button id="topdf" class="quiet" title="Show where the cursor's line is printed in the PDF (⌥⌘J). The other way: double-click a word in the PDF, or ⌘-click it.">Show in PDF</button>
+            <button id="topdf" class="quiet" title="Show where the cursor's line is printed in the PDF (⌥⌘J). The other way: double-click a word in the PDF, ⌘-click it, or select it and press the same keys.">Show in PDF</button>
           </h3>
           <div id="psearch" hidden role="search">
             <div class="row">
@@ -129,6 +127,7 @@
             <form id="zform" hidden></form>
           </div>
           <div id="editor"></div>
+          <div id="viewer" hidden></div>
           <details id="errors" open hidden>
             <summary id="errcount"></summary>
             <ul id="errlist"></ul>
@@ -136,10 +135,17 @@
         </div>
         <div class="pane" id="pdfpane">
           <h3 class="panehead">
-            <span class="ptitle">PDF</span><i class="sp"></i>
+            <span class="ptitle" id="pdftitle">PDF</span><i class="sp"></i>
+            <button id="partbtn" class="quiet" title="Build and show only the file open in the editor, with the project's preamble. References take their numbers from the last build of the whole document; chapters and pages count from 1 here." hidden>This file only</button>
+            <button id="wholebtn" class="quiet" title="Show the whole document again" hidden>Whole document</button>
             <span id="agentmarks" hidden><button id="agentnext" class="quiet" title="What the text says differently since the agent started is marked green (rest the pointer on a bar to see what was there). Click: go to the next edit."></button><button id="agentup" class="quiet step" aria-label="Previous edit" title="Previous edit">↑</button><button id="agentdown" class="quiet step" aria-label="Next edit" title="Next edit">↓</button><button id="agentseen" class="x" aria-label="Hide the marks" title="Hide the marks. The edits stay.">×</button></span>
             <button id="hlmenu" class="quiet" aria-pressed="false" title="Your highlights and notes in this project">Highlights <b id="hlcount" hidden></b></button>
           </h3>
+          <div id="enginebar" role="status" hidden>
+            <span id="enginemsg"></span>
+            <button id="engineyes" class="primary"></button>
+            <button id="engineno" class="quiet"></button>
+          </div>
           <div id="hlpanel" hidden>
             <div class="row" id="hltools">
               <select id="hlshow" aria-label="Show"><option value="all">Highlights and notes</option><option value="hl">Highlights only</option><option value="note">Notes only</option></select>
@@ -181,6 +187,7 @@
 
       <div id="selbar" hidden>
         <button id="hlbtn" class="primary" title="Keep the selected text marked in the PDF">Highlight <kbd>⇧⌘H</kbd></button>
+        <button id="srcbtn" title="Open the place in the source this text comes from">Show in source <kbd>⌥⌘J</kbd></button>
         <button id="notebtn" title="Leave a note of your own here, on this computer only (⌥-double-click does it anywhere)">Note</button>
       </div>
 

@@ -22,6 +22,7 @@
   <a href="https://edembey.github.io/overtree/">Website</a> ·
   <a href="#download--build">Install</a> ·
   <a href="#features">Features</a> ·
+  <a href="https://edembey.github.io/overtree/docs.html">Documentation</a> ·
   <a href="https://github.com/EdemBey/overtree/releases">Releases</a> ·
   <a href="#support">Support</a>
 </p>
@@ -94,7 +95,7 @@ Select text in the PDF to highlight it or leave a note; the Highlights menu list
 Link a project to a Zotero collection with the *Zotero* button in the status bar; *Update* there brings its papers into the project's `.bib`, and the next Sync publishes them. It works with any git project and needs no Zotero link on Overleaf.
 
 - **Every co-author links their own Zotero.** Entries that are not from your collection are never changed or removed. A paper that is already in the `.bib` (same DOI, or same title, year and first author) keeps its key, so no `\cite` breaks, and its text, until its details change in your Zotero.
-- ***Sources*** above the editor searches the collection and the rest of its library. A click cites a source at the cursor; *Edit* changes it in Zotero. Paste a DOI or an arXiv link to add a paper with its details from doi.org.
+- ***Find, cite or add a source*** in the same menu searches the collection and the rest of its library. A click cites a source at the cursor; *Edit* changes it in Zotero. Paste a DOI or an arXiv link to add a paper with its details from doi.org.
 - **For coding agents,** `.overtree/sources.json` lists each key with its title, authors, DOI, abstract and the path of its PDF, when Zotero's default data folder on this computer has it. It is not committed, so point your agent to it.
 
 Good to know: subcollections are not included; a paper removed from Zotero stays in the `.bib`. If Overleaf itself made the `.bib` from Zotero, expect that link to be lost when OverTree publishes the file: from then on, update it here.

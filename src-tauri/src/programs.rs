@@ -153,7 +153,13 @@ pub async fn edit_snapshot(path: PathBuf) -> Result<String, String> {
 fn snapshot(path: &Path) -> Result<String, String> {
     let own = PathBuf::from(run_git(git(path).args(["rev-parse", "--absolute-git-dir"]))?);
     let index = own.join("overtree-index"); // a copy to stage in
-    std::fs::copy(own.join("index"), &index).map_err(|e| e.to_string())?;
+    let aged = || -> std::io::Result<()> {
+        // with its own time: by that git knows which files may have changed in the second they were staged, and reads them
+        let time = std::fs::metadata(own.join("index"))?.modified()?;
+        std::fs::copy(own.join("index"), &index)?;
+        std::fs::File::options().write(true).open(&index)?.set_modified(time)
+    };
+    aged().map_err(|e| e.to_string())?;
     let on_copy = |args: &[&str]| run_git(git(path).args(["-c", "user.name=overtree", "-c", "user.email=overtree@localhost"]).args(args).env("GIT_INDEX_FILE", &index));
     let made = (|| {
         on_copy(&["add", "-A", "--", "*.tex"])?;
@@ -627,6 +633,28 @@ mod tests {
         std::fs::write(d.join("main.tex"), "three\n").unwrap();
         let diff = crate::diff_tex(d.clone(), sha, "work".into()).unwrap();
         assert_eq!(diff.iter().filter(|f| !f.lines.is_empty()).filter_map(|f| f.new_path.as_deref()).collect::<Vec<_>>(), ["main.tex"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_snapshot_sees_an_edit_of_the_same_size_and_second() {
+        let d = std::env::temp_dir().join(format!("overtree-snap-racy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let g = |args: &[&str]| run_git(git(&d).args(["-c", "user.name=a", "-c", "user.email=a@b"]).args(args)).unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+        let age = |f: &str| std::fs::File::options().write(true).open(d.join(f)).unwrap().set_modified(then).unwrap();
+        g(&["init", "-q"]);
+        g(&["config", "core.trustctime", "false"]); // that time cannot be set back
+        std::fs::write(d.join("main.tex"), "one\n").unwrap();
+        age("main.tex");
+        g(&["add", "-A"]);
+        g(&["commit", "-q", "-m", "x"]);
+        age(".git/index");
+        std::fs::write(d.join("main.tex"), "two\n").unwrap();
+        age("main.tex");
+        let sha = snapshot(&d).unwrap();
+        assert_eq!(g(&["show", &format!("{sha}:main.tex")]), "two");
         let _ = std::fs::remove_dir_all(&d);
     }
 

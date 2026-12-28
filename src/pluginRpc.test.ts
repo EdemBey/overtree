@@ -23,7 +23,8 @@ test("a call asks for what it touches", () => {
   assert.deepEqual([requires("backlog", []), requires("run", ["claude", [], { backlog: true }])], [["project:read"], ["run:claude", "project:write"]]);
   assert.throws(() => requires("install", ["/bin/sh"]), TypeError);
   assert.deepEqual(requires("editor.open", ["main.tex", 3]), ["project:read"]);
-  for (const free of [["project", []], ["stop", []], ["status", ["hi"]], ["storage.get", ["k"]], ["storage.set", ["k", 1]]] as const) assert.deepEqual(requires(free[0], [...free[1]]), [], free[0]);
+  assert.deepEqual(requires("files.picture", ["img/a.png"]), ["project:read"]);
+  for (const free of [["link", ["https://a.b/c"]], ["project", []], ["stop", []], ["status", ["hi"]], ["storage.get", ["k"]], ["storage.set", ["k", 1]]] as const) assert.deepEqual(requires(free[0], [...free[1]]), [], free[0]);
 });
 
 test("a call that was not allowed is refused, whatever it names", () => {
@@ -44,7 +45,7 @@ test("a badly formed call is refused before anything else", () => {
     ["files.read", ["../x"]], ["files.read", [".git/config"]], ["files.read", ["builds/main.pdf"]], ["files.write", [".overtree/n.json", "x"]], ["files.read", ["/etc/passwd"]],
     ["files.read", ["a\\b"]], ["files.read", [5]], ["files.write", ["a.tex", 5]], ["files.read", ["a//b"]], ["files.read", ["sub/../.git/x"]],
     ["run", ["/bin/sh"]], ["run", ["../latexmk"]], ["run", ["latexmk", "-pdf"]], ["run", ["latexmk", [1]]], ["run", ["latexmk", [], { env: { lower: "x" } }]], ["run", ["latexmk", [], { env: { A: 1 } }]],
-    ["editor.open", ["main.tex", 0]], ["editor.open", ["main.tex", 1.5]], ["storage.get", [5]], ["nothing", []], ["__proto__", []], ["status", ["x".repeat(301)]],
+    ["files.picture", ["../x.png"]], ["link", ["file:///etc/passwd"]], ["link", ["javascript:1"]], ["link", ["https://a.b/ c"]], ["link", [5]], ["editor.open", ["main.tex", 0]], ["editor.open", ["main.tex", 1.5]], ["storage.get", [5]], ["nothing", []], ["__proto__", []], ["status", ["x".repeat(301)]],
   ] as [string, unknown[]][]) assert.throws(() => allow(all, m, a), TypeError, `${m} ${JSON.stringify(a)}`);
 });
 

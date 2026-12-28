@@ -809,10 +809,61 @@ fn list_tex(path: PathBuf) -> TexFiles {
     TexFiles { files, main }
 }
 
+const ASSETS: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "pdf", "csv", "tsv"];
+fn is_asset(p: &Path) -> bool {
+    p.extension().is_some_and(|x| ASSETS.iter().any(|a| x.eq_ignore_ascii_case(a)))
+}
+
+/// Every other file of the project (`list_tex` has TeX's own); hidden ones, our builds and TeX's by-products left out.
+#[tauri::command(async)]
+fn list_others(path: PathBuf) -> Result<Vec<String>, String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // shortcut: a project with more than 5000 of them shows the first ones found
+            if name.starts_with('.') || skipped(&name, dir == root) || out.len() >= 5000 {
+                continue;
+            }
+            let p = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => walk(&p, root, out), // not through a link
+                Ok(t) if t.is_file() && !tex_output(&p) && !["tex", "bib", "sty", "cls"].iter().any(|e| p.extension().is_some_and(|x| x == *e)) => out.push(slashed(p.strip_prefix(root).unwrap())),
+                _ => {}
+            }
+        }
+    }
+    plugins::known_project(&path)?;
+    let mut out = vec![];
+    walk(&path, &path, &mut out);
+    out.sort();
+    Ok(out)
+}
+
+/// A picture, a PDF or a table of data. A co-author's link that leads out of the project is not followed.
+#[tauri::command(async)]
+fn read_asset(path: PathBuf, rel: String) -> Result<tauri::ipc::Response, String> {
+    plugins::known_project(&path)?;
+    asset(&path, &rel).map(tauri::ipc::Response::new)
+}
+fn asset(path: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    let file = fs::canonicalize(inside(path, rel)?).map_err(|e| e.to_string())?;
+    if !is_asset(&file) || !file.starts_with(fs::canonicalize(path).map_err(|e| e.to_string())?) {
+        return Err(format!("{rel} is not a picture, a PDF or a table of this project"));
+    }
+    if fs::metadata(&file).map_err(|e| e.to_string())?.len() > 100 << 20 {
+        return Err(format!("{rel} is bigger than 100 MB: open it in another program"));
+    }
+    fs::read(file).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn read_file(path: PathBuf, rel: String) -> Result<String, String> {
     plugins::known_project(&path)?; // the page names the folder: only a project the app knows
-    fs::read_to_string(inside(&path, &rel)?).map_err(|e| e.to_string())
+    let file = inside(&path, &rel)?;
+    if fs::metadata(&file).is_ok_and(|m| m.len() > 20 << 20) {
+        return Err(format!("{rel} is bigger than 20 MB: open it in another program"));
+    }
+    fs::read_to_string(file).map_err(|e| e.to_string())
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -1167,6 +1218,17 @@ fn open_token_page(host: String) -> Result<(), String> {
     open_in_browser(token_page(&host))
 }
 
+/// A web page a plugin asks for; the window has asked the user. Nothing but http and https: no file, no other program's scheme.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    open_in_browser(&web_link(&url)?)
+}
+fn web_link(raw: &str) -> Result<String, String> {
+    let u = url::Url::parse(raw).map_err(|e| e.to_string())?;
+    let ok = matches!(u.scheme(), "http" | "https") && u.username().is_empty() && u.password().is_none(); // https://bank.com@evil.com reads as the bank's
+    if ok { Ok(u.to_string()) } else { Err("only http and https links can be opened".into()) } // the form that was checked, not the raw text
+}
+
 fn open_in_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut c = Command::new("open");
@@ -1498,11 +1560,14 @@ pub fn run() {
             set_token,
             remove_project,
             list_tex,
+            list_others,
+            read_asset,
             read_file,
             search_project,
             write_file,
             compile,
             compile_pages,
+            compile_part,
             build_version,
             list_commits,
             diff_tex,
@@ -1565,6 +1630,8 @@ pub fn run() {
             plugins::sha256_hex,
             plugins::plugin_files,
             plugins::plugin_read,
+            plugins::plugin_picture,
+            open_link,
             plugins::plugin_write,
             plugins::plugin_run,
             plugins::plugin_stop,

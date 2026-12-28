@@ -294,6 +294,52 @@ fn first_pages_alone() {
     }
 }
 
+#[test]
+fn only_web_links_open() {
+    assert_eq!(web_link("https://doi.org/10.1/x?a=1#b").unwrap(), "https://doi.org/10.1/x?a=1#b");
+    for bad in ["file:///etc/passwd", "javascript:alert(1)", "https://bank.com@evil.com/", "-a Calculator", "/etc/passwd", "ms-settings:x"] {
+        assert!(web_link(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_file_is_named_from_the_main_files_folder() {
+    for (file, main, name) in [("a.tex", "main.tex", "a.tex"), ("ch/a.tex", "main.tex", "ch/a.tex"), ("p/ch/a.tex", "p/main.tex", "ch/a.tex"), ("tab/a.tex", "p/q/main.tex", "../../tab/a.tex"), ("p/a.tex", "p/q/main.tex", "../a.tex")] {
+        assert_eq!(beside_main(file, main), name);
+    }
+}
+
+/// One file alone has the project's preamble and the last build's numbers, and leaves that build as it was.
+#[test]
+fn one_file_alone() {
+    if !have_latexmk() {
+        return;
+    }
+    for engine in ["pdflatex", "xelatex", "lualatex"] {
+        let d = Tmp::new(&format!("part-{engine}"));
+        let d = &d.0;
+        fs::create_dir_all(d.join("doc/tab")).unwrap();
+        fs::write(d.join("doc/main.tex"), "\\documentclass{article}\n\\newcommand\\mine{Ours}\n\\begin{document}\nBefore\\newpage\n\\section{S}\\label{s}\n\\input{tab/one}\n\\end{document}\n").unwrap();
+        fs::write(d.join("doc/tab/one.tex"), "\\mine\nSee \\ref{s}.\n").unwrap();
+        fs::write(d.join("alone.tex"), "\\documentclass{article}\n\\begin{document}\nAlone\n\\end{document}\n").unwrap();
+        let part = |f: &str| tauri::async_runtime::block_on(compile_part(d.clone(), "doc/main.tex".into(), engine.into(), f.into())).unwrap();
+        let first = part("doc/tab/one.tex"); // no build yet: the reference is unknown, the page is there
+        assert!(first.errors.is_empty() && first.pdf.is_some(), "{engine}: {}", first.log);
+        tauri::async_runtime::block_on(compile(d.clone(), "doc/main.tex".into(), engine.into(), false)).unwrap();
+        let aux = fs::read_to_string(d.join(".cache/build/main.aux")).unwrap();
+        let b = part("doc/tab/one.tex");
+        let pdf = b.pdf.expect(engine);
+        let log = fs::read_to_string(pdf.with_extension("log")).unwrap();
+        assert!(b.errors.is_empty() && log.contains("(1 page") && !log.contains("undefined"), "{engine}: {log}");
+        assert!(!tauri::async_runtime::block_on(synctex_boxes(d.clone(), pdf, "doc/tab/one.tex".into(), vec![2])).unwrap().is_empty(), "{engine}: no way to the source");
+        assert_eq!(fs::read_to_string(d.join(".cache/build/main.aux")).unwrap(), aux);
+        fs::write(d.join("doc/tab/one.tex"), "\\mine\n\\nosuch\n").unwrap();
+        assert_eq!(part("doc/tab/one.tex").errors.first().map(|e| (e.file.as_str(), e.line)), Some(("doc/tab/one.tex", 2)), "{engine}");
+        let own = part("alone.tex");
+        assert!(own.errors.is_empty() && own.pdf.is_some_and(|p| p.ends_with("alone.pdf")), "{engine}: {}", own.log);
+    }
+}
+
 /// `\include{chap/new}` needs `chap/` in the build folder, for latexmk and for the quick pass.
 #[test]
 fn include_in_a_folder_builds() {
@@ -1004,6 +1050,7 @@ fn dates_and_pdf_paths() {
     assert!(own_pdf(p, Path::new("/p/builds/../../etc/x.pdf")).is_err());
     assert!(own_pdf(p, Path::new("/p/main.pdf")).is_err());
     assert_eq!(synctex_for(Path::new("/p/builds/a b · lualatex.pdf")), Path::new("/p/.cache/synctex/a b · lualatex.synctex.gz"));
+    assert!(has_synctex(&std::env::temp_dir().join("overtree-no-such.pdf")).unwrap_err().contains("last build failed"));
 }
 
 #[cfg(unix)]
@@ -1388,4 +1435,23 @@ fn reorder_groups_puts_named_first() {
     let mut cfg = Config { groups: vec!["A".into(), "B".into(), "C".into()], projects: vec![] };
     cfg.reorder_groups(&["C".into(), "A".into()]);
     assert_eq!(cfg.groups, ["C", "A", "B"]);
+}
+
+#[test]
+fn assets_are_the_projects_own() {
+    let d = std::env::temp_dir().join(format!("overtree-assets-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    let p = d.join("p");
+    fs::create_dir_all(p.join("img")).unwrap();
+    fs::write(p.join("img/Logo.PNG"), "x").unwrap();
+    fs::write(p.join("main.tex"), "x").unwrap();
+    fs::write(d.join("out.png"), "secret").unwrap();
+    assert_eq!(asset(&p, "img/Logo.PNG").unwrap(), b"x");
+    assert!(asset(&p, "main.tex").is_err() && asset(&p, "../out.png").is_err() && asset(&p, "no.png").is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.join("out.png"), p.join("img/link.png")).unwrap();
+        assert!(asset(&p, "img/link.png").is_err());
+    }
+    let _ = fs::remove_dir_all(&d);
 }
