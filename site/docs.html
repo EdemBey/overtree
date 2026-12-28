@@ -459,10 +459,15 @@
 <p>OverTree picks a main file for you: <code>main.tex</code> if it has <code>\begin{document}</code>; if not, the first <code>.tex</code> file that has it; if there is none, the first <code>.tex</code> file.</p>
 
 <h3 id="build-part">This file only</h3>
-<p>In a long paper you can build one file alone. Open a <code>.tex</code> file that is not the main file. A button <b>This file only</b> appears. Press it and the PDF title becomes "PDF · only &lt;file&gt;". OverTree builds the preamble of the main file and then your file, so it is much faster.</p>
+<p>In a long paper you can build one file alone. There are two ways:</p>
+<ul>
+  <li>Open a <code>.tex</code> file that is not the main file, and press <b>This file only</b> in the switch beside <b>Compile</b>.</li>
+  <li>Right-click a <code>.tex</code> file in the file list and choose <b>Show only this file in the PDF</b>.</li>
+</ul>
+<p>The switch then names the file, for example <b>Only intro.tex</b>, and <b>Compile</b> builds that file, also when you open another one. To change to the open file, press this side of the switch again. OverTree builds the preamble of the main file and then your file, so it is much faster.</p>
 <ul>
   <li>Numbers of references come from your last whole build. Chapters and pages count from 1.</li>
-  <li>Press <b>Whole document</b> to go back. A <b>Full</b> build also goes back.</li>
+  <li>Press <b>Whole document</b> in the switch to go back, or right-click the main file. A <b>Full</b> build also goes back.</li>
   <li>It works with pdfLaTeX, XeLaTeX and LuaLaTeX. With LaTeX you get "A single file can be shown with pdfLaTeX, XeLaTeX or LuaLaTeX, not with LaTeX".</li>
   <li>A file that has its own <code>\documentclass</code> is built as a document, in any engine.</li>
   <li>A file name with one of <code>% # $ &amp; ^ ~ \ { } "</code> is refused.</li>

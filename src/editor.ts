@@ -13,7 +13,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { conflictCount, conflictField } from "./conflictView";
 import type { Build, Highlight, Note, Project, TexError } from "./types";
 import { $, dark, el, fail, oops, say, status } from "./util";
-import { home, refresh } from "./home";
+import { home, popup, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
 import { closeFinds, pdfDocs, renderPdf } from "./pdf";
 import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
@@ -103,15 +103,38 @@ let partShown: string | null = null; // the same of the pages that are there
 export function setPart(rel: string | null) {
   part = rel;
   $("pdftitle").textContent = rel ? `PDF · only ${rel.slice(rel.lastIndexOf("/") + 1)}` : "PDF";
-  $("wholebtn").hidden = !rel;
   offerPart();
 }
-/** The button is there while the open file is a part of the document and not the one shown. */
+const isPart = (rel: string) => rel.endsWith(".tex") && rel !== mainSel.value;
+/** The switch beside Compile. It names the file shown alone, which stays when another one is opened; a click then takes that one. */
 function offerPart() {
-  $("partbtn").hidden = !!asset || !file.endsWith(".tex") || file === part || file === mainSel.value;
+  const other = !asset && isPart(file) && file !== part;
+  const b = $<HTMLButtonElement>("partbtn");
+  b.textContent = part ? `Only ${part.slice(part.lastIndexOf("/") + 1)}` : "This file only";
+  b.disabled = !part && !other;
+  b.title = other
+    ? `Build and show only ${file}, with the project's preamble. References take their numbers from the last build of the whole document; chapters and pages count from 1 here.`
+    : part
+      ? `Compile builds and shows only ${part}`
+      : "Open a .tex file other than the main one, to build and show it alone";
+  b.setAttribute("aria-pressed", String(!!part));
+  $("wholebtn").setAttribute("aria-pressed", String(!part));
 }
-$("partbtn").onclick = () => (setPart(file), compile());
-$("wholebtn").onclick = () => (setPart(null), compile());
+const showOnly = (rel: string | null) => {
+  if (rel !== part) (setPart(rel), compile());
+};
+$("partbtn").onclick = () => !asset && isPart(file) && showOnly(file);
+$("wholebtn").onclick = () => showOnly(null);
+$("tree").addEventListener("contextmenu", (e) => {
+  const rel = (e.target as HTMLElement).closest<HTMLElement>(".tfile")?.dataset.file;
+  if (!rel?.endsWith(".tex")) return;
+  e.preventDefault();
+  popup(e.clientX, e.clientY, [
+    isPart(rel)
+      ? { label: "Show only this file in the PDF", disabled: rel === part, run: () => showOnly(rel) }
+      : { label: "Show the whole document in the PDF", disabled: !part, run: () => showOnly(null) },
+  ]);
+});
 
 /** Folder tree on the left: folders collapse, the open file is highlighted, ★ marks main. */
 export function buildTree(files: string[]) {
