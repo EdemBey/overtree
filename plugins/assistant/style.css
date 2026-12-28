@@ -5,6 +5,24 @@ body { display: flex; flex-direction: column; }
 #log:empty::before { content: attr(data-empty); color: var(--muted); }
 #log > * { margin-bottom: var(--s2); white-space: pre-wrap; overflow-wrap: anywhere; }
 #log .you { padding: var(--s2) var(--s3); border-radius: var(--radius-lg); background: var(--accent-soft); }
+#log .text { white-space: normal; }
+#log .text > * { margin: 0 0 var(--s2); }
+#log .text > :last-child { margin-bottom: 0; }
+#log .text p, #log .text .item > div, #log .text blockquote { white-space: pre-wrap; }
+#log .text .head { font-weight: 600; }
+#log .text .item { display: flex; gap: 6px; margin-bottom: 2px; }
+#log .text .item > span { flex: none; min-width: 10px; color: var(--muted); }
+#log .text .item > div { min-width: 0; }
+#log .text blockquote { padding-left: var(--s2); border-left: 2px solid var(--border); color: var(--muted); }
+#log .text pre { padding: var(--s2); overflow: auto; border-radius: var(--radius); background: var(--well); font: 12px/1.5 var(--mono); white-space: pre; overflow-wrap: normal; }
+#log .text code { padding: 0 3px; border-radius: 3px; background: var(--tint); font: 0.92em var(--mono); }
+#log .text hr { border: 0; border-top: 1px solid var(--border); }
+#log .text .wide { overflow: auto; }
+#log .text table { border-collapse: collapse; font-size: 12px; }
+#log .text th, #log .text td { padding: 3px 8px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+#log .link { display: inline; height: auto; padding: 0; border: 0; background: none; color: var(--accent-fg); text-align: left; white-space: inherit; overflow-wrap: anywhere; cursor: pointer; user-select: text; }
+#log .link:hover { text-decoration: underline; }
+#log .link img { display: block; max-width: 100%; max-height: 360px; border-radius: var(--radius); background: #fff; }
 #log .note { color: var(--muted); }
 #log .think { color: var(--muted); font-size: 12px; }
 #log .think summary { width: fit-content; cursor: pointer; }

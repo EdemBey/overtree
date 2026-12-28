@@ -75,6 +75,7 @@ var api = {
   files: {
     list: function(){ return call("files.list", []); },
     read: function(rel){ return call("files.read", [rel]); },
+    picture: function(rel){ return call("files.picture", [rel]); },
     write: function(rel, text){ return call("files.write", [rel, text]); }
   },
   run: function(program, args, opts, onLine){ return call("run", [program, args || [], opts || {}], onLine); },
@@ -84,6 +85,7 @@ var api = {
   backlog: function(){ return call("backlog", []); },
   compare: function(){ return call("compare", []); },
   editor: { open: function(rel, line){ return call("editor.open", [rel, line]); } },
+  link: function(url){ return call("link", [url]); },
   status: function(text, error){ return call("status", [String(text), !!error]); },
   storage: {
     get: function(key){ return call("storage.get", [key]); },

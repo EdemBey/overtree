@@ -12,6 +12,7 @@ import { editRun } from "./edits";
 import { editSplit } from "./layout";
 import { refitPdfs } from "./pdf";
 import { dirty, file, openFile, project, save, view } from "./editor";
+import { openAsset, SHOWN } from "./viewer";
 import { afterGit, refreshGit } from "./sync";
 import { frameDoc, themeCss } from "./pluginFrame";
 import { allow, API } from "./pluginRpc";
@@ -67,6 +68,14 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
     case "files.read":
       await flush();
       return invoke("plugin_read", { id, path: need(project).path, rel: a[0] });
+    case "files.picture":
+      return invoke("plugin_picture", { id, path: need(project).path, rel: a[0] });
+    case "link": {
+      // what a project's text talked an agent into may be in the address: nothing opens before the user has seen it
+      const yes = await confirm(`${L.name} asks to open this page in your browser:\n\n${a[0]}`, { title: "Open the link?", kind: "info", okLabel: "Open", cancelLabel: "Cancel" });
+      if (yes) await invoke("open_link", { url: a[0] });
+      return null;
+    }
     case "files.write": {
       const p = need(project);
       await flush();
@@ -97,7 +106,7 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
       return invoke("plugin_stop", { id });
     case "editor.open":
       need(project);
-      return openFile(a[0], a[1]).then(() => null);
+      return (SHOWN.test(a[0]) ? openAsset(a[0]) : openFile(a[0], a[1])).then(() => null);
     case "status": {
       const s = $("status"); // not util's status(): an error there would count as a failed sync for Auto-sync
       s.textContent = s.title = `${L.name}: ${a[0]}`;

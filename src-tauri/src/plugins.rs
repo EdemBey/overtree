@@ -529,6 +529,17 @@ fn read_text(project: &Path, rel: &str) -> Result<String, String> {
     fs::read_to_string(real).map_err(|e| format!("{rel}: {e}"))
 }
 
+fn read_picture(project: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    let real = resolve(project, rel, true)?;
+    if !real.extension().is_some_and(|x| ["png", "jpg", "jpeg", "gif", "webp", "svg"].iter().any(|p| x.eq_ignore_ascii_case(p))) {
+        return Err(format!("{rel} is not a picture"));
+    }
+    if fs::metadata(&real).map_err(|e| e.to_string())?.len() > 20 << 20 {
+        return Err(format!("{rel} is bigger than 20 MB"));
+    }
+    fs::read(real).map_err(|e| format!("{rel}: {e}"))
+}
+
 fn write_text(project: &Path, rel: &str, text: String) -> Result<(), String> {
     if text.len() as u64 > MAX_TEXT {
         return Err(format!("more than {} MB", MAX_TEXT >> 20));
@@ -697,6 +708,14 @@ pub fn plugin_read(id: String, path: PathBuf, rel: String) -> Result<String, Str
     authorize(&base()?, &id, "project:read")?;
     known_project(&path)?;
     read_text(&path, &rel)
+}
+
+/// A picture of the project, for the plugin's own page. The page shows it in an `<img>`, where an SVG runs nothing.
+#[tauri::command(async)]
+pub fn plugin_picture(id: String, path: PathBuf, rel: String) -> Result<tauri::ipc::Response, String> {
+    authorize(&base()?, &id, "project:read")?;
+    known_project(&path)?;
+    read_picture(&path, &rel).map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
@@ -1012,6 +1031,13 @@ mod tests {
         for bad in [".git/config", ".git/f.tex", ".cache/f.tex", ".overtree/f.tex", "builds/f.tex", "../x", "/etc/hosts", "", "sections/../.git/f.tex", "sections/nope.tex"] {
             assert!(read_text(&p, bad).is_err(), "{bad}");
         }
+        fs::write(p.join("sections/fig.PNG"), [137, 80]).unwrap();
+        fs::write(p.join("builds/fig.png"), "hidden").unwrap();
+        assert_eq!(read_picture(&p, "sections/fig.PNG").unwrap(), [137, 80]);
+        for bad in ["main.tex", "builds/fig.png", "../fig.png", "sections/none.png"] {
+            assert!(read_picture(&p, bad).is_err(), "{bad}");
+        }
+        fs::remove_file(p.join("sections/fig.PNG")).unwrap();
         for bad in [".git/config", "builds/x.pdf", ".overtree/n.json", "../out.tex", "nofolder/x.tex"] {
             assert!(write_text(&p, bad, "x".into()).is_err(), "{bad}");
         }

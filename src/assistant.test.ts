@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 type Agent = "claude" | "codex" | "agy" | "opencode";
 const code = readFileSync(new URL("../plugins/assistant/main.js", import.meta.url), "utf8");
-const { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS, spent, book } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS, spent, book };`)();
+const { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS, spent, book, blocks, pieces, target } = new Function(`${code}\nreturn { invocation, readLine, promptFor, readModels, explain, earlier, LIST, readSkill, picking, isBlank, SKILLS, spent, book, blocks, pieces, target };`)();
 const manifest = JSON.parse(readFileSync(new URL("../plugins/assistant/plugin.json", import.meta.url), "utf8"));
 const AGENTS: Agent[] = ["claude", "codex", "agy", "opencode"];
 
@@ -188,4 +188,25 @@ test("runs are booked by day, project, agent, model and task", () => {
   rows = book(rows, about, { "claude-opus-5-5": u });
   assert.deepEqual([rows.length, rows[0].runs, rows[0].out, rows[0].usd], [2, 2, 6, 1]);
   assert.equal(book([], { ...about, model: "" }, {})[0].model, "default"); // stopped before it said anything
+});
+test("an answer's Markdown, in blocks", () => {
+  const got = blocks("# Plan #\n\nFirst line\nsecond\n- one\n  - two\n    more\n3. three\n\n> so\n> it is\n\n```tex\n\\a{*x*}\n\n# no\n```\n| A | B |\n|---|:-:|\n| 1 | 2 |\n\n---\n```\nnot closed");
+  assert.deepEqual(got, [
+    { t: "head", text: "Plan" }, { t: "para", text: "First line\nsecond" }, { t: "item", depth: 0, mark: "•", text: "one" }, { t: "item", depth: 1, mark: "•", text: "two\nmore" },
+    { t: "item", depth: 0, mark: "3.", text: "three" }, { t: "quote", text: "so\nit is" }, { t: "code", text: "\\a{*x*}\n\n# no" }, { t: "table", rows: [["A", "B"], ["1", "2"]] }, { t: "line" }, { t: "code", text: "not closed" },
+  ]);
+});
+test("the pieces of a line: links lead to the web or into the project, nowhere else", () => {
+  const kinds = (s: string) => pieces(s, "/p").map((x: any) => [x.t, x.to ?? x.text ?? x.in[0].text]);
+  assert.deepEqual(kinds("See **it** and *this* in `x_y`, a*b*c"), [["text", "See "], ["bold", "it"], ["text", " and "], ["italic", "this"], ["text", " in "], ["code", "x_y"], ["text", ", a*b*c"]]);
+  assert.deepEqual(kinds("https://a.b/c. (sec/a_b.tex:12)"), [["link", { url: "https://a.b/c" }], ["text", ". ("], ["link", { file: "sec/a_b.tex", line: 12 }], ["text", ")"]]);
+  assert.deepEqual(kinds("![Fig](img/a.png) `main.tex:3` [m](/p/main.tex#L7)"), [["picture", { file: "img/a.png" }], ["text", " "], ["code", { file: "main.tex", line: 3 }], ["text", " "], ["link", { file: "main.tex", line: 7 }]]);
+  assert.deepEqual(kinds("![x](https://a.b/i.png)"), [["link", { url: "https://a.b/i.png" }]], "nothing is loaded from the web");
+  assert.deepEqual(kinds("[x](javascript:x) [y](../a.tex) [z](/etc/a)").map((k: any) => k[0]).filter((t: string) => t !== "text"), []);
+  assert.deepEqual([target("C:\\p\\a b.tex:4", "C:\\p"), target("a%20b.tex", "/p"), target("file:///p/x.tex", "/p"), target("/q/x.tex", "/p"), target("%", "/p")], [{ file: "a b.tex", line: 4 }, { file: "a b.tex" }, { file: "x.tex" }, null, { file: "%" }]);
+});
+test("a hostile answer does not hold up the pane", () => {
+  const t = performance.now();
+  for (const bad of ["[", "![", "*", "**a", "`", "a.", "a/", "|-", "- ", "```\n", "> ", "https://", "a.tex:"]) for (const b of blocks(bad.repeat(20000))) if (b.text) pieces(b.text, "/p");
+  assert.ok(performance.now() - t < 3000, `${performance.now() - t} ms`);
 });

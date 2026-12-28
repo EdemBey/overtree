@@ -3,7 +3,7 @@
     {
       "id": "assistant",
       "name": "AI assistant",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "api": 1,
       "description": "Ask a coding agent on your computer (Claude Code, Codex, Antigravity or OpenCode, which works with an API key of any provider) to plan or make changes in your project. It uses the agent's own sign-in and sends what it reads to that agent's provider.",
       "author": "OverTree",
@@ -24,18 +24,18 @@
       "files": [
         {
           "path": "main.js",
-          "size": 53792,
-          "sha256": "11f52b0e5011fd699662aaadfb45fd7c8aa04eb6ecbf5909d53240da520989b7"
+          "size": 62062,
+          "sha256": "7401bee2e58a474603a082bf72a5bb75b940a1345bbba60a49517d9d8a5af73f"
         },
         {
           "path": "plugin.json",
           "size": 650,
-          "sha256": "03f8976b1e5b54619f91a1d05a1a602e4d2bc419dc0d70c52746f669b14f7a40"
+          "sha256": "7d69eb964d4ea0ee717c5f35917cd666666a80099486cf513e578df16a9f0686"
         },
         {
           "path": "style.css",
-          "size": 4371,
-          "sha256": "4a6e3b4669fcd96128cee5f089342fe567ad27f5df135c12cfde2cb3686b2175"
+          "size": 5875,
+          "sha256": "143d15230d9afd47d036bec70f2bdfa8e8aa8f9329c192a5df2ac4268acd5a75"
         }
       ]
     },

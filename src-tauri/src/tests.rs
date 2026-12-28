@@ -295,6 +295,14 @@ fn first_pages_alone() {
 }
 
 #[test]
+fn only_web_links_open() {
+    assert_eq!(web_link("https://doi.org/10.1/x?a=1#b").unwrap(), "https://doi.org/10.1/x?a=1#b");
+    for bad in ["file:///etc/passwd", "javascript:alert(1)", "https://bank.com@evil.com/", "-a Calculator", "/etc/passwd", "ms-settings:x"] {
+        assert!(web_link(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn a_file_is_named_from_the_main_files_folder() {
     for (file, main, name) in [("a.tex", "main.tex", "a.tex"), ("ch/a.tex", "main.tex", "ch/a.tex"), ("p/ch/a.tex", "p/main.tex", "ch/a.tex"), ("tab/a.tex", "p/q/main.tex", "../../tab/a.tex"), ("p/a.tex", "p/q/main.tex", "../a.tex")] {
         assert_eq!(beside_main(file, main), name);

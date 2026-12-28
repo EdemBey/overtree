@@ -254,11 +254,91 @@ Leave the other files in .overtree alone.`;
 /** What the agent is told: the mode, the project notes, the user's words, and where the user is, so that "this paragraph" means
  * something. `mode`: "build", "plan", or "read" for a skill that only answers. `backlog`: its text if this agent has not
  * seen it so, null if it has. `note`: it can write there. */
+const SHOWS = "[The chat shows simple Markdown. Name a place in a file as path:line, from the project's folder: the user can click it. A picture of the project is shown with ![what it is](path).]\n\n";
 function promptFor(mode, text, p, { before = "", backlog = null, note = false } = {}) {
   const place = p.file ? `\n\n(In the editor: ${p.file}, ${p.fromLine === p.toLine ? `at line ${p.fromLine}` : `selected: line ${p.fromLine} to ${p.toLine}`}.)` : "";
   const known = backlog === null ? `The project notes, ${NOTES}, are as you last saw them.` : backlog.length > 40000 ? `Read the project notes, ${NOTES}, first. ${KNOWS}` : isBlank(backlog) ? `The project notes, ${NOTES}, are empty as yet.` : `The project notes, ${NOTES}, read from the file just now (newer than anything you remember: where they differ from what you wrote, the user has changed them since):\n<notes>\n${backlog.trim()}\n</notes>\n${KNOWS}`;
-  return `${{ plan: PLAN, build: BUILD, read: READ }[mode]}${HONEST}[${known}${note ? `\n${KEEP}` : ""}]\n\n${before}${text}${place}${/(^|\s)@\S/.test(text) ? "\n\n(A name after @ is a file of this project.)" : ""}`;
+  return `${{ plan: PLAN, build: BUILD, read: READ }[mode]}${HONEST}${SHOWS}[${known}${note ? `\n${KEEP}` : ""}]\n\n${before}${text}${place}${/(^|\s)@\S/.test(text) ? "\n\n(A name after @ is a file of this project.)" : ""}`;
 }
+// What an answer says in Markdown, as far as agents use it: blocks of a text, and the pieces of a line. Both are lists of
+// plain objects; the pane makes elements of them and never HTML of the text.
+const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+function blocks(text) {
+  const out = [];
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  let open = null; // the paragraph or quote that the next line goes on
+  const put = (b) => (out.push(b), b);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    if ((m = /^\s*(`{3,}|~{3,})[^`]*$/.exec(line))) {
+      const body = [];
+      while (++i < lines.length && !(lines[i].trim().startsWith(m[1]) && !lines[i].trim().replace(/[`~]/g, ""))) body.push(lines[i]);
+      open = null;
+      put({ t: "code", text: body.join("\n") });
+    } else if (!line.trim()) open = null;
+    else if ((m = /^ {0,3}(#{1,6})\s+(.*)$/.exec(line))) (put({ t: "head", text: m[2].replace(/\s#+\s*$/, "") }), (open = null));
+    else if (/^ {0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) (put({ t: "line" }), (open = null));
+    else if (line.includes("|") && line.length < 5000 && lines[i + 1]?.includes("|") && lines[i + 1].length < 1000 && RULE.test(lines[i + 1])) {
+      const rows = [cells(line)];
+      for (i++; lines[i + 1]?.includes("|"); i++) rows.push(cells(lines[i + 1]));
+      put({ t: "table", rows });
+      open = null;
+    } else if ((m = /^(\s*)([-*+]|\d{1,4}[.)])\s+(.*)$/.exec(line))) open = put({ t: "item", depth: Math.min(4, m[1].replace(/\t/g, "    ").length >> 1), mark: /\d/.test(m[2]) ? m[2] : "•", text: m[3] });
+    else if ((m = /^ {0,3}>\s?(.*)$/.exec(line))) open?.t === "quote" ? (open.text += `\n${m[1]}`) : (open = put({ t: "quote", text: m[1] }));
+    else if (open) open.text += `\n${line.trim()}`;
+    else open = put({ t: "para", text: line });
+  }
+  return out;
+}
+const FILE = /(?:[\w.-]+[\\/])*[\w-][\w.-]*\.(?:tex|bib|sty|cls|csv|tsv|png|jpe?g|gif|webp|svg|pdf|txt|py)(?::\d+)?(?![\w/\\])/;
+const PIECES = new RegExp(["(?<code>`[^`\\n]{1,2000}`)", "(?<pic>!?)\\[(?<label>[^\\[\\]\\n]{0,500})\\]\\((?<to><[^<>\\n]{1,1000}>|[^()\\s]{1,1000})\\)", "\\*\\*(?<bold>[^\\s*](?:[^\\n]{0,1000}?[^\\s])?)\\*\\*", "(?<![\\w*])\\*(?<it>[^\\s*](?:[^*\\n]{0,1000}?[^\\s*])?)\\*(?![\\w*])", "(?<url>https?://[^\\s<>\"'`\\])}]{1,1000})", `(?<![\\w./\\\\:])(?<file>${FILE.source})`].join("|"), "g");
+/** Where a link leads: {url}, {file, line} of the project in `folder`, or null. */
+function target(to, folder) {
+  if (/^https?:\/\//i.test(to)) return { url: to };
+  let f = to.replace(/^file:\/\//i, "");
+  try {
+    f = decodeURIComponent(f);
+  } catch {}
+  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?:[:-]\d+)?)?$/s.exec(f);
+  const slashed = (x) => x.replace(/\\/g, "/");
+  const [path, root] = [slashed(m[1]), folder && slashed(folder).replace(/\/$/, "")];
+  const rel = (root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path).replace(/^(\.\/)+/, "");
+  if (!rel || /^([a-z]+:|\/|#)/i.test(rel) || rel.split("/").includes("..")) return null;
+  const line = Number(m[2] || m[3]);
+  return line ? { file: rel, line } : { file: rel };
+}
+function pieces(text, folder) {
+  const out = [];
+  let end = 0;
+  const say = (s) => s && out.push({ t: "text", text: s });
+  for (const m of text.matchAll(PIECES)) {
+    const g = m.groups;
+    let p;
+    let all = m[0];
+    if (g.code) {
+      const code = g.code.slice(1, -1);
+      const to = new RegExp(`^${FILE.source}$`).test(code) || (folder && code.startsWith(folder)) ? target(code, folder) : null;
+      p = { t: "code", text: code, ...(to && { to }) };
+    } else if (g.to) {
+      const to = target(g.to.replace(/^<|>$/g, ""), folder);
+      if (to) p = g.pic && to.file ? { t: "picture", text: g.label, to } : { t: "link", in: pieces(g.label || g.to, null).map((x) => (x.t === "code" ? { t: "code", text: x.text } : { t: "text", text: x.text ?? g.label })), to };
+    } else if (g.bold) p = { t: "bold", in: pieces(g.bold, folder) };
+    else if (g.it) p = { t: "italic", in: pieces(g.it, folder) };
+    else {
+      if (g.url) all = all.replace(/[.,;:!?*_]+$/, "");
+      p = { t: "link", in: [{ t: "text", text: all }], to: target(all, folder) };
+    }
+    if (!p) continue;
+    say(text.slice(end, m.index));
+    out.push(p);
+    end = m.index + all.length;
+  }
+  say(text.slice(end));
+  return out;
+}
+
 /** Whether a backlog has nothing in it: headings and the rules only. */
 const isBlank = (backlog) => !/^\s*[-*] /m.test(backlog.replace(/<!--[\s\S]*?-->/g, ""));
 
@@ -364,6 +444,61 @@ async function start() {
   const [other, effort] = [$("other"), $("effort")];
   const row = (cls, text = "") => Object.assign(document.createElement("div"), { className: cls, textContent: text });
   const button = (label, title, onclick, cls = "") => Object.assign(document.createElement("button"), { type: "button", textContent: label, title, onclick, className: cls });
+
+  /** The elements for `text` of an answer. `pictures`: those it has shown already, by path, so that a longer text does not read them again. */
+  function drawn(text, folder, pictures) {
+    const node = (tag, cls, ...kids) => {
+      const e = Object.assign(document.createElement(tag), cls ? { className: cls } : {});
+      e.append(...kids);
+      return e;
+    };
+    const go = (to) => (to.url ? overtree.link(to.url) : overtree.editor.open(to.file, to.line));
+    const link = (to, title, ...kids) => {
+      const b = Object.assign(node("button", "link", ...kids), { type: "button", title });
+      b.onclick = () => (async () => go(to))().catch(failed);
+      return b;
+    };
+    const says = (to) => to.url || `Open ${to.file}${to.line ? `, line ${to.line}` : ""}`;
+    const picture = ({ to, text }) => {
+      if (!pictures.has(to.file)) {
+        const box = link(to, says(to), text || to.file);
+        pictures.set(to.file, box);
+        (async () => {
+          const type = { jpg: "jpeg", svg: "svg+xml" }[to.file.split(".").pop().toLowerCase()] || to.file.split(".").pop().toLowerCase();
+          const data = new FileReader(); // data:, not blob: this page has no origin, and WebKit has refused such a page its own blobs
+          data.readAsDataURL(new Blob([await overtree.files.picture(to.file)], { type: `image/${type}` }));
+          await new Promise((ok) => (data.onloadend = ok));
+          const img = Object.assign(new Image(), { alt: text || to.file, src: data.result });
+          await img.decode();
+          follow(() => (box.classList.add("picture"), box.replaceChildren(img)));
+        })().catch(() => {}); // no such picture, or not one that can be shown: the link stays, and says why when clicked
+      }
+      return pictures.get(to.file);
+    };
+    const inline = (list) =>
+      list.map((p) => {
+        if (p.t === "text") return p.text;
+        if (p.t === "code") return p.to ? link(p.to, says(p.to), node("code", "", p.text)) : node("code", "", p.text);
+        if (p.t === "picture") return picture(p);
+        if (p.t === "link") return link(p.to, says(p.to), ...inline(p.in));
+        return node(p.t === "bold" ? "b" : "i", "", ...inline(p.in));
+      });
+    const line = (s) => inline(pieces(s, folder));
+    return blocks(text).map((b) => {
+      if (b.t === "code") return node("pre", "", b.text);
+      if (b.t === "line") return node("hr");
+      if (b.t === "table") {
+        const [head, ...rest] = b.rows;
+        return node("div", "wide", node("table", "", node("thead", "", node("tr", "", ...head.map((c) => node("th", "", ...line(c))))), node("tbody", "", ...rest.map((r) => node("tr", "", ...r.map((c) => node("td", "", ...line(c))))))));
+      }
+      if (b.t === "item") {
+        const e = node("div", "item", node("span", "", b.mark), node("div", "", ...line(b.text)));
+        e.style.marginLeft = `${b.depth * 14}px`;
+        return e;
+      }
+      return node(b.t === "quote" ? "blockquote" : "p", b.t === "head" ? "head" : "", ...line(b.text));
+    });
+  }
 
   // What is said and done in a project, by its folder: the rows on screen, the messages ({by: agent or "" for the user,
   // text}), and each agent's own id of the conversation, with how many of the messages it has `seen` and the `backlog` as it knows it.
@@ -686,7 +821,13 @@ async function start() {
     let total = null; // the same of the whole conversation, where the agent counts so
     let part = null; // the message that comes in pieces: {id, kind, row, text}
     let thought = null; // the thought on screen, open until the next thing is said
-    let last = null; // the last row, if it is text
+    let last = null; // the last row, if it is text: {row, text, pictures}
+    let due = 0; // text comes in many small pieces: it is drawn at most ten times a second
+    const show = (l) => {
+      clearTimeout(due);
+      due = 0;
+      follow(() => l.row.replaceChildren(...drawn(l.text, folder, l.pictures)));
+    };
     const draw = (e) => {
       if (e.kind === "session") return void (session = e.id);
       if (e.kind === "limit") return void (until = e.until);
@@ -701,7 +842,15 @@ async function start() {
       thinking = e.kind === "think";
       const more = !!e.part && !!part && part.id === e.part;
       if (e.kind === "text" && !(e.whole && part?.text === e.text)) answer += more ? e.text : `\n\n${e.text}`;
-      if (more) return (part.text += e.text), follow(() => part.row.append(e.text));
+      if (more) {
+        part.text += e.text;
+        if (e.kind !== "text") return follow(() => part.row.append(e.text));
+        const l = last;
+        l.text = part.text;
+        due ||= setTimeout(show, 100, l);
+        return;
+      }
+      if (due) show(last);
       if (e.whole && part && part.kind === e.kind && part.text === e.text) return void (part = null); // it came in pieces
       if (thought) thought.open = false;
       thought = null;
@@ -713,7 +862,8 @@ async function start() {
         into.className = "";
       }
       part = e.part ? { id: e.part, kind: e.kind, row: into, text: e.text } : null;
-      last = e.kind === "text" ? r : null;
+      last = e.kind === "text" ? { row: r, text: e.text, pictures: new Map() } : null;
+      if (last) show(last);
       add(folder, r);
     };
     running = folder;
@@ -735,13 +885,14 @@ async function start() {
       // `edits`: overtree marks what changes in the PDF, and holds the sync until the user has looked
       const r = await overtree.run(agent, args, { stdin, env, edits: !plan, backlog: note, rebuild: rebuild.checked }, (l) => readLine(agent, l, folder).forEach(draw));
       ran = true;
+      if (due) show(last);
       if (r.stopped) error = "";
       else if (r.code && !error) error = r.stderr;
-      if (error && last && last.textContent.trim() === error.trim()) {
+      if (error && last && last.text.trim() === error.trim()) {
         // Claude says its error as an answer too
-        last.remove();
-        chat.rows = chat.rows.filter((x) => x !== last);
-        answer = answer.slice(0, -last.textContent.length).trimEnd();
+        last.row.remove();
+        chat.rows = chat.rows.filter((x) => x !== last.row);
+        answer = answer.slice(0, -last.text.length).trimEnd();
         worked = !!answer;
       }
       if (r.stopped) add(folder, row("error", "Stopped"));

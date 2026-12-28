@@ -76,6 +76,7 @@ export function requires(m: string, a: unknown[]): string[] {
     case "files.list":
       return ["project:read"];
     case "files.read":
+    case "files.picture":
       path(m, a[0]);
       return ["project:read"];
     case "files.write":
@@ -86,6 +87,9 @@ export function requires(m: string, a: unknown[]): string[] {
       path(m, a[0]);
       if (a[1] !== undefined && !(Number.isInteger(a[1]) && (a[1] as number) >= 1)) bad(m, "the line is a whole number from 1");
       return ["project:read"]; // it shows the file's text
+    case "link":
+      if (!/^https?:\/\/[^\s\u0000-\u001f]+$/i.test(str(m, a[0], "the link", 1000))) bad(m, "only http and https links can be opened");
+      return []; // the user is asked each time
     case "status":
       str(m, a[0], "the text", 300);
       return [];

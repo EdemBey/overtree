@@ -1218,6 +1218,17 @@ fn open_token_page(host: String) -> Result<(), String> {
     open_in_browser(token_page(&host))
 }
 
+/// A web page a plugin asks for; the window has asked the user. Nothing but http and https: no file, no other program's scheme.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    open_in_browser(&web_link(&url)?)
+}
+fn web_link(raw: &str) -> Result<String, String> {
+    let u = url::Url::parse(raw).map_err(|e| e.to_string())?;
+    let ok = matches!(u.scheme(), "http" | "https") && u.username().is_empty() && u.password().is_none(); // https://bank.com@evil.com reads as the bank's
+    if ok { Ok(u.to_string()) } else { Err("only http and https links can be opened".into()) } // the form that was checked, not the raw text
+}
+
 fn open_in_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut c = Command::new("open");
@@ -1619,6 +1630,8 @@ pub fn run() {
             plugins::sha256_hex,
             plugins::plugin_files,
             plugins::plugin_read,
+            plugins::plugin_picture,
+            open_link,
             plugins::plugin_write,
             plugins::plugin_run,
             plugins::plugin_stop,
