@@ -23,7 +23,7 @@ import { agentMarks, lastEdited } from "./edits";
 import { dropAsset, openAsset, SHOWN } from "./viewer";
 import { neededEngines, preambleFiles } from "./source";
 import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
-import { besideMain, parseCsv } from "./csv";
+import { besideMain, columnName, parseCsv, unreadable } from "./csv";
 import dataSty from "./overtree-data.sty?raw";
 import { Menu } from "@tauri-apps/api/menu";
 import { vim, Vim } from "@replit/codemirror-vim";
@@ -396,6 +396,7 @@ async function readIndex(): Promise<Index> {
     names.envs.forEach((n) => envs.add(n));
     if (!f.endsWith(".tex")) continue;
     for (const m of text.matchAll(/\\label\{([^{}]+)\}/g)) labels.push({ label: m[1], detail: f });
+    for (const m of text.matchAll(/\\(?:plot|dataplot|datatable)\[(?:[^\]{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\blabel\s*=\s*\{?([^{}\],\s]+)/g)) labels.push({ label: m[1], detail: f });
     for (const m of text.matchAll(/\\bibitem(?:\[[^\]]{0,300}\])?\{([^{}]+)\}/g)) cites.push({ label: m[1], detail: f });
   }
   return {
@@ -413,33 +414,43 @@ const insertCommand = (template: string) => (v: EditorView, c: Completion, from:
 };
 
 let dataFor = ""; // the main file this was looked after for: once, so that a line the user takes out stays out
+const OWN_PLOT = /^[^%\n]*\\(?:(?:(?:re)?new|provide)command|(?:New|Renew|Provide|Declare)\w*DocumentCommand|def|let)\s*\*?\s*\{?\\plot(?![a-zA-Z])/m;
 /** After a \plot{runs.csv} is written the project gets what it needs, if it has it not: overtree-data.sty beside the main
  * file, and the line that loads it. */
 async function useData() {
   const [p, main] = [project!, mainSel.value];
-  if (!main || dataFor === `${p.path}/${main}`) return;
-  dataFor = `${p.path}/${main}`;
+  const key = `${p.path}/${main}`;
+  if (!main || dataFor === key) return;
+  dataFor = key;
+  // what could not be done now is done at the next one
+  if (!(await addData(p, main).catch((e) => fail(e))) && dataFor === key) dataFor = "";
+}
+async function addData(p: Project, main: string) {
   const rel = main.slice(0, main.lastIndexOf("/") + 1) + "overtree-data.sty";
   const read = (f: string) => (f === file ? Promise.resolve(view.state.doc.toString()) : invoke<string>("read_file", { path: p.path, rel: f }));
   const added: string[] = [];
   let note = "";
+  const text = await read(main);
+  const own = preambleFiles(text).map((f) => besideRoot(f, main)).filter((f) => texFiles.includes(f) && f !== rel);
+  const all = [text, ...(await Promise.all(own.map((f) => read(f).catch(() => ""))))];
+  if (!isOpen(p) || view.state.readOnly) return false;
+  const loaded = all.some((t) => /^[^%\n]*\\(?:usepackage|RequirePackage)[^%\n]*\bovertree-data\b/m.test(t));
+  if (!loaded && all.some((t) => OWN_PLOT.test(t))) return true; // the project's own \\plot, which is none of ours
   // shortcut: a file that is there stays as it is; compare versions once the package has a second one
   if (!texFiles.includes(rel) && (await read(rel).catch(() => null)) === null) {
     await invoke("write_file", { path: p.path, rel, content: dataSty });
     added.push(rel);
+    if (!isOpen(p)) return false;
   }
-  const text = await read(main);
-  const own = preambleFiles(text).map((f) => besideRoot(f, main)).filter((f) => texFiles.includes(f) && f !== rel);
-  const all = [text, ...(await Promise.all(own.map((f) => read(f).catch(() => ""))))];
-  if (!isOpen(p)) return;
-  if (!all.some((t) => /^[^%\n]*\\(?:usepackage|RequirePackage)[^%\n]*\bovertree-data\b/m.test(t))) {
+  if (!loaded) {
     const at = /^[ \t]*\\begin\{document\}/m.exec(text)?.index;
     if (at === undefined) note = `Add \\usepackage{overtree-data} before \\begin{document} by hand: ${main} has no such line`;
     else {
       const line = "\\usepackage{overtree-data} % tables and plots from CSV files\n";
       if (main === file) {
         const now = /^[ \t]*\\begin\{document\}/m.exec(view.state.doc.toString())?.index;
-        if (now !== undefined && !view.state.readOnly) view.dispatch({ changes: { from: now, insert: line }, userEvent: "input" });
+        if (now === undefined || view.state.readOnly) return false;
+        view.dispatch({ changes: { from: now, insert: line }, userEvent: "input" });
       } else await invoke("write_file", { path: p.path, rel: main, content: text.slice(0, at) + (text.includes("\r\n") ? line.replace("\n", "\r\n") : line) + text.slice(at), base: text });
       added.push(`\\usepackage in ${main}`);
     }
@@ -449,18 +460,28 @@ async function useData() {
     refreshGit();
   }
   if (isOpen(p) && (note || added.length)) status(note || `Added ${added.join(" and ")}`, !!note);
+  return true;
 }
 const wroteData = (u: ViewUpdate) => {
   if (!file.endsWith(".tex") || !u.transactions.some((t) => t.isUserEvent("input"))) return;
   const head = u.state.selection.main.head;
   // not inside the update: this may write into the editor
-  if (READS_DATA.test(u.state.sliceDoc(Math.max(0, head - 1000), u.state.doc.lineAt(head).to))) setTimeout(() => useData().catch((e) => ((dataFor = ""), fail(e))));
+  if (READS_DATA.test(u.state.sliceDoc(Math.max(0, head - 1000), u.state.doc.lineAt(head).to).replace(/(^|[^\\])%.*/gm, "$1"))) setTimeout(useData);
 };
 const besideRoot = (f: string, main: string) => main.slice(0, main.lastIndexOf("/") + 1) + f;
 export const mainFile = () => mainSel.value;
 
 /** Writes `code` on a line of its own where the cursor stands in the .tex file. */
-export function insertData(code: string) {
+export async function insertData(code: string) {
+  const [p, f] = [project!, file];
+  const taken = (await readIndex()).labels.map((l) => l.label);
+  if (!isOpen(p) || f !== file) return;
+  // a second plot of the same file has a label of its own
+  code = code.replace(/(\blabel=)((?:fig|tab):[^,\]]+)/, (_, key, label) => {
+    let [free, n] = [label, 2];
+    while (taken.includes(free)) free = `${label}-${n++}`;
+    return key + free;
+  });
   if (!file.endsWith(".tex")) return status("Open the .tex file it belongs in, and put the cursor there", true);
   if (view.state.readOnly) return status("A sync is merging this file: insert in a moment", true);
   const text = view.state.doc.toString();
@@ -479,6 +500,7 @@ export function insertData(code: string) {
   const [from, insert] = line.text.trim() ? [line.to, `\n${code}`] : [line.from, code];
   view.dispatch({ changes: { from, to: line.text.trim() ? from : line.to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input" });
   view.focus();
+  useData();
 }
 
 /** The columns of a data file, by the name that TeX has for it. */
@@ -486,7 +508,8 @@ async function columnsOf(name: string | null) {
   const rel = name && others.find((f) => besideMain(f, mainSel.value) === name.trim());
   if (!rel) return [];
   const data = await invoke<ArrayBuffer>("read_asset", { path: project!.path, rel });
-  return parseCsv(new TextDecoder().decode(data.slice(0, 1e5)), 1, /\.tsv$/i.test(rel) ? "\t" : "").rows[0] ?? [];
+  const names = parseCsv(new TextDecoder().decode(data.slice(0, 1e5)), 1, /\.tsv$/i.test(rel) ? "\t" : "").rows[0] ?? [];
+  return names.map((n, i) => ({ label: columnName(names, i), detail: columnName(names, i) === n.trim() ? undefined : n.slice(0, 40) }));
 }
 
 const ARGS: Record<string, string> = { tabular: "{${}}", "tabular*": "{\\textwidth}{${}}", tabularx: "{\\textwidth}{${}}", array: "{${}}", minipage: "{${}\\textwidth}", column: "{${}\\textwidth}", thebibliography: "{99}" };
@@ -506,12 +529,12 @@ async function complete(ctx: CompletionContext): Promise<CompletionResult | null
   const line = ctx.state.doc.lineAt(ctx.pos);
   const d = dataPlace(ctx.state.sliceDoc(Math.max(0, ctx.pos - 1000), ctx.pos), ctx.state.sliceDoc(ctx.pos, line.to));
   if (d) {
-    const words =
-      d.at === "option" ? DATA_OPTIONS[d.command]
-      : d.at === "file" ? others.filter((f) => /\.[ct]sv$/i.test(f)).map((f) => besideMain(f, mainSel.value))
-      : d.at === "stat" ? (d.command === "datastat" ? STATS : [])
-      : [...(DATA_VALUES[d.option] ?? []), ...(d.at === "column" || DATA_COLUMNS.test(d.option) ? await columnsOf(d.file).catch(() => []) : [])];
-    return words.length ? { from: ctx.pos - d.typed.length, options: plain([...new Set(words)]), validFor: /^[^{},=\[\]]*$/ } : null;
+    const options =
+      d.at === "option" ? plain(DATA_OPTIONS[d.command])
+      : d.at === "file" ? plain(others.filter((f) => /\.[ct]sv$/i.test(f) && !unreadable(f)).map((f) => besideMain(f, mainSel.value)))
+      : d.at === "stat" ? plain(d.command === "datastat" ? STATS : [])
+      : [...plain(DATA_VALUES[d.option] ?? []), ...(d.at === "column" || DATA_COLUMNS.test(d.option) ? await columnsOf(d.file).catch(() => []) : [])];
+    return options.length ? { from: ctx.pos - d.typed.length, options, validFor: /^[^{},=\[\]]*$/ } : null;
   }
   // inside a command's braces: \ref{…}, \cref{a,b…}, \citep[p. 3]{a,b…}, \begin{…}
   const m = ctx.matchBefore(/\\[a-zA-Z]+\*?(?:\[[^\][]{0,200}\]){0,3}\{[^{}\\]*$/);

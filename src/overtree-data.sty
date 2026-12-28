@@ -37,6 +37,8 @@
 \msg_new:nnn { otd } { bad-where } { "#1"~is~not~a~condition~like~acc>0.5~or~model=A. }
 \msg_new:nnn { otd } { bad-type } { "#1"~is~not~a~type~of~plot.~There~are:~line,~scatter,~bar,~hbar,~stacked,~area,~step,~hist,~box,~heatmap. }
 \msg_new:nnn { otd } { bad-stat } { "#1"~is~not~one~of~mean,~sd,~median,~min,~max,~sum,~count. }
+\msg_new:nnn { otd } { one-value } { sd~needs~two~numbers~or~more;~column~"#2"~of~"#1"~has~one~here. }
+\msg_new:nnn { otd } { small-map } { A~heat~map~needs~two~rows~and~two~columns~of~numbers;~"#1"~has~fewer~here. }
 \msg_new:nnn { otd } { no-row } { "#1"~has~no~row~#2~here. }
 \msg_new:nnn { otd } { plot-taken } { Another~package~has~\string\plot:~use~\string\dataplot~instead. }
 
@@ -73,6 +75,9 @@
 \bool_new:N \l__otd_quoted_bool
 \bool_new:N \l__otd_closed_bool
 \bool_new:N \l__otd_ok_bool
+\bool_new:N \l__otd_thousands_bool
+\seq_new:N \l__otd_spots_seq
+\fp_new:N \l__otd_zero_fp
 \bool_new:N \l__otd_text_x_bool
 \fp_new:N \l__otd_sum_fp
 \fp_new:N \l__otd_sumb_fp
@@ -84,6 +89,7 @@
 \str_const:Nx \c__otd_tab_str { \char_generate:nn { 9 } { 12 } }
 \str_const:Nn \c__otd_quote_str { " }
 \regex_const:Nn \c__otd_num_regex { \A [+\-]? (\d+\.?\d*|\.\d+) ([eE][+\-]?\d+)? \Z }
+\regex_const:Nn \c__otd_thousands_regex { \A [+\-]? [1-9]\d{0,2} (,\d{3})+ (\.\d*)? \Z }
 \regex_const:Nn \c__otd_comma_regex { \A [+\-]? \d* , \d+ ([eE][+\-]?\d+)? \Z }
 \regex_const:Nn \c__otd_where_regex { \A \s* (.+?) \s* (!=|<=|>=|=|<|>) \s* (.*?) \s* \Z }
 
@@ -110,6 +116,7 @@
 \cs_generate_variant:Nn \str_case:nnF { V }
 \cs_generate_variant:Nn \str_case:nn { V }
 \cs_generate_variant:Nn \str_if_eq:nnTF { VV }
+\cs_generate_variant:Nn \str_if_eq:nnT { v }
 \cs_generate_variant:Nn \seq_set_split:Nnn { NVV , NnV }
 \cs_generate_variant:Nn \seq_if_in:NnF { NV }
 \cs_generate_variant:Nn \regex_match:NnTF { NV }
@@ -124,6 +131,7 @@
 \cs_generate_variant:Nn \tl_set_eq:NN { cN , cc , Nc }
 \cs_generate_variant:Nn \tl_gset_eq:NN { cN }
 \cs_generate_variant:Nn \tl_if_blank:nF { V }
+\cs_generate_variant:Nn \tl_if_blank:nTF { V }
 \cs_generate_variant:Nn \tl_remove_once:Nn { NV }
 \cs_generate_variant:Nn \tl_remove_all:Nn { Nx }
 \cs_generate_variant:Nn \tl_build_put_right:Nn { Nx }
@@ -144,7 +152,7 @@
     caption .tl_set:N = \l__otd_caption_tl ,
     label   .tl_set:N = \l__otd_label_tl ,
     place   .tl_set:N = \l__otd_place_tl ,
-    names   .clist_set:N = \l__otd_names_clist ,
+    names   .code:n = \seq_set_split:Nnn \l__otd_names_seq { , } {#1} , % an empty one keeps its place
   }
 \keys_define:nn { otd }
   {
@@ -239,6 +247,7 @@
     \ior_str_map_inline:Nn \g__otd_ior { \__otd_line:n {##1} }
     \ior_close:N \g__otd_ior
     \bool_if:NT \l__otd_quoted_bool { \bool_set_false:N \l__otd_quoted_bool \__otd_push: \__otd_store: }
+    \tl_gset_eq:cN { g__otd_sep_ \int_use:N \l__otd_id_int _tl } \l__otd_sepnow_tl
     \int_gset:cn { g__otd_rows_ \int_use:N \l__otd_id_int _int } { \int_max:nn { 0 } { \l__otd_row_int } }
     \bool_if:NF \l__otd_header_bool
       { \int_step_inline:nn { \__otd_cols: } { \tl_gset:cx { \__otd_cell:nn { 0 } {##1} } { \tl_to_str:n {##1} } } }
@@ -271,16 +280,19 @@
       {
         \int_zero:N \l__otd_n_int
         \tl_set:Nn \l__otd_sepnow_tl { , }
+        \tl_set_eq:NN \l__otd_b_tl \l__otd_line_tl % what is in quotes parts nothing
+        \regex_replace_all:nnN { " [^"]* ("|\Z) } { } \l__otd_b_tl
         \tl_map_inline:nn { , ; \c__otd_tab_str | }
           {
             \tl_set:Nx \l__otd_a_tl {##1}
-            \seq_set_split:NVV \l__otd_part_seq \l__otd_a_tl \l__otd_line_tl
+            \seq_set_split:NVV \l__otd_part_seq \l__otd_a_tl \l__otd_b_tl
             \int_compare:nNnT { \seq_count:N \l__otd_part_seq } > { \l__otd_n_int + 1 }
               {
                 \int_set:Nn \l__otd_n_int { \seq_count:N \l__otd_part_seq - 1 }
                 \tl_set_eq:NN \l__otd_sepnow_tl \l__otd_a_tl
               }
           }
+        \str_if_eq:eeT { \str_lowercase:f { \str_range:Nnn \l__otd_file_tl { -4 } { -1 } } } { .tsv } { \tl_set_eq:NN \l__otd_sepnow_tl \c__otd_tab_str }
       }
       {
         \tl_set:Nx \l__otd_sepnow_tl { \tl_to_str:N \l__otd_sep_tl }
@@ -302,8 +314,11 @@
             \bool_if:NTF \l__otd_quoted_bool
               { \bool_set_false:N \l__otd_quoted_bool \bool_set_true:N \l__otd_closed_bool }
               {
-                \bool_if:NT \l__otd_closed_bool { \tl_put_right:Nn \l__otd_cell_tl {##1} }
-                \bool_set_true:N \l__otd_quoted_bool
+                \bool_if:NTF \l__otd_closed_bool
+                  { \tl_put_right:Nn \l__otd_cell_tl {##1} \bool_set_true:N \l__otd_quoted_bool }
+                  { % one in the middle of a cell, as in 24" screen, is a sign like any other
+                    \tl_if_blank:VTF \l__otd_cell_tl { \bool_set_true:N \l__otd_quoted_bool } { \tl_put_right:Nn \l__otd_cell_tl {##1} }
+                  }
               }
           }
           {
@@ -386,7 +401,29 @@
 \cs_new_protected:Npn \__otd_is_comma:TF
   {
     \int_compare:nNnTF { \l__otd_look_int } = { 0 } { \use_ii:nn }
-      { \regex_match:NVTF \c__otd_comma_regex \l__otd_a_tl }
+      {
+        \bool_if:NTF \l__otd_thousands_bool
+          { \regex_match:NVTF \c__otd_thousands_regex \l__otd_a_tl }
+          { \regex_match:NVTF \c__otd_comma_regex \l__otd_a_tl }
+      }
+  }
+% "1,234" is 1234 in a file with commas between the cells, unless the column shows that its comma is a decimal one: 0,5 or 12,75
+\cs_new_protected:Npn \__otd_commas:n #1
+  {
+    \bool_set_false:N \l__otd_thousands_bool
+    \str_if_eq:vnT { g__otd_sep_ \int_use:N \l__otd_id_int _tl } { , }
+      {
+        \int_step_inline:nn { \__otd_rows: }
+          {
+            \tl_set:Nx \l__otd_a_tl { \__otd_get:nn {##1} {#1} }
+            \str_if_in:NnT \l__otd_a_tl { , }
+              {
+                \regex_match:NVTF \c__otd_thousands_regex \l__otd_a_tl { \bool_set_true:N \l__otd_thousands_bool }
+                  { \regex_match:NVTF \c__otd_comma_regex \l__otd_a_tl { \bool_set_false:N \l__otd_thousands_bool \prg_break: } { } }
+              }
+          }
+        \prg_break_point:
+      }
   }
 \cs_new_protected:Npn \__otd_numbers:n #1
   {
@@ -394,6 +431,7 @@
       {
         \tl_clear:N \l__otd_c_tl % the first cell that is no number
         \tl_set:Nn \l__otd_b_tl { empty }
+        \__otd_commas:n {#1}
         \int_step_inline:nn { \__otd_rows: }
           {
             \tl_set:Nx \l__otd_a_tl { \__otd_get:nn {##1} {#1} }
@@ -408,8 +446,16 @@
                   {
                     \__otd_is_comma:TF
                       {
-                        \str_replace_all:Nnn \l__otd_a_tl { , } { . }
-                        \tl_set:Nn \l__otd_b_tl { decimal }
+                        \bool_if:NTF \l__otd_thousands_bool
+                          {
+                            \str_remove_all:Nn \l__otd_a_tl { , }
+                            \str_if_eq:VnT \l__otd_b_tl { empty } { \tl_set:Nn \l__otd_b_tl { whole } }
+                            \str_if_in:NnT \l__otd_a_tl { . } { \tl_set:Nn \l__otd_b_tl { decimal } }
+                          }
+                          {
+                            \str_replace_all:Nnn \l__otd_a_tl { , } { . }
+                            \tl_set:Nn \l__otd_b_tl { decimal }
+                          }
                       }
                       { \tl_if_empty:NT \l__otd_c_tl { \tl_set_eq:NN \l__otd_c_tl \l__otd_a_tl } \tl_clear:N \l__otd_a_tl }
                   }
@@ -498,6 +544,7 @@
             \__otd_numbers:n { \l__otd_col_int }
             \tl_set:Nx \l__otd_b_tl { \seq_item:Nn \l__otd_match_seq { 3 } }
             \tl_set:Nx \l__otd_c_tl { \seq_item:Nn \l__otd_match_seq { 4 } }
+            \tl_remove_all:Nx \l__otd_c_tl { \c_backslash_str } % as in the name of a column
             \regex_match:NVTF \c__otd_num_regex \l__otd_c_tl { \bool_set_true:N \l__otd_ok_bool } { \bool_set_false:N \l__otd_ok_bool }
             \seq_clear:N \l__otd_part_seq
             \seq_map_inline:Nn \l__otd_rows_seq
@@ -738,7 +785,7 @@
 % #1: the place among those shown, #2: the column. Its name, as the user or the file has it, goes to \l__otd_out_tl
 \cs_new_protected:Npn \__otd_name:nn #1#2
   {
-    \tl_set:Nx \l__otd_out_tl { \clist_item:Nn \l__otd_names_clist {#1} }
+    \tl_set:Nx \l__otd_out_tl { \seq_item:Nn \l__otd_names_seq {#1} }
     \tl_if_empty:NT \l__otd_out_tl { \__otd_text:nN { \__otd_get:nn { 0 } {#2} } \l__otd_out_tl }
   }
 
@@ -747,7 +794,10 @@
     \str_if_eq:VnTF \l__otd_long_tl { true } { \bool_set_true:N \l__otd_ok_bool }
       {
         \bool_set:Nn \l__otd_ok_bool
-          { \tl_if_empty_p:N \l__otd_long_tl && \int_compare_p:nNn { \seq_count:N \l__otd_rows_seq } > { 45 } }
+          { % by itself only where a longtable can be: not in columns, a float or a slide
+            \tl_if_empty_p:N \l__otd_long_tl && \int_compare_p:nNn { \seq_count:N \l__otd_rows_seq } > { 45 }
+            && \int_compare_p:nNn { \use:c { col@number } } = { 1 } && ! \cs_if_exist_p:c { @captype } && ! \cs_if_exist_p:c { ver@beamer.cls }
+          }
       }
     \bool_if:NTF \l__otd_ok_bool
       {
@@ -834,8 +884,9 @@
                 \tl_clear:N \l__otd_axisopts_tl
                 \__otd_type:nTF { heatmap } { \__otd_heatmap: } { \__otd_series: }
                 \__otd_axis_options:
-                \__otd_float:nn { figure }
+                \tl_if_empty:NF \l__otd_plots_tl { \__otd_float:nn { figure }
                   {
+                    \char_set_catcode_other:n { 59 } % babel's French makes ; a command, and the plots end with it
                     \pgfplotsset { compat = 1.16 }
                     \tl_set:Nx \l__otd_out_tl
                       {
@@ -844,7 +895,7 @@
                         \exp_not:n { \end {axis} \end {tikzpicture} }
                       }
                     \l__otd_out_tl
-                  }
+                  } }
               }
           }
       }
@@ -929,6 +980,54 @@
               { \tl_set_eq:cc { \__otd_pos:n {##1} } { \__otd_num:nn {##1} { \l__otd_xc_int } } }
           }
       }
+    \__otd_if_stacked:T { \__otd_spots: }
+  }
+
+% What is stacked needs a point of every series at every place, in one order: pgfplots adds them up by their turn, not by x.
+\prg_new_conditional:Npnn \__otd_if_stacked: { T , TF }
+  { \bool_lazy_or:nnTF { \__otd_type_p:n { stacked } } { \__otd_type_p:n { area } } { \prg_return_true: } { \prg_return_false: } }
+\cs_new:Npn \__otd_spot:n #1 { l__otd_spot_ #1 _tl }
+\cs_new_protected:Npn \__otd_spots:
+  {
+    \seq_clear:N \l__otd_spots_seq
+    \seq_map_inline:Nn \l__otd_rows_seq
+      {
+        \tl_if_empty:cF { \__otd_pos:n {##1} }
+          {
+            \tl_set:cx { \__otd_pos:n {##1} } { \fp_eval:n { \tl_use:c { \__otd_pos:n {##1} } } } % 1.0 is the place of 1
+            \tl_if_exist:cF { \__otd_spot:n { \tl_use:c { \__otd_pos:n {##1} } } }
+              {
+                \tl_set:cn { \__otd_spot:n { \tl_use:c { \__otd_pos:n {##1} } } } { }
+                \seq_put_right:Nv \l__otd_spots_seq { \__otd_pos:n {##1} }
+              }
+          }
+      }
+    \seq_sort:Nn \l__otd_spots_seq { \fp_compare:nNnTF {##1} > {##2} { \sort_return_swapped: } { \sort_return_same: } }
+  }
+% the points of \l__otd_mine_seq, to \l__otd_c_tl: 0 where it has none, the sum where it has several
+\cs_new_protected:Npn \__otd_stack:
+  {
+    \seq_map_inline:Nn \l__otd_spots_seq { \tl_set:cn { \__otd_spot:n {##1} } { 0 } \tl_clear:c { l__otd_whisker_ ##1 _tl } }
+    \seq_map_inline:Nn \l__otd_mine_seq
+      {
+        \bool_lazy_or:nnF { \tl_if_empty_p:c { \__otd_num:nn {##1} { \l__otd_yc_int } } } { \tl_if_empty_p:c { \__otd_pos:n {##1} } }
+          {
+            \tl_set:Nx \l__otd_a_tl { \tl_use:c { \__otd_pos:n {##1} } }
+            \tl_set:cx { \__otd_spot:n { \l__otd_a_tl } } { \fp_eval:n { \tl_use:c { \__otd_spot:n { \l__otd_a_tl } } + ( \__otd_yval:n {##1} ) } }
+            \int_compare:nNnT { \l__otd_ec_int } > { 0 }
+              { \tl_set:cx { l__otd_whisker_ \l__otd_a_tl _tl } { \tl_use:c { \__otd_num:nn {##1} { \l__otd_ec_int } } } }
+          }
+      }
+    \tl_clear:N \l__otd_c_tl
+    \seq_map_inline:Nn \l__otd_spots_seq
+      {
+        \tl_put_right:Nx \l__otd_c_tl
+          {
+            ( ##1 , \tl_use:c { \__otd_spot:n {##1} } )
+            \tl_if_empty:cF { l__otd_whisker_ ##1 _tl } { ~ +- ~ ( \tl_use:c { l__otd_whisker_ ##1 _tl } , \tl_use:c { l__otd_whisker_ ##1 _tl } ) }
+            \c_space_tl
+          }
+      }
   }
 
 % one series for each column of y, and for each group if there are groups
@@ -967,7 +1066,7 @@
     \seq_map_inline:Nn \l__otd_rows_seq
       { \str_if_eq:eeT { \__otd_get:nn {##1} { \l__otd_gc_int } } {#1} { \seq_put_right:Nn \l__otd_mine_seq {##1} } }
     \int_incr:N \l__otd_series_int
-    \tl_set:Nx \l__otd_out_tl { \clist_item:Nn \l__otd_names_clist { \l__otd_series_int } }
+    \tl_set:Nx \l__otd_out_tl { \seq_item:Nn \l__otd_names_seq { \l__otd_series_int } }
     \tl_if_empty:NT \l__otd_out_tl
       {
         \__otd_text:nN {#1} \l__otd_out_tl
@@ -1032,13 +1131,14 @@
 \cs_new_protected:Npn \__otd_one_series:
   {
     \seq_put_right:NV \l__otd_legend_seq \l__otd_out_tl
+    \__otd_if_stacked:T { \__otd_stack: }
     \tl_put_right:Nx \l__otd_plots_tl
       {
         \exp_not:N \addplot [ color = \__otd_color: , \__otd_style: \exp_not:V \l__otd_style_tl ] ~ coordinates ~
           {
             \bool_lazy_or:nnTF { \__otd_type_p:n { hist } } { \__otd_type_p:n { box } }
               { \seq_map_function:NN \l__otd_mine_seq \__otd_single:n }
-              { \seq_map_function:NN \l__otd_mine_seq \__otd_point:n }
+              { \__otd_if_stacked:TF { \l__otd_c_tl } { \seq_map_function:NN \l__otd_mine_seq \__otd_point:n } }
           }
         \__otd_type:nT { area } { \exp_not:N \closedcycle }
         ;
@@ -1064,7 +1164,9 @@
       {
         \bool_lazy_or:nnF { \tl_if_empty_p:c { \__otd_num:nn {##1} { \l__otd_yc_int } } } { \tl_if_empty_p:c { \__otd_pos:n {##1} } }
           {
-            \fp_set:Nn \l__otd_x_fp { \tl_use:c { \__otd_pos:n {##1} } }
+            % from the first x on: the squares of a time in seconds have more digits than TeX keeps
+            \int_compare:nNnT { \l__otd_n_int } = { 0 } { \fp_set:Nn \l__otd_zero_fp { \tl_use:c { \__otd_pos:n {##1} } } }
+            \fp_set:Nn \l__otd_x_fp { \tl_use:c { \__otd_pos:n {##1} } - \l__otd_zero_fp }
             \fp_set:Nn \l__otd_y_fp { \__otd_yval:n {##1} }
             \int_incr:N \l__otd_n_int
             \fp_add:Nn \l__otd_sum_fp { \l__otd_x_fp }
@@ -1090,12 +1192,17 @@
 % 25 points: on a logarithmic axis the line is bent
 \cs_new:Npn \__otd_trend_point:n #1
   {
-    ( \fp_eval:n { \l__otd_lo_fp + ( \l__otd_hi_fp - \l__otd_lo_fp ) * #1 / 24 } ,
+    ( \fp_eval:n { \l__otd_zero_fp + \l__otd_lo_fp + ( \l__otd_hi_fp - \l__otd_lo_fp ) * #1 / 24 } ,
       \fp_eval:n { \l__otd_y_fp + \l__otd_x_fp * ( \l__otd_lo_fp + ( \l__otd_hi_fp - \l__otd_lo_fp ) * #1 / 24 ) } ) \c_space_tl
   }
 
 % rows by columns, each number a coloured square
 \cs_new_protected:Npn \__otd_heatmap:
+  {
+    \int_compare:nNnTF { \int_min:nn { \seq_count:N \l__otd_ys_seq } { \seq_count:N \l__otd_rows_seq } } > { 1 } { \__otd_heatmap_out: }
+      { \msg_error:nnx { otd } { small-map } { \l__otd_file_tl } }
+  }
+\cs_new_protected:Npn \__otd_heatmap_out:
   {
     \bool_set_true:N \l__otd_text_x_bool
     \int_zero:N \l__otd_n_int
@@ -1149,7 +1256,7 @@
       {
         { bar } { \__otd_opt:x { ybar = 0pt , bar~width = \fp_eval:n { 0.8 / \l__otd_count_int } , enlarge~x~limits = { abs = 0.6 } } \__otd_from_zero:n { ymin } }
         { hbar } { \__otd_opt:x { xbar = 0pt , bar~width = \fp_eval:n { 0.8 / \l__otd_count_int } , enlarge~y~limits = { abs = 0.6 } , y~dir = reverse } \__otd_from_zero:n { xmin } }
-        { stacked } { \__otd_opt:n { ybar~stacked , bar~width = 0.7 , enlarge~x~limits = { abs = 0.6 } } \__otd_from_zero:n { ymin } }
+        { stacked } { \__otd_opt:n { ybar~stacked , bar~width = 0.7 , every~node~near~coord/.append~style = { black } , enlarge~x~limits = { abs = 0.6 } } \__otd_from_zero:n { ymin } }
         { area } { \__otd_opt:n { stack~plots = y , area~style , enlarge~x~limits = false } \__otd_from_zero:n { ymin } }
         { hist } { \__otd_opt:n { ybar , ymin = 0 , area~legend } }
         { box } { \__otd_opt:n { boxplot/draw~direction = y } }
@@ -1295,7 +1402,11 @@
               }
               {
                 \int_compare:nNnTF { \l__otd_n_int } = { 0 } { \msg_error:nnx { otd } { empty } { \l__otd_file_tl } }
-                  { \__otd_stat_out:n {#3} }
+                  {
+                    \bool_lazy_and:nnTF { \str_if_eq_p:nn {#3} { sd } } { \int_compare_p:nNn { \l__otd_n_int } = { 1 } }
+                      { \msg_error:nnxx { otd } { one-value } { \l__otd_file_tl } { \__otd_get:nn { 0 } { \l__otd_yc_int } } }
+                      { \__otd_stat_out:n {#3} }
+                  }
               }
           }
       }
@@ -1324,7 +1435,7 @@
             \fp_set:Nn \l__otd_y_fp { \l__otd_sum_fp / \l__otd_n_int }
             \fp_zero:N \l__otd_sumb_fp
             \seq_map_inline:Nn \l__otd_mine_seq { \fp_add:Nn \l__otd_sumb_fp { ( (##1) - \l__otd_y_fp ) ** 2 } }
-            \fp_set:Nn \l__otd_sumc_fp { sqrt ( \l__otd_sumb_fp / max ( 1 , \l__otd_n_int - 1 ) ) }
+            \fp_set:Nn \l__otd_sumc_fp { sqrt ( \l__otd_sumb_fp / ( \l__otd_n_int - 1 ) ) }
           }
       }
       { \msg_error:nnn { otd } { bad-stat } {#1} \fp_zero:N \l__otd_sumc_fp }

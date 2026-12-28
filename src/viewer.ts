@@ -1,10 +1,10 @@
 // Files of the project that are looked at, not edited: pictures, PDFs and tables of data. They open in the editor's
 // place; the open .tex file waits behind them.
 import { invoke } from "@tauri-apps/api/core";
-import { besideMain, dataCode, isNumbers, KINDS, parseCsv, type Wish } from "./csv";
+import { besideMain, dataCode, isNumbers, KINDS, parseCsv, unreadable, type Wish } from "./csv";
 import { editSplit } from "./layout";
 import { drawPages } from "./pdf";
-import { $, el } from "./util";
+import { $, el, fail } from "./util";
 import { insertData, mainFile, project, save, setAsset } from "./editor";
 
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
@@ -89,10 +89,11 @@ function dataForm(rel: string, rows: string[][]) {
     y.parentElement!.hidden = k === "table";
     group.parentElement!.hidden = ["table", "heatmap"].includes(k);
     const one = of(y);
+    if ((go.disabled = unreadable(rel))) return (code.textContent = `TeX does not take a file name with % # $ & ^ ~ \\ { } or a quote in it: rename ${rel}`);
     return (code.textContent = dataCode(besideMain(rel, mainFile()), names, { kind: k, x: of(x), y: one === undefined ? undefined : [one], group: of(group), caption: caption.value }));
   };
   form.oninput = now;
-  form.onsubmit = (e) => (e.preventDefault(), insertData(now()));
+  form.onsubmit = (e) => (e.preventDefault(), insertData(now()).catch(fail));
   now();
   return form;
 }

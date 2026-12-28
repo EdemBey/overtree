@@ -44,15 +44,16 @@ test("dataPlace: options, their values, the file, a column", () => {
   assert.deepEqual(at("\\plot[y={a, b}]{ke|"), ["plot", "file", "", "ke", null]);
   assert.deepEqual(at("\\datastat{x.csv}{ac|"), ["datastat", "column", "", "ac", "x.csv"]);
   assert.deepEqual(at("\\datastat[digits=2]{x.csv}{acc}{me|"), ["datastat", "stat", "", "me", "x.csv"]);
+  assert.deepEqual(at("\\datastat{x.csv}{acc \\%}{me|"), ["datastat", "stat", "", "me", "x.csv"]);
   for (const none of ["\\plot{x.csv} a|", "\\plots[a|", "\\plot|", "\\cite{a|"]) assert.equal(at(none), null, none);
 });
 test("READS_DATA: a command with its file, nothing less", () => {
-  for (const s of ["\\plot{a.csv}", "\\datatable[sort=x,\n y={a, b}]{d/a b.TSV}", "\\datastat{a.csv}{x}{mean}"]) assert.ok(READS_DATA.test(s), s);
+  for (const s of ["\\plot{a.csv}", "\\datatable[sort=x,\n y={a, b}]{d/a b.TSV}", "\\datastat{a.csv}{x}{mean}", "\\plot[caption={Loss [nats] of {A}}, y=a]{a.csv}"]) assert.ok(READS_DATA.test(s), s);
   for (const s of ["\\plot{a", "\\plots{a.csv}", "\\addplot table{a.csv}", "\\plot{(0,1)}"]) assert.ok(!READS_DATA.test(s), s);
 });
 test("every option of the package is offered, and no other", () => {
   const sty = readFileSync(new URL("./overtree-data.sty", import.meta.url), "utf8");
-  const keys = (name: string) => [...sty.split(`\\keys_define:nn { otd / ${name} }`)[1].split("\n  }")[0].matchAll(/^ {4}(\w+)\s+\.\w+_set:N/gm)].map((m) => m[1]);
+  const keys = (name: string) => [...sty.split(`\\keys_define:nn { otd / ${name} }`)[1].split("\n  }")[0].matchAll(/^ {4}(\w+)\s+\.(?:\w+_set:N|code:n)/gm)].map((m) => m[1]);
   assert.deepEqual([...DATA_OPTIONS.plot].sort(), [...keys("all"), ...keys("plot")].sort());
   assert.deepEqual([...DATA_OPTIONS.datatable].sort(), [...keys("all"), ...keys("table")].sort());
   for (const c of DATA) assert.ok(commands.has(c), c);

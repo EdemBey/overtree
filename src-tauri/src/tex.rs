@@ -374,12 +374,12 @@ pub(crate) async fn compile_part(path: PathBuf, main: String, engine: String, pa
     let cache = prepare_cache(&path)?;
     let out = cache.join("part");
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    // the first thing it says, not a line of code that it quotes
+    // before anything is begun: a chapter may quote the line, inside a verbatim or a listing
     let own = String::from_utf8_lossy(&text)
         .lines()
         .map(str::trim_start)
-        .find(|l| !l.is_empty() && !["%", "\\RequirePackage", "\\PassOptionsTo"].iter().any(|s| l.starts_with(s)))
-        .is_some_and(|l| l.starts_with("\\documentclass"));
+        .take_while(|l| !l.starts_with("\\begin{") || l.starts_with("\\begin{filecontents"))
+        .any(|l| l.starts_with("\\documentclass"));
     let root = if own { &part } else { &main };
     let stem = Path::new(root).file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let old = out.join(format!("{stem}.pdf")); // another file's is not this one's

@@ -101,7 +101,7 @@ export const DATA_VALUES: Record<string, string[]> = {
   bold: ["max", "min"],
 };
 /** One of these commands with its file. */
-export const READS_DATA = /\\(?:plot|dataplot|datatable|datastat|datacell)(?:\[[^\]]*\])?\{[^{}]+\.(?:csv|tsv|dat|txt)\}/i;
+export const READS_DATA = /\\(?:plot|dataplot|datatable|datastat|datacell)(?:\[(?:[^\]{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\])?\{[^{}]+\.(?:csv|tsv|dat|txt)\}/i;
 /** The options that name columns of the file. */
 export const DATA_COLUMNS = /^(x|y|group|error|columns|sort|where|bold)$/;
 export const STATS = "mean sd median min max sum count".split(" ");
@@ -109,7 +109,7 @@ export const STATS = "mean sd median min max sum count".split(" ");
 /** Where the cursor stands in one of these commands: at an option, at the value of one, in the file, or in a column or a
  * statistic after it. `typed` is what is there of the word so far. */
 export function dataPlace(before: string, after: string) {
-  const m = /\\(plot|dataplot|datatable|datastat|datacell)((?:\[[^\]]*)?)((?:\]?\{[^{}\\]*\}?){0,3})$/.exec(before.slice(-1000));
+  const m = /\\(plot|dataplot|datatable|datastat|datacell)((?:\[[^\]]*)?)((?:\]?\{[^{}]*\}?){0,3})$/.exec(before.slice(-1000));
   if (!m) return null;
   const command = m[1] === "dataplot" ? "plot" : m[1];
   if (!m[3] || !m[2] !== !m[3].startsWith("]")) {
