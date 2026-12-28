@@ -144,9 +144,9 @@ const saveCollapsed = () => {
   }
 };
 
-type MenuItem = { label: string; run?: () => void; checked?: boolean; disabled?: boolean } | "-";
+type MenuItem = { label: string; kbd?: string; run?: () => void; checked?: boolean; disabled?: boolean } | "-";
 /** A small menu at a point of the window; it closes on a pick, a click elsewhere or Escape. */
-export function popup(x: number, y: number, items: MenuItem[]) {
+export function popup(x: number, y: number, items: readonly MenuItem[]) {
   document.querySelector(".menu")?.remove();
   const m = el("div", "menu");
   m.setAttribute("role", "menu");
@@ -163,7 +163,7 @@ export function popup(x: number, y: number, items: MenuItem[]) {
       continue;
     }
     const b = el("button", "quiet");
-    b.append(el("span", "tick", it.checked ? "✓" : ""), it.label);
+    b.append(el("span", "tick", it.checked ? "✓" : ""), it.label, ...(it.kbd ? [el("kbd", "", it.kbd)] : []));
     b.setAttribute("role", "menuitem");
     b.disabled = !!it.disabled;
     b.onclick = () => {

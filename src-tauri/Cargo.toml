@@ -32,11 +32,18 @@ flate2 = "1"
 sha2 = "0.11"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# already in the tree through wry; turns on the system spell check of the webview
-objc2-foundation = { version = "0.3.2", features = ["NSUserDefaults", "NSString"] }
+# already in the tree through wry; turns on the system spell check of the webview, moves deleted files to the Trash
+objc2-foundation = { version = "0.3.2", features = ["NSUserDefaults", "NSString", "NSFileManager", "NSURL", "NSError"] }
 # libssh2 (through git2) links OpenSSL. Built from source, so an Apple silicon Mac can also build the Intel app:
 # Homebrew's OpenSSL there is arm64 only. The app carries this OpenSSL, so its fixes come with overtree's releases.
 openssl-sys = { version = "0.9", features = ["vendored"] }
+
+# both already in the tree through tauri; for the Trash
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.22"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

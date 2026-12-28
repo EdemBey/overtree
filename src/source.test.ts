@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bareWord, chooseSource, dropNotes, findPassage, findPrinted, holdsContext, neededEngines, pickInLine, pickWord, preambleFiles, printedParts, rankSources, reached, sourceText } from "./source.ts";
+import { bareWord, chooseSource, dropNotes, findPassage, findPrinted, holdsContext, movedBy, neededEngines, pickInLine, pickWord, preambleFiles, printedParts, rankSources, reached, sourceText } from "./source.ts";
+
+test("movedBy: a folder takes what is in it along, and no file of a like name", () => {
+  const renamed = movedBy("ch", "parts/one");
+  assert.deepEqual(["ch", "ch/", "ch/a.tex", "ch.tex", "chx/a.tex", "a/ch"].map(renamed), ["parts/one", "parts/one/", "parts/one/a.tex", "ch.tex", "chx/a.tex", "a/ch"]);
+  assert.deepEqual(["ch/a.tex", "ch/", "ch.tex"].map(movedBy("ch", "")), ["", "", "ch.tex"]);
+});
 
 // ---- printedParts: the stretches of a selection that print together ----
 

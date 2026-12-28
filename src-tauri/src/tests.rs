@@ -1469,3 +1469,67 @@ fn assets_are_the_projects_own() {
     }
     let _ = fs::remove_dir_all(&d);
 }
+
+#[test]
+fn the_tree_makes_and_renames_files_but_never_over_another() {
+    let t = Tmp::new("tree-files");
+    let p = t.0.join("p");
+    fs::create_dir_all(p.join("builds")).unwrap();
+    fs::write(t.0.join("out.tex"), "theirs").unwrap();
+    files::create(&p, "parts", true).unwrap();
+    assert_eq!(others(&p), ["parts/"]); // seen while it is empty
+    files::create(&p, "parts/a.tex", false).unwrap();
+    fs::write(p.join("parts/a.tex"), "text").unwrap();
+    assert!(files::create(&p, "parts/a.tex", false).unwrap_err().contains("already there"));
+    files::create(&p, "parts/b.tex", false).unwrap();
+    assert!(files::rename(&p, "parts/a.tex", "parts/b.tex").unwrap_err().contains("already there"));
+    files::rename(&p, "parts", "chapters").unwrap();
+    assert_eq!(fs::read_to_string(p.join("chapters/a.tex")).unwrap(), "text");
+    for bad in ["", "../out.tex", ".git", ".git/x", "builds/x", "Builds", "chapters/.x", "a:b.tex", "aux.tex", "COM1", "x.", "x ", "no/x.tex", "/x", "chapters\\x.tex", "x.log", "node_modules"] {
+        assert!(files::create(&p, bad, false).is_err(), "{bad}");
+        assert!(files::rename(&p, "chapters/a.tex", bad).is_err(), "{bad}");
+        assert!(bad == "a:b.tex" || files::delete(&p, bad).is_err(), "{bad}");
+    }
+    // a merge that stopped: a renamed file would lose its conflict, and its marks would be published
+    g(&p, &["init", "-q"]);
+    fs::write(p.join(".git/MERGE_HEAD"), format!("{}\n", "0".repeat(40))).unwrap();
+    assert!(files::rename(&p, "chapters/a.tex", "chapters/c.tex").unwrap_err().contains("merge") && files::delete(&p, "chapters").is_err());
+    fs::remove_dir_all(p.join(".git")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&t.0, p.join("up")).unwrap();
+        assert!(files::delete(&p, "up/out.tex").is_err() && files::rename(&p, "up/out.tex", "mine.tex").is_err());
+    }
+    assert_eq!(fs::read_to_string(t.0.join("out.tex")).unwrap(), "theirs");
+}
+
+/// Git on a disk that ignores case misses a rename of case alone, and Overleaf would never get it.
+#[test]
+fn a_rename_of_case_alone_reaches_git() {
+    let t = Tmp::new("tree-case");
+    fs::write(t.0.join("Intro.tex"), "text").unwrap();
+    commit_all(&t.0, 1);
+    files::rename(&t.0, "Intro.tex", "intro.tex").unwrap();
+    stage(&t.0).unwrap();
+    assert_eq!(run_git(git(&t.0).args(["ls-files"])).unwrap().trim(), "intro.tex");
+    #[cfg(target_os = "linux")]
+    {
+        fs::write(t.0.join("Intro.tex"), "another").unwrap();
+        assert!(files::rename(&t.0, "Intro.tex", "intro.tex").is_err());
+    }
+}
+
+/// Only on GitHub's machines (or with CI set): it leaves a file in the real Trash.
+#[test]
+fn a_deleted_folder_goes_to_the_trash() {
+    if std::env::var_os("CI").is_none() {
+        return;
+    }
+    let t = Tmp::new("tree-trash");
+    fs::create_dir_all(t.0.join("overtree test")).unwrap();
+    fs::write(t.0.join("overtree test/a.tex"), "text").unwrap();
+    match files::delete(&t.0, "overtree test") {
+        Ok(()) => assert!(!t.0.join("overtree test").exists()),
+        Err(e) => assert!(t.0.join("overtree test/a.tex").exists() && cfg!(target_os = "linux"), "{e}"), // /tmp may have no Trash there
+    }
+}

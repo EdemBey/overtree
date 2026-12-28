@@ -388,7 +388,16 @@
   <li>The list hides what you do not need: files that start with a dot, <code>.git</code>, <code>node_modules</code>, the folders <code>builds</code>, <code>.cache</code> and <code>.overtree</code> at the top, and the files TeX makes on the side (<code>.aux</code>, <code>.log</code>, <code>.out</code>, <code>.toc</code>, <code>.fls</code>, <code>.fdb_latexmk</code>, <code>.blg</code>, <code>.lof</code>, <code>.lot</code>, <code>.synctex.gz</code>).</li>
   <li>The list shows at most 5000 other files.</li>
 </ul>
-<p>OverTree has no button to make, rename or delete a file. Do that in your file manager. The list updates after a <a href="#sync">sync</a>, when an <a href="#assistant">agent</a> finishes, and when <a href="#zotero">Zotero</a> makes a <code>.bib</code> file. To see a file you added yourself, go back to the project list and open the project again.</p>
+<p>Right-click a file, a folder or the empty space of the list to change the files:</p>
+<ul>
+  <li><b>New file…</b> (<kbd>⌘N</kbd>) and <b>New folder…</b> (<kbd>⇧⌘N</kbd>). A box appears in the list. Type the name and press <kbd>↵</kbd>. <kbd>Esc</kbd> cancels. The new one goes into the folder you clicked, or next to the file you clicked.</li>
+  <li><b>Rename…</b> (<kbd>F2</kbd>). The open file, the main file and your notes follow the new name. The text of your paper does not change: lines such as <code>\input{old-name}</code> still say the old name, so correct them yourself. <a href="#search-project">Search</a> finds them.</li>
+  <li><b>Delete…</b> (<kbd>⇧⌘⌫</kbd>, on Windows and Linux Ctrl+Shift+Backspace). OverTree asks first, then moves the file or the folder to the Trash (the Recycle Bin on Windows). You can get it back from there. Where the system has no Trash, for example on some network drives, nothing is deleted and OverTree says so.</li>
+</ul>
+<p>The keys work on the file or folder that has the focus in the list, and otherwise on the open file. In the list, <kbd>Delete</kbd> or <kbd>⌘⌫</kbd> also deletes. An existing file is never replaced. A name cannot start with a dot, and cannot have a character that Windows refuses (<code>\ : * ? " &lt; &gt; |</code>), because your co-authors may use Windows. Names that the list hides (<code>.log</code>, <code>.out</code> and so on) are refused too. A project always keeps at least one <code>.tex</code> file.</p>
+<p>While a sync, an <a href="#assistant">agent</a> or an unfinished merge is at work, you cannot change files here. During a build or a Zotero update you can make new files, but not rename or delete. OverTree says what it waits for.</p>
+<p>Git keeps no empty folders. A new folder reaches your co-authors when there is a file in it.</p>
+<p>When you change files in another program, the list updates after a <a href="#sync">sync</a>, when an agent finishes, or when you open the project again.</p>
 <p>To search all files, press <kbd>⇧⌘F</kbd>. See <a href="#search">Search</a>.</p>
 
 <h3 id="files-viewer">Pictures, PDFs and data files</h3>
@@ -1274,6 +1283,9 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <tr><td><kbd>⌘S</kbd></td><td>Save</td></tr>
   <tr><td><kbd>⌘F</kbd></td><td>With the cursor in the editor: search in the open file. After a click in the PDF: search in the PDF</td></tr>
   <tr><td><kbd>⇧⌘F</kbd></td><td>Search in all files</td></tr>
+  <tr><td><kbd>⌘N</kbd> <kbd>⇧⌘N</kbd></td><td>New file, new folder. In Vim mode on Windows and Linux, Ctrl+N in the text is Vim's own key</td></tr>
+  <tr><td><kbd>F2</kbd></td><td>Rename the file, or the folder that has the focus in the <a href="#files-tree">list</a></td></tr>
+  <tr><td><kbd>⇧⌘⌫</kbd></td><td>Delete it: move it to the Trash (asks first). In the list also <kbd>Delete</kbd></td></tr>
   <tr><td><kbd>⌥⌘J</kbd></td><td>Show the line in the PDF, or show the selected PDF text in the source</td></tr>
   <tr><td><kbd>⌥⌘1</kbd> <kbd>⌥⌘2</kbd> <kbd>⌥⌘3</kbd></td><td>Fold or open the files, the editor and the PDF</td></tr>
   <tr><td><kbd>⇧⌘B</kbd></td><td>Project notes</td></tr>

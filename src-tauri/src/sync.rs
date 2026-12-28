@@ -62,7 +62,12 @@ pub(crate) fn run_git(c: &mut Command) -> Result<String, String> {
     let out = c.output().map_err(|e| format!("cannot run git: {e}"))?;
     // success is stdout alone: git's warnings ("LF will be replaced by CRLF") are not part of the answer
     let (o, e) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    if out.status.success() { Ok(o.trim().to_string()) } else { Err(format!("{o}{e}").trim().to_string()) }
+    if out.status.success() {
+        return Ok(o.trim().to_string());
+    }
+    let said = format!("{o}{e}").trim().to_string();
+    // a git that was killed, or crashed, says nothing
+    Err(if said.is_empty() { format!("git {} failed without a word ({})", c.get_args().last().unwrap_or_default().to_string_lossy(), out.status) } else { said })
 }
 
 /// Git credential helper that answers only for `$OVERTREE_HOST` (git sends `host=name:port`, so the port is cut
@@ -212,7 +217,7 @@ pub(crate) const AGENT_FILES: [&str; 7] = [".mcp.json", "opencode.json", "openco
 const PRIVATE: [&str; 2] = [".overtree", ".cache"];
 
 /// Stages everything but `PRIVATE`, which leaves git if it got there; the files stay on the disk.
-fn stage(path: &Path) -> Result<String, String> {
+pub(crate) fn stage(path: &Path) -> Result<String, String> {
     run_git(git(path).args(["add", "-A"]))?;
     run_git(git(path).args(["rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--"]).args(PRIVATE.map(|d| format!(":(top,icase){d}"))))
 }

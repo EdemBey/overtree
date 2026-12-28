@@ -2,6 +2,9 @@
 // which source line and word a click in the PDF means. Pure text in, text out, so that node can test them.
 import { nearScore, words } from "./find.ts";
 
+/** What a path is called after the file or folder `from` became `to`, or nothing if `to` is empty: it was deleted. */
+export const movedBy = (from: string, to: string) => (f: string) => (f === from ? to : f.startsWith(`${from}/`) ? to && to + f.slice(from.length) : f);
+
 const isWord = (c?: string) => !!c && /[\p{L}\p{N}]/u.test(c);
 export const isWholeAt = (t: string, i: number, w: string) => !isWord(t[i - 1]) && !isWord(t[i + w.length]) && t.slice(i, i + w.length).toLowerCase() === w.toLowerCase();
 
