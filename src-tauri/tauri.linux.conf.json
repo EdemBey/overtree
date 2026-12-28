@@ -1,0 +1,9 @@
+{
+  "productName": "overtree",
+  "bundle": {
+    "linux": {
+      "deb": { "desktopTemplate": "overtree.desktop" },
+      "rpm": { "desktopTemplate": "overtree.desktop" }
+    }
+  }
+}

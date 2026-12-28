@@ -20,7 +20,7 @@ pub(crate) async fn overleaf_connect(app: tauri::AppHandle) -> Result<(), String
     }
     let url: url::Url = "https://www.overleaf.com/login".parse().unwrap();
     let w = tauri::WebviewWindowBuilder::new(&app, "overleaf", tauri::WebviewUrl::External(url))
-        .title("Sign in to Overleaf — overtree")
+        .title("Sign in to Overleaf — OverTree")
         .inner_size(960.0, 760.0)
         .build()
         .map_err(|e| e.to_string())?;

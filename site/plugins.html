@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Writing a plugin for overtree</title>
-<meta name="description" content="How to write, try and share a plugin for overtree.">
+<title>Writing a plugin for OverTree</title>
+<meta name="description" content="How to write, try and share a plugin for OverTree.">
 <script>
   // before first paint, so a dark page never flashes light
   // localStorage throws where storage is blocked (cookies off): then only the system's theme counts
@@ -73,7 +73,7 @@
 </svg>
 <header>
   <div class="wrap">
-    <a class="brand" href="./"><img src="icon.svg" alt="">overtree</a>
+    <a class="brand" href="./"><img src="icon.svg" alt="">OverTree</a>
     <nav>
       <button class="btn theme" aria-label="Switch light or dark theme" title="Light or dark theme"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
       <a class="btn" href="https://github.com/EdemBey/overtree/tree/master/plugins">Plugins on GitHub</a>
@@ -83,7 +83,7 @@
 
 <main class="wrap">
   <h1>Writing a plugin</h1>
-  <p class="lead">A plugin adds a pane and a button to the editor. It is a folder with a few files, written in plain JavaScript. Users install it from the Plugins window, without installing overtree again.</p>
+  <p class="lead">A plugin adds a pane and a button to the editor. It is a folder with a few files, written in plain JavaScript. Users install it from the Plugins window, without installing OverTree again.</p>
 
   <h2>The smallest plugin</h2>
   <p>Make a folder <code>hello</code> with two files.</p>
@@ -103,8 +103,8 @@
 overtree.project().then((p) =&gt; {
   document.body.textContent = p ? "Open project: " + p.name : "No project is open.";
 });</pre>
-  <p>To see it: open overtree, choose <b>Plugins…</b> in the <b>Tools</b> menu, <b>Load from a folder…</b>, and choose the folder. Open a project: a <b>Hello</b> button is in the toolbar. Press it and the pane opens. After you change a file, press <b>Reload</b> in the pane's header or on the plugin's row in the Plugins window.</p>
-  <p>A plugin loaded this way is marked <i>not reviewed</i>: nobody has looked at it, and overtree says so wherever it is shown. A real example with comments is <a href="https://github.com/EdemBey/overtree/tree/master/plugins/word-count">plugins/word-count</a>; a large one, which runs programs and edits files, is <a href="https://github.com/EdemBey/overtree/tree/master/plugins/assistant">plugins/assistant</a>.</p>
+  <p>To see it: open OverTree, choose <b>Plugins…</b> in the <b>Tools</b> menu, <b>Load from a folder…</b>, and choose the folder. Open a project: a <b>Hello</b> button is in the toolbar. Press it and the pane opens. After you change a file, press <b>Reload</b> in the pane's header or on the plugin's row in the Plugins window.</p>
+  <p>A plugin loaded this way is marked <i>not reviewed</i>: nobody has looked at it, and OverTree says so wherever it is shown. A real example with comments is <a href="https://github.com/EdemBey/overtree/tree/master/plugins/word-count">plugins/word-count</a>; a large one, which runs programs and edits files, is <a href="https://github.com/EdemBey/overtree/tree/master/plugins/assistant">plugins/assistant</a>.</p>
 
   <h2>plugin.json</h2>
   <table>
@@ -153,21 +153,21 @@ overtree.project().then((p) =&gt; {
 // r = { code, stderr, stopped, changed }</pre>
   <p>The program starts in the project's folder, with the usual places for TeX and command line tools on its search path. Every line it prints is given to the last argument as it comes. <code>code</code> is 0 when the program ended well and 1 when it failed (its exact exit code is not passed on); when it failed, <code>stderr</code> holds the last lines of its error output. <code>stopped</code> is true if <code>overtree.stop()</code> ended it. When the program has ended, the editor shows whatever it changed in the files.</p>
   <ul>
-    <li>Only one program runs at a time in all of overtree, whichever plugin started it. A second call fails until the first has ended.</li>
+    <li>Only one program runs at a time in all of OverTree, whichever plugin started it. A second call fails until the first has ended.</li>
     <li><code>overtree.stop()</code> ends the program that this plugin started.</li>
-    <li>Add <code>edits: true</code> beside <code>stdin</code> when the program is there to change the project's text (it needs <code>project:write</code>). overtree then holds Sync until the program is done, and Auto-sync until the user has pressed Sync; marks in the PDF what changed; and rebuilds the PDF as the files change, unless you pass <code>rebuild: false</code>. <code>changed</code> says whether any file did change; without <code>edits</code> it is always false.</li>
-    <li>Add <code>backlog: true</code> when the program keeps the project notes (it needs <code>project:write</code>). overtree makes empty notes if the project has none, and records in their history what the program changed there.</li>
-    <li><code>overtree.programs()</code> lists the programs your plugin may start: <code>{ name, path, installable, command }</code>. <code>path</code> is <code>null</code> when the program is not installed. OpenCode is the one program overtree can install: where <code>installable</code> is true, <code>overtree.install("opencode")</code> asks the user, installs it and gives its path, or <code>null</code> if the user said no. On NixOS <code>command</code> is what the user can type instead.</li>
+    <li>Add <code>edits: true</code> beside <code>stdin</code> when the program is there to change the project's text (it needs <code>project:write</code>). OverTree then holds Sync until the program is done, and Auto-sync until the user has pressed Sync; marks in the PDF what changed; and rebuilds the PDF as the files change, unless you pass <code>rebuild: false</code>. <code>changed</code> says whether any file did change; without <code>edits</code> it is always false.</li>
+    <li>Add <code>backlog: true</code> when the program keeps the project notes (it needs <code>project:write</code>). OverTree makes empty notes if the project has none, and records in their history what the program changed there.</li>
+    <li><code>overtree.programs()</code> lists the programs your plugin may start: <code>{ name, path, installable, command }</code>. <code>path</code> is <code>null</code> when the program is not installed. OpenCode is the one program OverTree can install: where <code>installable</code> is true, <code>overtree.install("opencode")</code> asks the user, installs it and gives its path, or <code>null</code> if the user said no. On NixOS <code>command</code> is what the user can type instead.</li>
     <li>Two programs are kept from settings in the project's own folder that would start other programs: OpenCode does not read them, and Antigravity (<code>agy</code>) is not started in a project that has them.</li>
     <li><code>env</code> may name only variables listed in your <code>plugin.json</code> under <code>env</code> (upper-case names, at most 16, never <code>PATH</code>, <code>LD_*</code> or <code>DYLD_*</code>), and the user is told about them like any permission.</li>
   </ul>
 
-  <h3>Looking like overtree</h3>
+  <h3>Looking like OverTree</h3>
   <p>Your page has the app's colours as CSS variables, and they follow light and dark: <code>--bg --surface --well --border --fg --muted --tint --accent --accent-fg --accent-soft --danger --ok --add --del</code>, the fonts <code>--font --mono</code>, and the sizes <code>--radius --radius-lg --control --s1 --s2 --s3 --s4</code>. The page starts with the app's text colour, font and button look; your <code>style</code> comes after it and wins.</p>
 
   <h2>What the page can and cannot do</h2>
-  <p>Your script runs in a frame of its own that the browser engine treats as a separate site, so it cannot see overtree's own page. The only way out of it is the <code>overtree</code> object, and each call is checked against the permissions the user gave before it does anything. The frame's content policy allows your own inline script and style, and images from <code>data:</code> and <code>blob:</code> addresses; it allows nothing else: no requests to servers, no going to another address, no fonts or media from elsewhere, and no <code>eval</code>. Forms do not submit in it either: use a button's <code>click</code>.</p>
-  <p>Take care that a plugin you write does only what its description says. Being in the list means a pull request was merged: it does not mean that overtree's maintainers audited the code.</p>
+  <p>Your script runs in a frame of its own that the browser engine treats as a separate site, so it cannot see OverTree's own page. The only way out of it is the <code>overtree</code> object, and each call is checked against the permissions the user gave before it does anything. The frame's content policy allows your own inline script and style, and images from <code>data:</code> and <code>blob:</code> addresses; it allows nothing else: no requests to servers, no going to another address, no fonts or media from elsewhere, and no <code>eval</code>. Forms do not submit in it either: use a button's <code>click</code>.</p>
+  <p>Take care that a plugin you write does only what its description says. Being in the list means a pull request was merged: it does not mean that OverTree's maintainers audited the code.</p>
 
   <h2>Sharing it</h2>
   <ol>
@@ -175,20 +175,20 @@ overtree.project().then((p) =&gt; {
     <li>Run <code>node plugins/build-index.mjs</code>. It checks your <code>plugin.json</code> and your files, and writes <code>plugins/index.json</code>, which lists every file with its size and checksum. Commit that too.</li>
     <li>Open a pull request. The tests run the same check (<code>node plugins/build-index.mjs --check</code>) and fail if the list is not up to date or a file is not allowed.</li>
   </ol>
-  <p>Once the pull request is merged, the plugin shows in the list when someone opens Plugins or presses <b>Refresh list</b>. GitHub may serve the old list for a few minutes. To publish a new version, raise <code>version</code>, run the script again and send another pull request. overtree looks for updates of installed plugins at most once a day and only tells the user; nothing is updated without a click.</p>
+  <p>Once the pull request is merged, the plugin shows in the list when someone opens Plugins or presses <b>Refresh list</b>. GitHub may serve the old list for a few minutes. To publish a new version, raise <code>version</code>, run the script again and send another pull request. OverTree looks for updates of installed plugins at most once a day and only tells the user; nothing is updated without a click.</p>
   <h3>Rules for the files</h3>
   <ul>
     <li>At most 40 files and 5 MB in a folder.</li>
     <li>File names use only letters, digits, <code>.</code>, <code>_</code> and <code>-</code>; they do not start with a dot, and are not names Windows reserves (<code>CON</code>, <code>NUL</code>, <code>COM1</code>…). Two names may not differ only by letter case.</li>
     <li>Text files use LF line ends. The checksums are of the exact bytes GitHub serves, so a file with CRLF ends on your computer would not match. The repository's <code>.gitattributes</code> sees to this for Git on most setups, and the script refuses a file that still has CR characters.</li>
-    <li>overtree checks every downloaded file against the list's size and checksum, and an update that fails any check leaves the version that was installed in place.</li>
+    <li>OverTree checks every downloaded file against the list's size and checksum, and an update that fails any check leaves the version that was installed in place.</li>
   </ul>
-  <p class="note">Plugins are installed in overtree's settings folder, one folder per plugin, not inside the app. They are the same for every way of installing overtree.</p>
+  <p class="note">Plugins are installed in OverTree's settings folder, one folder per plugin, not inside the app. They are the same for every way of installing OverTree.</p>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>overtree · built with Tauri</span>
+    <span>OverTree · built with Tauri</span>
     <nav>
       <a href="./">Home</a>
       <a href="https://github.com/EdemBey/overtree#readme">Docs</a>

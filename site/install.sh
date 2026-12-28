@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the latest overtree release on macOS or Linux:
+# Installs the latest OverTree release on macOS or Linux:
 #   curl -fsSL https://edembey.github.io/overtree/install.sh | sh
 set -eu
 
@@ -30,15 +30,18 @@ Darwin)
   say "Downloading $(basename "$url")"
   curl -fL --progress-bar "$url" -o "$tmp/app.tar.gz"
   tar -xzf "$tmp/app.tar.gz" -C "$tmp"
+  app=$(find "$tmp" -maxdepth 1 -iname overtree.app) # up to v0.1.5 it was overtree.app
+  [ -n "$app" ] || die "the download holds no app"
+  app_to="$dest/$(basename "$app")"
   # beside the old one first: a full disk must not leave you with neither
   new="$dest/.overtree.app.new"
   rm -rf "$new"
-  mv "$tmp/overtree.app" "$new"
-  rm -rf "$dest/overtree.app"
-  mv "$new" "$dest/overtree.app"
+  mv "$app" "$new"
+  rm -rf "$dest/overtree.app" "$app_to"
+  mv "$new" "$app_to"
   # the build is not notarized: without this Gatekeeper refuses the first open
-  xattr -dr com.apple.quarantine "$dest/overtree.app" 2>/dev/null || true
-  say "Installed $dest/overtree.app"
+  xattr -dr com.apple.quarantine "$app_to" 2>/dev/null || true
+  say "Installed $app_to"
   ;;
 Linux)
   [ "$(uname -m)" = x86_64 ] || die "only x86-64 Linux builds exist so far"
@@ -74,13 +77,13 @@ Linux)
     icons="$HOME/.local/share/icons/hicolor/scalable/apps"
     mkdir -p "$apps" "$icons"
     curl -fsL "https://edembey.github.io/overtree/icon.svg" -o "$icons/overtree.svg" || true
-    printf '[Desktop Entry]\nType=Application\nName=overtree\nComment=Overleaf and git LaTeX projects, locally\nExec=%s\nIcon=overtree\nCategories=Office;Development;\nTerminal=false\n' "$run" > "$apps/overtree.desktop"
-    say "Installed $bin/overtree; it is in your app launcher as overtree"
+    printf '[Desktop Entry]\nType=Application\nName=OverTree\nComment=Overleaf and git LaTeX projects, locally\nExec=%s\nIcon=overtree\nCategories=Office;Development;\nTerminal=false\n' "$run" > "$apps/overtree.desktop"
+    say "Installed $bin/overtree; it is in your app launcher as OverTree"
     case ":$PATH:" in *":$bin:"*) ;; *) say "Add $bin to your PATH to start it as 'overtree'" ;; esac
   fi
   ;;
 *) die "unsupported system $(uname -s); on Windows run: irm https://edembey.github.io/overtree/install.ps1 | iex" ;;
 esac
 
-command -v latexmk >/dev/null 2>&1 || say "overtree needs a TeX distribution with latexmk; see https://github.com/$repo#requirements"
+command -v latexmk >/dev/null 2>&1 || say "OverTree needs a TeX distribution with latexmk; see https://github.com/$repo#requirements"
 say "Done."

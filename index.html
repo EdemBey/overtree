@@ -6,7 +6,7 @@
     <!-- no frame of this window (a plugin's) may go to an address: that would carry project text out. A plugin's own page is not an address. -->
     <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>overtree</title>
+    <title>OverTree</title>
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
@@ -31,8 +31,8 @@
         <h2>Projects</h2>
         <span id="filter" hidden>Filter: <b id="ftag"></b> <button id="fclear" class="x" aria-label="Clear filter">×</button></span>
         <span class="sp"></span>
-        <button id="fetchall" class="spin" title="Check every project's server for new commits now. This also happens when overtree starts.">Fetch all</button>
-        <button id="olbtn" title="Sign in to Overleaf once so overtree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)">Connect Overleaf</button>
+        <button id="fetchall" class="spin" title="Check every project's server for new commits now. This also happens when OverTree starts.">Fetch all</button>
+        <button id="olbtn" title="Sign in to Overleaf once so OverTree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)">Connect Overleaf</button>
         <select id="sort" aria-label="Sort projects" title="Sort projects">
           <option value="recent">Last edited</option>
           <option value="name">Name</option>

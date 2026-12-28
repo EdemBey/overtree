@@ -53,7 +53,7 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
     case "programs":
       return invoke("plugin_programs", { id });
     case "install": {
-      const yes = await confirm(`${L.name} asks to install ${a[0]}.\n\novertree downloads its newest release from GitHub (about 130 MB), checks it, and puts it in the .opencode folder of your home folder.`, { title: `Install ${a[0]}?`, kind: "info", okLabel: "Install", cancelLabel: "Cancel" });
+      const yes = await confirm(`${L.name} asks to install ${a[0]}.\n\nOverTree downloads its newest release from GitHub (about 130 MB), checks it, and puts it in the .opencode folder of your home folder.`, { title: `Install ${a[0]}?`, kind: "info", okLabel: "Install", cancelLabel: "Cancel" });
       return yes ? invoke("plugin_install_program", { id, program: a[0] }) : null;
     }
     case "backlog":

@@ -125,7 +125,7 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
         return Err(format!("bad id {:?}: lower-case letters, digits and dashes, 2 to 41 characters", m.id));
     }
     if m.api != API {
-        return Err(format!("{}: this overtree speaks plugin api {API}, the plugin wants {}", m.id, m.api));
+        return Err(format!("{}: this OverTree speaks plugin api {API}, the plugin wants {}", m.id, m.api));
     }
     if !semver_ok(&m.version) {
         return Err(format!("{}: {:?} is not a version like 1.2.3", m.id, m.version));
@@ -766,7 +766,7 @@ pub async fn plugin_install_program(id: String, program: String) -> Result<Strin
         authorize(&base()?, &id, &format!("run:{program}"))?;
         match program.as_str() {
             "opencode" => install_opencode(&home().ok_or("no home folder")?).map(|p| p.display().to_string()),
-            _ => Err(format!("overtree cannot install {program}")),
+            _ => Err(format!("OverTree cannot install {program}")),
         }
     })
     .await

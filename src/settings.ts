@@ -121,7 +121,7 @@ async function accounts() {
   const overleaf = overleafOn()
     ? account("Overleaf", true, "Connected", "Reads who edited each project, and Overleaf's own versions for Compare.", signOut)
     : signedIn
-      ? account("Overleaf", null, "Sign-in saved", "Overleaf has not confirmed it since overtree started.", connect("Sign in again"), signOut)
+      ? account("Overleaf", null, "Sign-in saved", "Overleaf has not confirmed it since OverTree started.", connect("Sign in again"), signOut)
       : account("Overleaf", false, "Not connected", "Optional: shows who edited each project, and Overleaf's own versions in Compare.", connect("Connect"));
 
   const hosts = [...new Set([...saved, ...projects.map((p) => hostOf(p.url)).filter(Boolean)])].sort();
@@ -172,7 +172,7 @@ async function accounts() {
       return account(name, a.signed_in, state, about, ...(a.signed_in ? [] : [button("Copy command", act(() => navigator.clipboard.writeText(login).then(() => "Copied. Paste it into a terminal.")))]));
     }),
     ...(here.length < found.length ? [el("p", "muted", `Not installed: ${found.filter((a) => !a.path).map((a) => AGENTS[a.name][0]).join(", ")}.`)] : []),
-    el("p", "muted", "Each agent keeps its own sign-in, for every program on this computer. overtree does not see its key."),
+    el("p", "muted", "Each agent keeps its own sign-in, for every program on this computer. OverTree does not see its key."),
   ));
 }
 
@@ -203,7 +203,7 @@ async function limits() {
     }
     return row;
   };
-  box.replaceChildren(title, ...(found.length ? found.map(card) : [el("p", "muted", "No agent is installed.")]), el("p", "muted", "From the agents themselves, for the whole account: what you used outside overtree counts too."));
+  box.replaceChildren(title, ...(found.length ? found.map(card) : [el("p", "muted", "No agent is installed.")]), el("p", "muted", "From the agents themselves, for the whole account: what you used outside OverTree counts too."));
 }
 
 /** A table of what was used, one row for each of `rows`. */
@@ -228,9 +228,9 @@ async function usage() {
   const sums = el("div", "st-tables");
   sums.append(table("Period", SPANS.map(([name, n]) => [name, tally(rows, since(n), () => "").all])));
   dlg!.querySelector(".st-spent")!.replaceChildren(
-    el("h3", "", "Spent by overtree"),
+    el("h3", "", "Spent by OverTree"),
     sums,
-    el("p", "muted", "Only what you asked in overtree, counted from the first message with this version. The API price is what these tokens would cost without a subscription, by the agent's own figure; with one you do not pay it. “—”: the agent names no price, and sums leave it out. A run you stopped can be missing or too low."),
+    el("p", "muted", "Only what you asked in OverTree, counted from the first message with this version. The API price is what these tokens would cost without a subscription, by the agent's own figure; with one you do not pay it. “—”: the agent names no price, and sums leave it out. A run you stopped can be missing or too low."),
   );
 
   const span = Object.assign(el("select"), { onchange: () => ((days = Number(span.value)), paint()) });
@@ -238,7 +238,7 @@ async function usage() {
   span.append(...SPANS.map(([name, n]) => new Option(name, String(n))));
   span.value = String(days);
   const head = el("div", "row");
-  head.append(el("h3", "", "What overtree spent it on"), el("span", "sp"), span);
+  head.append(el("h3", "", "What OverTree spent it on"), el("span", "sp"), span);
   const out = el("div", "st-tables");
   dlg!.querySelector(".st-counted")!.replaceChildren(head, out);
 

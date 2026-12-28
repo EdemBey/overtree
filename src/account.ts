@@ -33,7 +33,7 @@ function olConnected(on: boolean) {
   b.classList.toggle("ok", on);
   b.title = on
     ? "Signed in to Overleaf: authors include everyone in each project's Overleaf history. Click to read it again."
-    : "Sign in to Overleaf once so overtree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)";
+    : "Sign in to Overleaf once so OverTree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)";
 }
 $("olbtn").onclick = () => (olOn ? readOverleafHistory(true) : invoke("overleaf_connect").catch(oops));
 listen("overleaf-connected", () => readOverleafHistory(true));
@@ -55,7 +55,7 @@ export async function checkUpdate(loud: boolean) {
     if (u.newer) {
       releaseUrl = u.url;
       // how this copy was installed says how to update it: Homebrew has a command, Nix updates with the flake or channel
-      $("updtext").textContent = `overtree ${u.latest} is available (this is ${u.current}).${u.how === "nix" ? " It was installed with Nix: update the overtree input of your flake, or your channel, and rebuild." : ""}`;
+      $("updtext").textContent = `OverTree ${u.latest} is available (this is ${u.current}).${u.how === "nix" ? " It was installed with Nix: update the overtree input of your flake, or your channel, and rebuild." : ""}`;
       $("updcmd").textContent = u.command;
       $("updcmd").hidden = $("updcopy").hidden = !u.command;
       $("upd").hidden = false;
@@ -64,7 +64,7 @@ export async function checkUpdate(loud: boolean) {
       if (loud && (await confirm(text, { title: "Update available", okLabel: "View release", cancelLabel: "Later" }))) invoke("open_release", { url: releaseUrl }).catch(oops);
     } else if (loud) {
       note("");
-      await message(`You have the newest version, ${u.current}.`, { title: "overtree is up to date" });
+      await message(`You have the newest version, ${u.current}.`, { title: "OverTree is up to date" });
     }
   } catch {
     note("");
@@ -87,7 +87,7 @@ try {
 export const overleafOn = () => olOn;
 export async function overleafSignOut() {
   const sure = await confirm(
-    "overtree forgets your Overleaf sign-in, including the cookies of its sign-in window. Authors and versions from Overleaf's history stop updating until you press Connect Overleaf and sign in again. Git tokens are kept.",
+    "OverTree forgets your Overleaf sign-in, including the cookies of its sign-in window. Authors and versions from Overleaf's history stop updating until you press Connect Overleaf and sign in again. Git tokens are kept.",
     { title: "Sign out of Overleaf?", kind: "warning", okLabel: "Sign out", cancelLabel: "Stay signed in" },
   ).catch(() => false);
   if (!sure) return "";

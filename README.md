@@ -2,7 +2,7 @@
   <img src="src-tauri/icons/icon.png" width="112" alt="">
 </p>
 
-<h1 align="center">overtree</h1>
+<h1 align="center">OverTree</h1>
 
 <p align="center">
   <b>Your Overleaf projects, on your desktop.</b><br>
@@ -28,7 +28,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/editor.png">
-  <img alt="overtree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note" src="site/shots/light/editor.png">
+  <img alt="OverTree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note" src="site/shots/light/editor.png">
 </picture>
 
 A desktop app (macOS, Linux, Windows) for working on Overleaf (and any git-hosted) LaTeX projects locally: edit, build and read the PDF side by side, compare versions, and sync with co-authors — without opening Overleaf.
@@ -139,7 +139,7 @@ Installers (.dmg, .deb, .rpm, .AppImage, .msi, .exe) are built by GitHub Actions
 
 Caveats:
 
-- **The builds are unsigned.** On macOS, Gatekeeper refuses the app the first time: open it once, then System Settings → Privacy & Security → Open Anyway. Or run `xattr -dr com.apple.quarantine /Applications/overtree.app` after copying it to Applications. If macOS says the app "is damaged" (v0.1.0 on Apple silicon), the `xattr` command fixes that too. On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
+- **The builds are unsigned.** On macOS, Gatekeeper refuses the app the first time: open it once, then System Settings → Privacy & Security → Open Anyway. Or run `xattr -dr com.apple.quarantine /Applications/OverTree.app` after copying it to Applications. If macOS says the app "is damaged" (v0.1.0 on Apple silicon), the `xattr` command fixes that too. On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
 - **The TeX sandbox is macOS-only.** It is built on `sandbox-exec`. On Linux and Windows, TeX runs with your user's rights (the 10-minute limit still applies), so only build projects you trust there. The Linux and Windows builds are new: they build in CI, but have not been used much yet.
 
 ## Requirements
@@ -156,7 +156,7 @@ On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` 
 
 ## Signing in
 
-overtree asks for two kinds of sign-in, each only when it is first needed.
+OverTree asks for two kinds of sign-in, each only when it is first needed.
 
 **A git token,** to clone, fetch and sync. When a server wants one, a form appears over the project list, or in the editor's toolbar when you sync: *Token for git.overleaf.com* (or the host of your git URL). *Get a token* beside it opens the page where that server makes one. Paste the token and press *Save & retry*. It is kept per host on this computer (see [Where things are kept](#where-things-are-kept)), and asked again only if the server rejects it.
 
@@ -206,4 +206,4 @@ The ⋯ menu on the home screen has *Check for updates*; the app also checks onc
 
 ## Support
 
-overtree is free and open source. If it saves you time, you can [buy me a coffee](https://revolut.me/banan). It takes a card or Apple Pay, with no sign-up.
+OverTree is free and open source. If it saves you time, you can [buy me a coffee](https://revolut.me/banan). It takes a card or Apple Pay, with no sign-up.

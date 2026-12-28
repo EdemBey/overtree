@@ -1113,7 +1113,7 @@ async fn check_update() -> Result<UpdateInfo, String> {
 #[tauri::command]
 fn open_release(url: String) -> Result<(), String> {
     if !release_url_ok(&url) {
-        return Err("only overtree's release pages can be opened from here".into());
+        return Err("only OverTree's release pages can be opened from here".into());
     }
     let url = url::Url::parse(&url).map_err(|e| e.to_string())?.to_string(); // the form that was checked, not the raw text
     open_in_browser(&url)
@@ -1395,7 +1395,7 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     let tools = Submenu::with_items(h, "&Tools", true, &[&notes, &item("plugins", "&Plugins…", Some("CmdOrCtrl+Shift+X"))?])?;
     let (what, site, info) = (env!("CARGO_PKG_DESCRIPTION"), "https://edembey.github.io/overtree/", h.package_info());
     let about = AboutMetadata {
-        name: Some(info.name.clone()),
+        name: Some("OverTree".into()),
         version: Some(info.version.to_string()),
         copyright: Some("© 2026 Edem Beytullaev. MIT License.".into()),
         comments: Some(what.into()),
@@ -1404,7 +1404,7 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
         icon: h.default_window_icon().cloned(),
         ..Default::default()
     };
-    let about = PredefinedMenuItem::about(h, Some("&About overtree"), Some(about))?;
+    let about = PredefinedMenuItem::about(h, Some("&About OverTree"), Some(about))?;
     let update = item("update", "Check for &Updates…", None)?;
     let settings = item("settings", "&Settings…", Some("CmdOrCtrl+,"))?;
     #[cfg(target_os = "macos")]

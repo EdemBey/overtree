@@ -6,7 +6,7 @@
       "version": "1.0.0",
       "api": 1,
       "description": "Ask a coding agent on your computer (Claude Code, Codex, Antigravity or OpenCode, which works with an API key of any provider) to plan or make changes in your project. It uses the agent's own sign-in and sends what it reads to that agent's provider.",
-      "author": "overtree",
+      "author": "OverTree",
       "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/assistant",
       "main": "main.js",
       "style": "style.css",
@@ -30,7 +30,7 @@
         {
           "path": "plugin.json",
           "size": 650,
-          "sha256": "424f9faa5596ee3acc6c7d0d646ad24f1dc5d5f10082873799f59bdaf82f33f9"
+          "sha256": "03f8976b1e5b54619f91a1d05a1a602e4d2bc419dc0d70c52746f669b14f7a40"
         },
         {
           "path": "style.css",
@@ -45,7 +45,7 @@
       "version": "1.0.0",
       "api": 1,
       "description": "Words per section of the open project. Click a section to go to it.",
-      "author": "overtree",
+      "author": "OverTree",
       "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/word-count",
       "main": "main.js",
       "style": "style.css",
@@ -61,7 +61,7 @@
         {
           "path": "plugin.json",
           "size": 359,
-          "sha256": "f5cf0b8dc30847c47a1dfc7d3288c634e0c0945b42bd9852da9406dffde01ae1"
+          "sha256": "55480502c0e6f5777b0905fd15b25b9af39f99d5159566cef6dd78b9a7f784bf"
         },
         {
           "path": "style.css",

@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "api": 1,
   "description": "Ask a coding agent on your computer (Claude Code, Codex, Antigravity or OpenCode, which works with an API key of any provider) to plan or make changes in your project. It uses the agent's own sign-in and sends what it reads to that agent's provider.",
-  "author": "overtree",
+  "author": "OverTree",
   "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/assistant",
   "main": "main.js",
   "style": "style.css",
