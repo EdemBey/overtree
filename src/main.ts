@@ -14,7 +14,7 @@ import { openBacklog } from "./backlog";
 import { openPlugins } from "./plugins";
 import { project } from "./editor";
 
-// macOS: Backlog and Plugins are in the menu bar's Tools menu (lib.rs), so the project's toolbar has no buttons for them
+// macOS: Backlog and Plugins are in the menu bar's Tools menu (lib.rs), so there are no buttons for them
 document.documentElement.classList.toggle("menubar", navigator.userAgent.includes("Mac OS X"));
 listen<string>("menu", ({ payload }) => {
   if (document.querySelector("dialog[open], #backlog-overlay:not([hidden])")) return; // one window at a time
