@@ -69,7 +69,10 @@
   .toc a { display: block; padding: 5px 12px; border-radius: 100px; color: var(--on-surface-variant); text-decoration: none; }
   .toc a:hover { background: var(--surface-2); color: var(--on-surface); }
   kbd { padding: 1px 6px; border-radius: 6px; background: var(--surface-3); font: 13px/1.5 system-ui, sans-serif; white-space: nowrap; }
+  .toc a[aria-current] { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .shot { margin: 24px 0; }
   .shot img { display: block; width: 100%; height: auto; border: 1px solid var(--outline-variant); border-radius: 16px; }
+  .shot figcaption { margin-top: 8px; font-size: 14px; text-align: center; color: var(--on-surface-variant); }
   :root[data-theme="dark"] .shot-light, :root:not([data-theme="dark"]) .shot-dark { display: none !important; }
   h4 { margin: 24px 0 8px; font-size: 16px; font-weight: 500; }
   td pre { margin: 8px 0; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -191,6 +194,7 @@
   </ul>
   <p>The bar at the top has <b>‹ Projects</b> (back to the list), the name of the project, the <a href="#sync">Sync</a> button with its state, <b>Compile</b> and <b>Full</b>, and <b>Compare</b>. The bar at the bottom is the status bar. It shows messages on the left, and on the right <b>Zotero</b>, <b>Auto-sync</b>, <b>Main file</b> and the TeX engine.</p>
   <p>OverTree saves a file one second after you stop typing, and when you leave the window. <b>‹ Projects</b> saves too. If a file cannot be saved, you are asked whether to leave without it.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/editor.png"><img loading="lazy" src="shots/light/editor.png" alt="A project: the files, the text, and the PDF. What is selected in the text is marked in the PDF, which also holds a highlight and a note" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/editor.png"><img loading="lazy" src="shots/dark/editor.png" alt="A project: the files, the text, and the PDF. What is selected in the text is marked in the PDF, which also holds a highlight and a note" width="2880" height="1800"></a><figcaption aria-hidden="true">A project: the files, the text, and the PDF. What is selected in the text is marked in the PDF, which also holds a highlight and a note</figcaption></figure>
 
   <h3 id="start-panes">Make room: resize and fold panes</h3>
   <ul>
@@ -223,6 +227,7 @@
 
   <h3 id="accounts-git">Git tokens</h3>
   <p>A token is a long password that one program may use instead of your own. It is made on the website of the server, and it can be taken back there at any time.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/clone.png"><img loading="lazy" src="shots/light/clone.png" alt="The form for a token, when a server asks for one" width="1720" height="1400"></a><a class="shot-dark" href="shots/dark/clone.png"><img loading="lazy" src="shots/dark/clone.png" alt="The form for a token, when a server asks for one" width="1720" height="1400"></a><figcaption aria-hidden="true">The form for a token, when a server asks for one</figcaption></figure>
   <h4>How OverTree asks</h4>
   <ul>
     <li><b>When you clone:</b> a form <b>Token for</b> and the name of the server opens under the clone line. Paste the token and press <b>Save &amp; retry</b>. The clone runs again by itself. <b>Cancel</b> closes the form. The message above it says either <i>Repository needs a token (saved locally)</i> or <i>Server rejected the saved token — paste a new one</i>.</li>
@@ -300,6 +305,7 @@
 
   <h3 id="projects-news">What is new</h3>
   <p>OverTree asks the server of every project for new commits when it starts, four projects at a time. The line over the list tells how it goes:</p>
+<figure class="shot"><a class="shot-light" href="shots/light/news.png"><img loading="lazy" src="shots/light/news.png" alt="What is new since you last looked: in one line over the list, and on each card" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/news.png"><img loading="lazy" src="shots/dark/news.png" alt="What is new since you last looked: in one line over the list, and on each card" width="2880" height="1800"></a><figcaption aria-hidden="true">What is new since you last looked: in one line over the list, and on each card</figcaption></figure>
   <ul>
     <li><i>Checking N projects for new commits…</i> while it runs.</li>
     <li><i>New since you last looked:</i> and one chip for each project that has news, with the names of the co-authors.</li>
@@ -349,6 +355,7 @@
 
   <h3 id="projects-groups">Groups</h3>
   <p>A group is a section of the list with a name you choose, such as <i>Thesis</i> or <i>Teaching</i>. A project is in one group at most.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/groups.png"><img loading="lazy" src="shots/light/groups.png" alt="The list in groups" width="1720" height="2380"></a><a class="shot-dark" href="shots/dark/groups.png"><img loading="lazy" src="shots/dark/groups.png" alt="The list in groups" width="1720" height="2380"></a><figcaption aria-hidden="true">The list in groups</figcaption></figure>
   <ol>
     <li>Press <b>New group</b>. A row opens at the top for the name. Enter makes the group; Esc, or an empty name, does not.</li>
     <li>Put projects in it: drag a card past the header of the group, or use the card's <b>Group ▾</b> menu (or right-click). The menu lists <b>No group</b>, each group with a tick on the current one, and <b>New group…</b>.</li>
@@ -361,9 +368,11 @@
     <li>Sorting works inside each group. An empty group stays, so you can drop cards on it.</li>
     <li>Groups, tags and the order are saved in <code>config.toml</code> in OverTree's settings folder, not in the projects and not on any server.</li>
   </ul>
+<figure class="shot"><img loading="lazy" src="shots/group-drag.gif" alt="A card dragged from one group to another" width="760" height="629"><figcaption aria-hidden="true">A card dragged from one group to another</figcaption></figure>
 
   <h3 id="projects-graph">The graph</h3>
   <p>The <b>Graph</b> button shows how your projects are linked by the people who wrote them. Press it again to go back to the list.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/graph.png"><img loading="lazy" src="shots/light/graph.png" alt="The graph: projects are squares, people are circles" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/graph.png"><img loading="lazy" src="shots/dark/graph.png" alt="The graph: projects are squares, people are circles" width="2880" height="1800"></a><figcaption aria-hidden="true">The graph: projects are squares, people are circles</figcaption></figure>
   <ul>
     <li><b>Squares</b> are projects. <b>Circles</b> are co-authors. A person in several projects is bigger and bold, and pulls those projects together.</li>
     <li>The person who is in more projects than anyone else is taken to be you. You are left out, and so are projects with no co-author. A line under the graph says what was left out. If two people are tied for the most, nobody is left out.</li>
@@ -374,7 +383,6 @@
     <li>Without any co-author in your projects, the graph says <i>Nothing to link yet</i>.</li>
   </ul>
 
-  <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/groups.png" alt="The project list in groups" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/groups.png" alt="The project list in groups" width="2880" height="1800"></p>
 
 <h2 id="files">Files and the viewer</h2>
 <p>The project window has three panes: the file list on the left, the editor in the middle and the PDF on the right. A fourth pane shows a <a href="#plugins">plugin</a> when you open one.</p>
@@ -399,9 +407,11 @@
 <p>Git keeps no empty folders. A new folder reaches your co-authors when there is a file in it.</p>
 <p>When you change files in another program, the list updates after a <a href="#sync">sync</a>, when an agent finishes, or when you open the project again.</p>
 <p>To search all files, press <kbd>⇧⌘F</kbd>. See <a href="#search">Search</a>.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/file-menu.png"><img loading="lazy" src="shots/light/file-menu.png" alt="The menu of a right click on a file" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/file-menu.png"><img loading="lazy" src="shots/dark/file-menu.png" alt="The menu of a right click on a file" width="2880" height="1800"></a><figcaption aria-hidden="true">The menu of a right click on a file</figcaption></figure>
 
 <h3 id="files-viewer">Pictures, PDFs and data files</h3>
 <p>Click a picture, a PDF or a data file, and the middle pane shows it instead of the editor.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/picture.png"><img loading="lazy" src="shots/light/picture.png" alt="A picture from the project, open in the middle pane" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/picture.png"><img loading="lazy" src="shots/dark/picture.png" alt="A picture from the project, open in the middle pane" width="2880" height="1800"></a><figcaption aria-hidden="true">A picture from the project, open in the middle pane</figcaption></figure>
 <table>
   <tr><th>File</th><th>What you see</th></tr>
   <tr><td><code>.png</code> <code>.jpg</code> <code>.jpeg</code> <code>.gif</code> <code>.webp</code></td><td>The picture, with its size in bytes and its width and height.</td></tr>
@@ -427,6 +437,7 @@
 <h3 id="files-panes">Panes</h3>
 <p>Each pane has a <b>−</b> button in its header. It folds the pane to a thin strip, and <b>+</b> opens it again. The keys <kbd>⌥⌘1</kbd>, <kbd>⌥⌘2</kbd> and <kbd>⌥⌘3</kbd> fold the files, the editor and the PDF. One pane always stays open, and the status bar says "One pane always stays open" if you try to fold the last one.</p>
 <p>To change the widths, see <a href="#start-panes">Make room</a>.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/folded.png"><img loading="lazy" src="shots/light/folded.png" alt="The files folded away: more room for the text and the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/folded.png"><img loading="lazy" src="shots/dark/folded.png" alt="The files folded away: more room for the text and the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">The files folded away: more room for the text and the PDF</figcaption></figure>
 
 <h2 id="build">Build and PDF</h2>
 <p>A build turns your <code>.tex</code> files into a PDF. OverTree runs TeX on your computer. It never sends your text anywhere for this. TeX must be installed: MacTeX on a Mac, MiKTeX or TeX Live on Windows, TeX Live on Linux. If it is not, the status bar says "cannot run … is TeX installed (MacTeX, TeX Live or MiKTeX)?".</p>
@@ -462,6 +473,7 @@
 </ul>
 <p>If the preamble tests the engine itself (for example with <code>\ifluatex</code>), OverTree does not ask. Your answer is remembered for the project.</p>
 <p>Nothing is built until you answer, and Compare does not open. The status says "Not built yet: choose the TeX engine over the PDF".</p>
+<figure class="shot"><a class="shot-light" href="shots/light/engine.png"><img loading="lazy" src="shots/light/engine.png" alt="This paper needs another engine: OverTree says so and offers to switch" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/engine.png"><img loading="lazy" src="shots/dark/engine.png" alt="This paper needs another engine: OverTree says so and offers to switch" width="2880" height="1800"></a><figcaption aria-hidden="true">This paper needs another engine: OverTree says so and offers to switch</figcaption></figure>
 
 <h3 id="build-main">The main file</h3>
 <p>The main file is the one TeX starts from. A <b>★</b> marks it in the file list. Change it with the <b>Main file</b> menu in the status bar. The menu lists the <code>.tex</code> files. The status says "&lt;file&gt; is now the main file".</p>
@@ -469,6 +481,7 @@
 
 <h3 id="build-part">This file only</h3>
 <p>In a long paper you can build one file alone. There are two ways:</p>
+<figure class="shot"><a class="shot-light" href="shots/light/one-file.png"><img loading="lazy" src="shots/light/one-file.png" alt="One section of the paper, built and shown alone" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/one-file.png"><img loading="lazy" src="shots/dark/one-file.png" alt="One section of the paper, built and shown alone" width="2880" height="1800"></a><figcaption aria-hidden="true">One section of the paper, built and shown alone</figcaption></figure>
 <ul>
   <li>Open a <code>.tex</code> file that is not the main file, and press <b>This file only</b> in the switch beside <b>Compile</b>.</li>
   <li>Right-click a <code>.tex</code> file in the file list and choose <b>Show only this file in the PDF</b>.</li>
@@ -485,6 +498,7 @@
 
 <h3 id="build-errors">Errors</h3>
 <p>When a build fails, a panel lists the errors as <code>file:line message</code>. Click one to open the line in the editor. If TeX failed but gave no error OverTree could read, the panel shows the last 30 lines of the TeX output.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/errors.png"><img loading="lazy" src="shots/light/errors.png" alt="Two mistakes in one file, with their lines" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/errors.png"><img loading="lazy" src="shots/dark/errors.png" alt="Two mistakes in one file, with their lines" width="2880" height="1800"></a><figcaption aria-hidden="true">Two mistakes in one file, with their lines</figcaption></figure>
 <p>The status "N errors" means the PDF may still be there, from the last good build, or a partial one. Read the first error first: later ones often come from it.</p>
 
 <h3 id="build-pdf">The PDF pane</h3>
@@ -503,6 +517,7 @@
 
 <h3 id="editor-complete">Completion</h3>
 <p>Type a backslash and a list of commands opens (a few hundred). The common ones come first. Commands that you defined in the project are marked "in this project". Press <kbd>↵</kbd> to take one. Some commands fill in a shape with fields. <kbd>Tab</kbd> moves to the next field.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/complete.png"><img loading="lazy" src="shots/light/complete.png" alt="The papers of the .bib file, offered inside \citep{}" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/complete.png"><img loading="lazy" src="shots/dark/complete.png" alt="The papers of the .bib file, offered inside \citep{}" width="2880" height="1800"></a><figcaption aria-hidden="true">The papers of the .bib file, offered inside \citep{}</figcaption></figure>
 <p>Inside the braces of some commands, OverTree offers what fits there:</p>
 <table>
   <tr><th>After</th><th>The list</th></tr>
@@ -556,6 +571,7 @@
   <li><b>With a key.</b> Put the cursor in a line and press <kbd>⌥⌘J</kbd>, or use the <b>Show in PDF</b> button or the right-click menu. The PDF scrolls to the place and flashes it for one and a half seconds.</li>
 </ul>
 <p>Two messages can appear. "Compile first: there is no PDF to find the line in" means you have not built yet. "Line N of &lt;file&gt; prints nothing in the PDF" means the line has no text that shows, for example a comment.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/selection.png"><img loading="lazy" src="shots/light/selection.png" alt="A sentence selected in the text, and marked in the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/selection.png"><img loading="lazy" src="shots/dark/selection.png" alt="A sentence selected in the text, and marked in the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">A sentence selected in the text, and marked in the PDF</figcaption></figure>
 
 <h3 id="jump-back">From the PDF to the source</h3>
 <ul>
@@ -565,7 +581,6 @@
 <p>Some parts of a page are made by TeX and not by you, for example a page number or a number in a list. For those you get "No source line for this spot: TeX made this part itself".</p>
 <p>TeX is not exact about where a word came from, so OverTree asks several times along the line and takes the answer that comes most. If the word is not in that line, it searches your files for the words around it. A footnote mark that sticks to a word (like "simulator2") is ignored.</p>
 
-<p class="shot"><img loading="lazy" class="shot-light" src="shots/light/selection.png" alt="A sentence selected in the source and marked in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/selection.png" alt="A sentence selected in the source and marked in the PDF" width="2880" height="1800"></p>
 
 <h2 id="notes">Highlights and notes</h2>
 <p>You can mark text in the PDF with a yellow highlight, and write notes on it. This is for you while you read and revise. Highlights and notes are saved only on this computer, in the file <code>.overtree/notes.json</code> in the project. They are never committed and never synced, so your co-authors do not see them. For notes that you want them to see, use a <a href="#editor-comment">comment in the source</a>.</p>
@@ -577,6 +592,7 @@
   <li>Press <b>Note</b> to write a note on it. For a note on a place without text, hold <kbd>⌥</kbd> and double-click it.</li>
 </ol>
 <p>The right-click menu on the PDF has <b>Show in source</b> (<kbd>⌥⌘J</kbd>), <b>Highlight</b> (<kbd>⇧⌘H</kbd>, grey without a selection), <b>Note</b> and <b>Copy</b>. Hold <kbd>⇧</kbd> for the system menu.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/pdf-menu.png"><img loading="lazy" src="shots/light/pdf-menu.png" alt="The small bar on a selection in the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/pdf-menu.png"><img loading="lazy" src="shots/dark/pdf-menu.png" alt="The small bar on a selection in the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">The small bar on a selection in the PDF</figcaption></figure>
 
 <h3 id="notes-edit">Change or remove one</h3>
 <p>Click a highlight to open a small box with the quoted text and the buttons <b>Add note</b>, <b>Remove</b> and <b>Done</b>. A note shows as a pin in the PDF. Click the pin to open the box with the text field "Your note (only on this computer)" and the buttons <b>To source</b>, <b>Delete</b> and <b>Done</b>.</p>
@@ -587,6 +603,7 @@
 
 <h3 id="notes-list">The list</h3>
 <p>The <b>Highlights</b> button over the PDF opens a list. A number on the button counts the entries. The list has a filter with three choices: <b>Highlights and notes</b>, <b>Highlights only</b> and <b>Notes only</b>.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/highlights.png"><img loading="lazy" src="shots/light/highlights.png" alt="The list of highlights and notes over the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/highlights.png"><img loading="lazy" src="shots/dark/highlights.png" alt="The list of highlights and notes over the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">The list of highlights and notes over the PDF</figcaption></figure>
 <ul>
   <li>Each row says "Highlight", the page and the date, and shows the note under it.</li>
   <li>Click a row to scroll to it. It flashes.</li>
@@ -599,12 +616,12 @@
 <p>Text moves when you edit. After each build, OverTree finds your highlights again by their words. If the text is gone, the mark stays where it was. A note follows the number of its source line: if you add or delete lines above it, it can end up beside other text. Notes you make on a "This file only" view belong to that file.</p>
 <p class="note">If <code>notes.json</code> is damaged, the list says "notes.json is broken: …" and new notes are not saved ("notes.json could not be read, so new notes are not saved"). Fix or delete the file, then reopen the project.</p>
 
-<p class="shot"><img loading="lazy" class="shot-light" src="shots/light/highlights.png" alt="The list of highlights and notes over the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/highlights.png" alt="The list of highlights and notes over the PDF" width="2880" height="1800"></p>
 
 <h2 id="search">Search</h2>
 
 <h3 id="search-project">Search in all files</h3>
 <p>Press <kbd>⇧⌘F</kbd>, or press the <b>Search</b> button above the file list. Type, and the results appear after a short pause (0.2 seconds). OverTree saves your open file first, so the results are up to date.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/search.png"><img loading="lazy" src="shots/light/search.png" alt="Search in all files of a project" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/search.png"><img loading="lazy" src="shots/dark/search.png" alt="Search in all files of a project" width="2880" height="1800"></a><figcaption aria-hidden="true">Search in all files of a project</figcaption></figure>
 <ul>
   <li>It looks for the exact letters you type. Capitals do not matter.</li>
   <li>Each result shows the file and line, and the text with your match marked.</li>
@@ -616,6 +633,7 @@
 
 <h3 id="search-pdf">Search in the PDF</h3>
 <p>Click in the PDF and press <kbd>⌘F</kbd>. A bar "Find in PDF" opens. Pointing at the PDF is enough when the cursor is not in the editor.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/find-pdf.png"><img loading="lazy" src="shots/light/find-pdf.png" alt="Every match in the PDF is marked, the current one in orange" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/find-pdf.png"><img loading="lazy" src="shots/dark/find-pdf.png" alt="Every match in the PDF is marked, the current one in orange" width="2880" height="1800"></a><figcaption aria-hidden="true">Every match in the PDF is marked, the current one in orange</figcaption></figure>
 <ul>
   <li><kbd>↵</kbd> goes to the next match (button "Next match (↵)"). <kbd>⇧↵</kbd> goes to the one before (button "Previous match (⇧↵)").</li>
   <li><kbd>Esc</kbd> or the <b>×</b> button closes the bar.</li>
@@ -626,7 +644,6 @@
 <p>This search also works in the old and new PDF of <a href="#compare">Compare</a>. If there is no PDF yet, the status says "There is no PDF here to search yet".</p>
 <p>With the cursor in the editor, <kbd>⌘F</kbd> is the editor's own search, for the open file.</p>
 
-<p class="shot"><img loading="lazy" class="shot-light" src="shots/light/search.png" alt="Search in all files of a project" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/search.png" alt="Search in all files of a project" width="2880" height="1800"></p>
 
 <h2 id="data">Tables and plots from data files</h2>
 <p>If your results are in a CSV file, you do not have to type them again. OverTree gives you four commands. They read the file when TeX runs, and draw a table or a plot, so the paper always shows the file as it is now. Change a number in the file, build again, and the figure changes.</p>
@@ -697,6 +714,8 @@ When you type <code>\ref{</code> the label is in the list.</li>
 </ol>
 <p>You can also type the command yourself. The completion list helps with the options, the file names and the column names.</p>
 <p class="note">A file name with one of <code>% # $ &amp; ^ ~ \ { } "</code> cannot be used in TeX. The form says so and asks you to rename the file. In the inserted command the path starts at the folder of the main file, also when your <code>.tex</code> file is in a sub-folder.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/data.png"><img loading="lazy" src="shots/light/data.png" alt="A data file: its table, and over it the form with a preview of the command" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/data.png"><img loading="lazy" src="shots/dark/data.png" alt="A data file: its table, and over it the form with a preview of the command" width="2880" height="1800"></a><figcaption aria-hidden="true">A data file: its table, and over it the form with a preview of the command</figcaption></figure>
+<figure class="shot"><a class="shot-light" href="shots/light/plot.png"><img loading="lazy" src="shots/light/plot.png" alt="The plot it wrote, in the text and in the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/plot.png"><img loading="lazy" src="shots/dark/plot.png" alt="The plot it wrote, in the text and in the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">The plot it wrote, in the text and in the PDF</figcaption></figure>
 
 <h3 id="data-types">Types of plot</h3>
 <table>
@@ -861,6 +880,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
     <li>It builds the PDF again, so you see what came in.</li>
   </ol>
   <p>The status line says what was done, for example <i>Committed “Results” · got 2 commits from the server · pushed</i>, or <i>Up to date with the server</i>. Whatever you type while OverTree waits for the server is included in the commit before the merge. If a file is saved at the very moment of the merge, the sync stops with <i>a file was saved while syncing: Sync again</i> and nothing is lost.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/sync.png"><img loading="lazy" src="shots/light/sync.png" alt="After a sync: committed, got 2 commits from the server, pushed. The PDF already shows the changes of the co-authors" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/sync.png"><img loading="lazy" src="shots/dark/sync.png" alt="After a sync: committed, got 2 commits from the server, pushed. The PDF already shows the changes of the co-authors" width="2880" height="1800"></a><figcaption aria-hidden="true">After a sync: committed, got 2 commits from the server, pushed. The PDF already shows the changes of the co-authors</figcaption></figure>
 
   <h3 id="sync-state">The state beside the button</h3>
   <p>Beside <b>Sync</b> is a small button with the state of the project, for example <b>main · ↑1 ↓2 · 3 changed</b>.</p>
@@ -878,6 +898,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <h3 id="sync-message">The commit message</h3>
   <p>You do not have to write one. Sync writes it from the changes: the subject names the sections you edited, in the order of the paper, then the files added, removed or renamed. Under it is one line for each file, with the words added and removed, for example <code>main.tex: Results (+12 −3 words)</code>. When it cannot tell what changed, it says <i>Update</i>.</p>
   <p>To read or change the message first, click the state beside the button while it says <i>changed</i>. A field opens with the message. Type your own subject, then press Enter or <b>Sync</b>. Esc or <b>Cancel</b> goes back. An empty field means the written message.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/commit.png"><img loading="lazy" src="shots/light/commit.png" alt="The message OverTree wrote from the changes, open for editing" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/commit.png"><img loading="lazy" src="shots/dark/commit.png" alt="The message OverTree wrote from the changes, open for editing" width="2880" height="1800"></a><figcaption aria-hidden="true">The message OverTree wrote from the changes, open for editing</figcaption></figure>
 
   <h3 id="sync-conflict">When you and a co-author changed the same text</h3>
   <p>Two kinds of changes are merged by themselves:</p>
@@ -902,6 +923,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <p>Some conflicts have no text to edit: a picture both of you changed, or a file one of you deleted and the other changed. The status line names them, and the next Sync keeps what is on your disk now. When one of you deleted a file and the other edited it, the edited file stays.</p>
   <p><b>To give up,</b> click <b>unfinished merge</b> and choose <b>Undo merge</b>. Your files go back to how they were before the sync. The changes of your co-authors stay on the server for the next sync. If you changed a file again after it was settled, the undo can refuse; it says which file.</p>
   <p>You cannot restore a version while a merge is open. The AI assistant is not stopped by an open merge: finish or undo the merge before you let it edit.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/conflict.png"><img loading="lazy" src="shots/light/conflict.png" alt="A conflict in the editor, with the three buttons above it" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/conflict.png"><img loading="lazy" src="shots/dark/conflict.png" alt="A conflict in the editor, with the three buttons above it" width="2880" height="1800"></a><figcaption aria-hidden="true">A conflict in the editor, with the three buttons above it</figcaption></figure>
 
   <h3 id="sync-auto">Auto-sync</h3>
   <p>Auto-sync presses Sync for you. It is <b>off</b> at first. Switch it on with <b>Auto-sync</b> in the status bar. It is on or off for each project, and OverTree remembers it. A badge <b>auto</b> beside the Sync button shows that it is on.</p>
@@ -942,7 +964,6 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   </table>
   <p>A file that Sync or a co-author deleted while it is open is closed in the editor, so that a key press cannot bring it back. The main file opens instead, and the status line says what happened.</p>
 
-  <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/conflict.png" alt="A conflict in the editor with Keep mine, Keep theirs and Keep both above it" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/conflict.png" alt="A conflict in the editor with Keep mine, Keep theirs and Keep both above it" width="2880" height="1800"></p>
 
   <h2 id="compare">Compare and restore</h2>
   <p>Compare shows what changed between two versions of the paper: word by word in the text, and as marks in the PDF. Use it to read what a co-author did, to check your own edits, or to find an old text.</p>
@@ -955,6 +976,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   </ol>
   <p>You need at least two versions. A project with one commit, and nothing changed since, says <i>Need at least two versions to compare</i>.</p>
   <p>Another way in: click the <b>N new</b> chip of a project on the list. See <a href="#projects-news">What is new</a>.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/compare-fetch.png"><img loading="lazy" src="shots/light/compare-fetch.png" alt="What co-authors changed: word by word on the left, marked in the new PDF on the right" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/compare-fetch.png"><img loading="lazy" src="shots/dark/compare-fetch.png" alt="What co-authors changed: word by word on the left, marked in the new PDF on the right" width="2880" height="1800"></a><figcaption aria-hidden="true">What co-authors changed: word by word on the left, marked in the new PDF on the right</figcaption></figure>
 
   <h3 id="compare-versions">The versions</h3>
   <p>Each menu lists, newest first, with a date, an author and a short name:</p>
@@ -988,6 +1010,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
     <li>Past 80 words in one change, the PDF gets the bar and no tint. A very large rewrite can be shown as all new text.</li>
   </ul>
   <p><b>Compare</b> in the bar (<kbd>⌘↵</kbd>) compares again. This is useful after you changed a file. While a build runs, a new choice waits for it to end.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/compare.png"><img loading="lazy" src="shots/light/compare.png" alt="The old PDF beside the new one" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/compare.png"><img loading="lazy" src="shots/dark/compare.png" alt="The old PDF beside the new one" width="2880" height="1800"></a><figcaption aria-hidden="true">The old PDF beside the new one</figcaption></figure>
 
   <h3 id="compare-restore">Restore an old version</h3>
   <p>To bring back text you lost, choose the old version in <b>Old</b> and use one of two buttons:</p>
@@ -1007,7 +1030,6 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
     <li>It does not run while a sync, an unfinished merge or an AI agent is at work. A new file that looks like a key stops it before anything changes, as it stops Sync.</li>
   </ul>
 
-  <p class="shot"><img loading="lazy" class="shot-light" src="shots/light/compare-fetch.png" alt="Changes of co-authors listed word by word and marked in the new PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/compare-fetch.png" alt="Changes of co-authors listed word by word and marked in the new PDF" width="2880" height="1800"></p>
 
 <h2 id="zotero">Zotero</h2>
 <p>Zotero is a program to collect papers you read. OverTree can read your Zotero library, put the papers in a <code>.bib</code> file, and cite them from the editor. You can also add and edit sources in Zotero from OverTree. You need a Zotero account and a key from zotero.org. OverTree reads Zotero on the internet, so Zotero need not be open.</p>
@@ -1048,6 +1070,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 
 <h3 id="zotero-find">Find, cite or add a source</h3>
 <p>Open the panel from the menu. The box says "Title, author, year; or a DOI or arXiv link to add".</p>
+<figure class="shot"><a class="shot-light" href="shots/light/zotero.png"><img loading="lazy" src="shots/light/zotero.png" alt="Sources of the linked collection, and what the rest of the library has" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/zotero.png"><img loading="lazy" src="shots/dark/zotero.png" alt="Sources of the linked collection, and what the rest of the library has" width="2880" height="1800"></a><figcaption aria-hidden="true">Sources of the linked collection, and what the rest of the library has</figcaption></figure>
 <ul>
   <li><b>Search.</b> Type words. A paper is shown when it has all your words in its key, title, date, DOI or authors. At most 100 rows are shown, then "N more: type to narrow them down".</li>
   <li><b>Cite.</b> Click a row, or press <kbd>↵</kbd> for the first row. OverTree writes <code>\cite{key}</code> at the cursor. If the cursor is inside a <code>\cite{…}</code>, it adds <code>, key</code>. A <code>.tex</code> file must be open, or you see "Open the .tex file to cite in, and put the cursor there".</li>
@@ -1070,6 +1093,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 
 <h2 id="assistant">AI assistant</h2>
 <p>The assistant is a plugin. It is a chat pane where you ask a coding agent that runs on your computer to read your paper, make a plan, or change the text. OverTree does not include an agent. You use one you have already installed and signed in to. To install and turn on plugins, see <a href="#plugins">Plugins</a>. The plugin is called <b>AI assistant</b>.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/assistant.png"><img loading="lazy" src="shots/light/assistant.png" alt="The assistant has edited two files. Its edits are marked in the PDF with green bars" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/assistant.png"><img loading="lazy" src="shots/dark/assistant.png" alt="The assistant has edited two files. Its edits are marked in the PDF with green bars" width="2880" height="1800"></a><figcaption aria-hidden="true">The assistant has edited two files. Its edits are marked in the PDF with green bars</figcaption></figure>
 <p class="note">An agent sends what it reads to its own company (its provider). Do not use it on a paper that must stay private if you do not trust that provider. See <a href="#safety">Safety</a> for what OverTree itself never does.</p>
 
 <h3 id="assistant-agents">The agents</h3>
@@ -1106,6 +1130,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 </table>
 <p>Only <code>/polish</code> changes your files. The others write an answer. In a project with no notes, the pane shows two buttons: <b>Analyze this project</b> and <b>Tell it your goals</b>.</p>
 <p>In a list of picks (files or tasks) use <kbd>↑</kbd> and <kbd>↓</kbd>, and <kbd>Tab</kbd> or <kbd>↵</kbd> to take one. In an answer, file names, <code>file:line</code> and pictures can be clicked. A web link asks "Open the link?" before it opens.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/assistant-skills.png"><img loading="lazy" src="shots/light/assistant-skills.png" alt="The ready-made tasks, after a / in the message" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/assistant-skills.png"><img loading="lazy" src="shots/dark/assistant-skills.png" alt="The ready-made tasks, after a / in the message" width="2880" height="1800"></a><figcaption aria-hidden="true">The ready-made tasks, after a / in the message</figcaption></figure>
 
 <h3 id="assistant-options">Agent, model and level</h3>
 <p>The options button shows the agent, the model and the level. It opens these choices:</p>
@@ -1123,6 +1148,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <li>After the agent changed files, <b>Review changes</b> opens <a href="#compare">Compare</a>: everything that is not committed yet, against your last commit. Your own edits since that commit are in it too.</li>
   <li>If the agent updated your <a href="#backlog">project notes</a>, you see "Project notes updated (Tools &gt; Project notes)".</li>
 </ul>
+<figure class="shot"><a class="shot-light" href="shots/light/assistant-plan.png"><img loading="lazy" src="shots/light/assistant-plan.png" alt="The answer in Plan mode: what it would do, and a question before it starts" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/assistant-plan.png"><img loading="lazy" src="shots/dark/assistant-plan.png" alt="The answer in Plan mode: what it would do, and a question before it starts" width="2880" height="1800"></a><figcaption aria-hidden="true">The answer in Plan mode: what it would do, and a question before it starts</figcaption></figure>
 
 <h3 id="assistant-marks">What the agent changed</h3>
 <p>Before the agent starts, OverTree saves a copy of your <code>.tex</code> and <code>.bib</code> files in git (a commit named "Before the agent"). Then it marks in the PDF what the agent changed, with green bars. A bar says "Agent's edits N" (or "n / N" when you walk through them). Use <kbd>↑</kbd> and <kbd>↓</kbd> in the bar to go from one to the next. The <b>×</b> button ("Hide the marks") hides them. The edits stay.</p>
@@ -1153,6 +1179,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 <p>Choose <b>Tools</b>, then <b>Project notes</b>, or press <kbd>⇧⌘B</kbd>. The menu item is grey until a project is open. Press <kbd>Esc</kbd> or the <b>×</b> button to close.</p>
 <p>A new project has no notes. The window says "No notes for this project yet". Press <b>Start the notes</b> to make the file with all the sections.</p>
 <p>The window has two tabs, <b>Now</b> and <b>History</b>, and a filter box ("Filter notes…" or "Filter history…").</p>
+<figure class="shot"><a class="shot-light" href="shots/light/notes.png"><img loading="lazy" src="shots/light/notes.png" alt="The project notes" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/notes.png"><img loading="lazy" src="shots/dark/notes.png" alt="The project notes" width="2880" height="1800"></a><figcaption aria-hidden="true">The project notes</figcaption></figure>
 
 <h3 id="backlog-sections">The sections</h3>
 <table>
@@ -1194,6 +1221,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 
 <h3 id="plugins-manage">Install and manage</h3>
 <p>Choose <b>Tools</b>, then <b>Plugins…</b> (or press <kbd>⇧⌘X</kbd>). The window has two lists: <b>Installed</b> and <b>Available</b>. The list is read from OverTree's page on GitHub. The header buttons are:</p>
+<figure class="shot"><a class="shot-light" href="shots/light/plugins.png"><img loading="lazy" src="shots/light/plugins.png" alt="The Plugins window" width="2000" height="1600"></a><a class="shot-dark" href="shots/dark/plugins.png"><img loading="lazy" src="shots/dark/plugins.png" alt="The Plugins window" width="2000" height="1600"></a><figcaption aria-hidden="true">The Plugins window</figcaption></figure>
 <table>
   <tr><th>Button</th><th>What it does</th></tr>
   <tr><td><b>Update all (N)</b></td><td>Updates every plugin that has a new version. Shown only when there is one. A plugin that now asks for more permissions is skipped: press <b>Update</b> on it.</td></tr>
@@ -1240,6 +1268,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <li>Click a row to open the file at that line. <b>Count again</b> counts again. It also counts again by itself when the project or the main file changes.</li>
 </ul>
 <p class="note">This is a rough count made by reading the source. A journal's own counter can give another number.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/word-count.png"><img loading="lazy" src="shots/light/word-count.png" alt="The words of each section, beside the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/word-count.png"><img loading="lazy" src="shots/dark/word-count.png" alt="The words of each section, beside the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">The words of each section, beside the PDF</figcaption></figure>
 
   <h2 id="settings">Settings</h2>
   <p>Settings is one window for every sign-in, for the AI agents on your computer, and for what the assistant has used. Open it with <kbd>⌘,</kbd> (<kbd>Ctrl+,</kbd>), with the <b>⋯</b> button on the project list, or from the menu (see <a href="#start-menu">The menu</a>). It has two tabs. <b>Close</b>, a click outside it, or Esc closes it.</p>
@@ -1254,6 +1283,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
     <tr><td><b>AI agents</b></td><td>Claude Code, Codex, Antigravity and OpenCode, when they are installed: <i>Signed in</i>, <i>Not signed in</i> or <i>Installed</i> (it does not say). For an agent that is not signed in, the row gives the command to run in a terminal and a <b>Copy command</b> button. Agents that are not installed are listed in one line. Each agent keeps its own sign-in, and OverTree does not see its key.</td></tr>
   </table>
   <p>After each action the window says what happened in a line under its title, and looks at everything again. A token you pasted is kept when an action fails, so you can try again.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/settings.png"><img loading="lazy" src="shots/light/settings.png" alt="The accounts and tokens in Settings" width="2000" height="1800"></a><a class="shot-dark" href="shots/dark/settings.png"><img loading="lazy" src="shots/dark/settings.png" alt="The accounts and tokens in Settings" width="2000" height="1800"></a><figcaption aria-hidden="true">The accounts and tokens in Settings</figcaption></figure>
 
   <h3 id="settings-usage">AI usage</h3>
   <p>The second tab is about the <a href="#assistant">AI assistant</a>.</p>
@@ -1262,6 +1292,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
     <li><b>Plan limits.</b> For each agent that can say it, how much of its plan is used (a bar and a percent, marked as full from 90 percent) and when it resets. This comes from the agents, for the whole account, so what you used outside OverTree counts too. It is asked for each time you open the tab.</li>
     <li><b>What OverTree spent it on.</b> The same numbers by model, by task and by project, for 1 day, 7 days, 30 days or a year, as you choose in the menu. <i>Nothing in these days</i> when it is empty.</li>
   </ul>
+<figure class="shot"><a class="shot-light" href="shots/light/usage.png"><img loading="lazy" src="shots/light/usage.png" alt="How much of each plan is used, and by what" width="2000" height="1800"></a><a class="shot-dark" href="shots/dark/usage.png"><img loading="lazy" src="shots/dark/usage.png" alt="How much of each plan is used, and by what" width="2000" height="1800"></a><figcaption aria-hidden="true">How much of each plan is used, and by what</figcaption></figure>
 
   <h3 id="settings-updates">Updates</h3>
   <p>When it starts, at most once a day, OverTree asks GitHub whether there is a newer version. The question is one web request for the latest release, with no personal data in it. It uses the <code>curl</code> program, which every supported system has or needs (see <a href="#install">Install</a>). Nothing is installed by itself.</p>
@@ -1456,6 +1487,25 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
     // back to the system's own theme: forget the choice, so the page follows the system again
     saved.set(t === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') ? null : t);
   };
+</script>
+<script>
+  {
+    const links = [...document.querySelectorAll('.toc a')], heads = links.map(a => document.getElementById(a.hash.slice(1)));
+    let lit;
+    const light = () => {
+      // the last heading above the upper third of the window; at the very end, the last one
+      const end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+      const now = end ? links.at(-1) : links[Math.max(0, heads.findLastIndex(h => h.getBoundingClientRect().top < innerHeight / 3))];
+      if (now === lit) return;
+      lit?.removeAttribute('aria-current');
+      (lit = now).setAttribute('aria-current', 'true');
+      const toc = now.parentElement; // scrolls by itself when the window is low: keep the lit line in view, without moving the page
+      if (toc.scrollHeight > toc.clientHeight) toc.scrollTop = now.offsetTop - toc.clientHeight / 2;
+    };
+    addEventListener('scroll', light, { passive: true });
+    addEventListener('resize', light);
+    light();
+  }
 </script>
 </body>
 </html>

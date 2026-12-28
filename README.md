@@ -22,6 +22,7 @@
   <a href="https://edembey.github.io/overtree/">Website</a> ·
   <a href="#download--build">Install</a> ·
   <a href="#features">Features</a> ·
+  <a href="#ai-assistant">AI assistant</a> ·
   <a href="https://edembey.github.io/overtree/docs.html">Documentation</a> ·
   <a href="https://github.com/EdemBey/overtree/releases">Releases</a> ·
   <a href="#support">Support</a>
@@ -43,7 +44,11 @@ Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`)
 - **Compares any two versions** word by word, and restores a whole version or a single file.
 - **Syncs with co-authors in one button.** Edits to different words of one paragraph merge by themselves.
 - **Keeps the `.bib` up to date from Zotero,** and finds, cites, adds and edits sources without leaving the editor.
+- **Has an AI assistant** that answers questions about your paper or edits it, with your own Claude Code, Codex, Antigravity or OpenCode, and marks its edits in the PDF.
+- **Draws tables and plots from CSV files** each time the paper is built.
+- **Keeps notes for each project:** goals, to-dos and decisions, for you and for the assistant.
 - **Highlights and notes on the PDF,** and search across the project and in the PDF.
+- **Takes plugins,** each shut off from the app.
 - **Runs TeX in a sandbox** on macOS.
 
 ## Features
@@ -54,17 +59,26 @@ Clone from an Overleaf link (`overleaf.com/project/<id>`) or any git URL. Projec
 
 **What is new, and from whom.** The line over the list and the chip on a card name the co-authors whose commits you haven't seen.
 
-![The project list in the light theme: "New since you last looked" and an "N new" chip on each card](docs/screenshots/news.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/news.png">
+  <img alt="The project list: &quot;New since you last looked&quot; and an &quot;N new&quot; chip on each card" src="site/shots/light/news.png">
+</picture>
 
 **Groups.** Sort projects into your own groups; fold a group, or drag a card past a header to move it.
 
-![The project list in groups: Thesis, Papers, Grants, Teaching](docs/screenshots/groups.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/groups.png">
+  <img alt="The project list in groups: Thesis, Papers, Grants, Teaching" src="site/shots/light/groups.png">
+</picture>
 
-![A card dragged from the Papers group into Grants](docs/screenshots/group-drag.gif)
+![A card dragged from the Papers group into Grants](site/shots/group-drag.gif)
 
 **Graph.** Projects (squares) and their co-authors (circles): a shared person pulls projects together.
 
-![The co-author graph](docs/screenshots/graph.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/graph.png">
+  <img alt="The co-author graph" src="site/shots/light/graph.png">
+</picture>
 
 ### Editor and PDF
 
@@ -72,23 +86,138 @@ Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵, Ct
 
 **Source and PDF follow each other.** Text selected in the source is marked in the PDF; double-click a word in the PDF to land on it in the source.
 
-![A sentence selected in the source and marked in the PDF](docs/screenshots/selection.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/selection.png">
+  <img alt="A sentence selected in the source and marked in the PDF" src="site/shots/light/selection.png">
+</picture>
 
 **Search** all files with ⇧⌘F (Ctrl+Shift+F), and the PDF with ⌘F (Ctrl+F).
 
-![Project search results above the editor](docs/screenshots/search.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/search.png">
+  <img alt="Project search results above the editor" src="site/shots/light/search.png">
+</picture>
 
-![Find in the PDF: every match marked, the current one in orange](docs/screenshots/find-pdf.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/find-pdf.png">
+  <img alt="Find in the PDF: every match marked, the current one in orange" src="site/shots/light/find-pdf.png">
+</picture>
 
-**Light theme,** with the Files pane folded away. Each pane folds.
+**Completion.** Commands, environments, labels, files, packages, and the papers of your `.bib` inside `\citep{}`.
 
-![The editor and PDF in the light theme, the Files pane folded](docs/screenshots/light.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/complete.png">
+  <img alt="A list of papers from the .bib file, open inside a citep command" src="site/shots/light/complete.png">
+</picture>
+
+**Errors** are listed with their file and line; a click opens the place.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/errors.png">
+  <img alt="The list of errors under the editor, each with its file and line" src="site/shots/light/errors.png">
+</picture>
+
+**One file of a long document** can be built and shown alone: *This file only*, beside Compile.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/one-file.png">
+  <img alt="The Results section built and shown alone" src="site/shots/light/one-file.png">
+</picture>
+
+**The right engine.** When a paper needs another one, OverTree says so and offers to switch.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/engine.png">
+  <img alt="A bar that says which engine the document needs, with a button to switch" src="site/shots/light/engine.png">
+</picture>
+
+**Every file is in the list.** Create, rename and delete files and folders there, with a right click or by keys. Pictures, PDFs and data files open in the app.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/file-menu.png">
+  <img alt="The menu of a right click on a file" src="site/shots/light/file-menu.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/picture.png">
+  <img alt="A picture of the project open in the middle pane" src="site/shots/light/picture.png">
+</picture>
+
+**More room.** Each pane folds. The app has a light and a dark theme, and follows the system.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/folded.png">
+  <img alt="The editor and the PDF, with the Files pane folded" src="site/shots/light/folded.png">
+</picture>
+
+### AI assistant
+
+Ask an AI agent about your paper, or let it edit. It is a [plugin](#plugins) that runs the agent you already have on your computer, with your own account: Claude Code, Codex, Antigravity, or OpenCode with an API key of any provider. An agent sends what it reads to its provider.
+
+- **Build** changes your files. Each edit of the text is marked in the PDF, *Review changes* shows them word by word, and auto-sync waits until you press Sync yourself.
+- **Plan** reads and answers, without touching the paper.
+- **It is told never to invent** a source, a number or a result, and to leave placeholders alone.
+- **It gets no shell:** Claude Code, Antigravity and OpenCode cannot run commands. Codex can, inside its own sandbox without network.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/assistant.png">
+  <img alt="The assistant beside the PDF: it has edited two files, and its edits are marked in the PDF in green" src="site/shots/light/assistant.png">
+</picture>
+
+In Plan it says what it would do. *Carry out the plan* starts the work.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/assistant-plan.png">
+  <img alt="An answer in Plan mode: three steps, a small table, a question, and the button Carry out the plan" src="site/shots/light/assistant-plan.png">
+</picture>
+
+`/` offers ready-made tasks for a paper, such as a strict review, a check before submission, or claims that need a source. `@` points it at a file.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/assistant-skills.png">
+  <img alt="The ready-made tasks that a slash offers in the message box" src="site/shots/light/assistant-skills.png">
+</picture>
+
+### Project notes
+
+One page for each project: goals, what is true now, to-dos, decisions and dropped ideas. The assistant reads it before it works and keeps it up to date. The page stays on your computer, out of git.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/notes.png">
+  <img alt="The project notes: goals, state now, to do, decisions, dropped and outdated" src="site/shots/light/notes.png">
+</picture>
+
+### Tables and plots from data files
+
+Click a CSV file to see its table, and fill in the form over it. OverTree writes the command for you: `\datatable{runs.csv}`, `\plot{runs.csv}`, or `\datastat` for a number in the text.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/data.png">
+  <img alt="A CSV file as a table, with the form over it and the command it will insert" src="site/shots/light/data.png">
+</picture>
+
+The file is read each time the paper is built, so a new number in it changes the figure.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/plot.png">
+  <img alt="The inserted plot command in the source, and the plot in the PDF" src="site/shots/light/plot.png">
+</picture>
 
 ### Highlights and notes
 
-Select text in the PDF to highlight it or leave a note; the Highlights menu lists them all.
+Select text in the PDF to highlight it or leave a note.
 
-![The Highlights menu open over the PDF, listing highlights with their notes, and a note of its own](docs/screenshots/highlights.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/pdf-menu.png">
+  <img alt="A selection in the PDF with the buttons Highlight, Show in source and Note" src="site/shots/light/pdf-menu.png">
+</picture>
+
+The Highlights menu lists them all.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/highlights.png">
+  <img alt="The Highlights menu open over the PDF, listing highlights with their notes, and a note of its own" src="site/shots/light/highlights.png">
+</picture>
 
 ### Zotero
 
@@ -98,6 +227,11 @@ Link a project to a Zotero collection with the *Zotero* button in the status bar
 - ***Find, cite or add a source*** in the same menu searches the collection and the rest of its library. A click cites a source at the cursor; *Edit* changes it in Zotero. Paste a DOI or an arXiv link to add a paper with its details from doi.org.
 - **For coding agents,** `.overtree/sources.json` lists each key with its title, authors, DOI, abstract and the path of its PDF, when Zotero's default data folder on this computer has it. It is not committed, so point your agent to it.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/zotero.png">
+  <img alt="A search in Zotero: papers of the linked collection, and others of the library" src="site/shots/light/zotero.png">
+</picture>
+
 Good to know: subcollections are not included; a paper removed from Zotero stays in the `.bib`. If Overleaf itself made the `.bib` from Zotero, expect that link to be lost when OverTree publishes the file: from then on, update it here.
 
 ### Compare
@@ -106,21 +240,72 @@ Any two versions — git commits, Overleaf history versions, or your uncommitted
 
 **What a fetch brought.** A co-author's changes, word by word, each under its section, and marked in the new PDF.
 
-![Compare: what two co-authors changed since the last look, listed as words added and removed, and marked in the new PDF](docs/screenshots/compare-fetch.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/compare-fetch.png">
+  <img alt="Compare: what two co-authors changed since the last look, listed as words added and removed, and marked in the new PDF" src="site/shots/light/compare-fetch.png">
+</picture>
 
 **Your own edits against the last commit,** with the old PDF beside the new one.
 
-![Compare with the old and the new PDF side by side: removed words in red, added words in green](docs/screenshots/compare.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/compare.png">
+  <img alt="Compare with the old and the new PDF side by side: removed words in red, added words in green" src="site/shots/light/compare.png">
+</picture>
 
 ### Sync
 
 One button: commit (with a message written from the changes), fetch, merge, push. Optional auto-sync when you pause typing; a badge beside the button shows it is on. Sync refuses to publish new files that look like keys, secrets or TeX build output.
 
-![The status line after a Sync: committed, got 2 commits from the server, pushed; the PDF already shows the co-authors' changes](docs/screenshots/sync.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/sync.png">
+  <img alt="The status line after a Sync: committed, got 2 commits from the server, pushed; the PDF already shows the co-authors' changes" src="site/shots/light/sync.png">
+</picture>
+
+**The message** is written from your changes. Read or change it before it is sent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/commit.png">
+  <img alt="The field with the commit message written from the changes" src="site/shots/light/commit.png">
+</picture>
 
 **Conflicts** are settled in the editor: *Keep mine*, *Keep theirs* or *Keep both*, with only the words that differ lit. Edits to different words of one paragraph never get this far.
 
-![A conflict block in the editor with Keep mine, Keep theirs and Keep both above it](docs/screenshots/conflict.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/conflict.png">
+  <img alt="A conflict block in the editor with Keep mine, Keep theirs and Keep both above it" src="site/shots/light/conflict.png">
+</picture>
+
+### Plugins
+
+The Plugins window installs, updates and removes them. Each plugin runs shut off from the app and gets only the rights it lists. [Write your own](https://edembey.github.io/overtree/plugins.html).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/plugins.png">
+  <img alt="The Plugins window, with the AI assistant installed and Word count available" src="site/shots/light/plugins.png">
+</picture>
+
+**Word count** shows the words of each section.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/word-count.png">
+  <img alt="The Word count pane beside the PDF" src="site/shots/light/word-count.png">
+</picture>
+
+### Settings
+
+All accounts and git tokens in one place.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/settings.png">
+  <img alt="The accounts in Settings: Overleaf, Zotero, git tokens and AI agents" src="site/shots/light/settings.png">
+</picture>
+
+*AI usage* shows how much of each plan is used, and what the assistant spent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/usage.png">
+  <img alt="AI usage in Settings: tokens spent, and the limits of each plan" src="site/shots/light/usage.png">
+</picture>
 
 ### Sandboxed TeX (macOS)
 
@@ -128,7 +313,7 @@ latexmk and the engines run under `sandbox-exec`: no network, no writes outside 
 
 ### About the screenshots
 
-They are made by `node docs/screenshots/make/shots.mjs`: the real front end in headless Chromium on a stand-in backend with real git and TeX, working on a made-up demo paper (`docs/screenshots/make/demo/`). Everything in them is fictional. The top of that script says what it needs.
+They are in `site/shots/`, light and dark, and made by `node docs/screenshots/make/shots.mjs`: the real front end in headless Chromium on a stand-in backend with real git and TeX, working on a made-up demo paper (`docs/screenshots/make/demo/`). Everything in them is fictional: the paper, the people, and what the AI assistant says. The top of that script says what it needs.
 
 ## Download / Build
 

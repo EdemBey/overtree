@@ -4,13 +4,16 @@
 // the owner's projects: every path lives under the scratch folder `world.root`.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join, relative } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { ACCOUNTS, LIMITS, library } from "./fixtures.mjs";
 
 /** The paths the UI sees; the real ones are under the scratch folder. */
 export const VIRTUAL = "/Users/demo/Documents/overleaf";
 export const ME = "Elena Vasquez";
-const TEX_ENV = { ...process.env, PATH: `/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}` };
+const TEX_ENV = { ...process.env, PATH: ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin", process.env.PATH].join(delimiter) };
+const slashed = (p) => p.replaceAll("\\", "/"); // this script may run on Windows
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", env: TEX_ENV, maxBuffer: 1 << 28, ...opts });
 const git = (cwd, ...args) => {
   const r = sh("git", ["-C", cwd, ...args]);
@@ -39,7 +42,9 @@ function commit(repo, who, when, message) {
 function lay(repo, demo, rev, files) {
   for (const f of files) {
     mkdirSync(dirname(join(repo, f)), { recursive: true });
-    cpSync(join(demo, rev, f), join(repo, f));
+    // written anew, not copied: a copy keeps its time on Windows, and git goes by it. The text as git holds it, without CR
+    const data = readFileSync(join(demo, rev, f));
+    writeFileSync(join(repo, f), f.endsWith(".png") ? data : data.toString().replaceAll("\r\n", "\n"));
   }
 }
 
@@ -57,7 +62,7 @@ export function makePaper(root, demo, now) {
   mkdirSync(dirname(origin), { recursive: true });
   mkdirSync(dirname(clone), { recursive: true });
   git(dir, "init", "-q", "-b", "master");
-  const all = ["main.tex", "refs.bib", "sections/intro.tex", "sections/method.tex", "sections/results.tex", "sections/conclusion.tex"];
+  const all = ["main.tex", "refs.bib", "data/sinr-vs-offset.csv", "figures/beampattern.png", "sections/intro.tex", "sections/method.tex", "sections/results.tex", "sections/conclusion.tex"];
   lay(dir, demo, "rev1", all);
   const c1 = commit(dir, "elena", now - 21 * DAY, "Initial draft");
   lay(dir, demo, "rev2", ["main.tex", "sections/intro.tex"]);
@@ -71,7 +76,7 @@ export function makePaper(root, demo, now) {
   // the co-authors' work, pushed to origin only
   lay(dir, demo, "rev3", ["main.tex", "sections/results.tex", "sections/method.tex"]);
   const c4 = commit(dir, "priya", now - 14 * 3600, "Rerun the simulations: 5 dB SNR, offsets up to 0.1 lambda");
-  lay(dir, demo, "rev3", all);
+  lay(dir, demo, "rev3", all.slice(0, 2).concat(all.slice(4)));
   const c5 = commit(dir, "tomas", now - 5 * 3600, "Related work on self-calibration, longer discussion");
   git(dir, "push", "-q", origin, "master:master");
   mkdirSync(join(clone, ".git", "info"), { recursive: true });
@@ -87,12 +92,14 @@ const hashDir = (dir, extra = "") => {
       if ([".git", ".cache", "builds", ".overtree"].includes(e.name)) continue;
       const p = join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (/\.(tex|bib|sty|cls|png|pdf)$/.test(e.name)) h.update(relative(dir, p)).update(readFileSync(p));
+      else if (/\.(tex|bib|sty|cls|png|pdf|csv)$/.test(e.name)) h.update(slashed(relative(dir, p))).update(readFileSync(p));
     }
   };
   walk(dir);
   return h.digest("hex").slice(0, 16);
 };
+
+const errorsIn = (r) => [...(r.stdout + r.stderr).matchAll(/^\.?\/?([^\s:]+\.tex):(\d+): (.*)$/gm)].map((m) => ({ file: m[1], line: Number(m[2]), message: m[3] }));
 
 /** latexmk in `src`, output into `out`; a finished build is kept by its inputs, so the second scenario needs no TeX. */
 function buildTeX(src, out, main, cache) {
@@ -104,10 +111,10 @@ function buildTeX(src, out, main, cache) {
     return { cached: true, errors: [], log: "" };
   }
   const r = sh("latexmk", ["-pdf", "-synctex=1", "-interaction=nonstopmode", "-file-line-error", `-outdir=${out}`, main], { cwd: src });
-  const errors = [...(r.stdout + r.stderr).matchAll(/^\.?\/?([^\s:]+\.tex):(\d+): (.*)$/gm)].map((m) => ({ file: m[1], line: Number(m[2]), message: m[3] }));
-  if (existsSync(join(out, `${stem}.pdf`))) {
+  const errors = errorsIn(r);
+  if (existsSync(join(out, `${stem}.pdf`)) && !errors.length) {
     mkdirSync(key, { recursive: true });
-    for (const e of [`${stem}.pdf`, `${stem}.synctex.gz`]) if (existsSync(join(out, e))) cpSync(join(out, e), join(key, e));
+    for (const e of ["pdf", "synctex.gz", "aux"].map((x) => `${stem}.${x}`)) if (existsSync(join(out, e))) cpSync(join(out, e), join(key, e));
   }
   const pdf = existsSync(join(out, `${stem}.pdf`));
   return { cached: false, errors, log: pdf || errors.length ? "" : r.stdout.split("\n").slice(-12).join("\n") };
@@ -136,7 +143,7 @@ fn main() {
 `;
   mkdirSync(scratch, { recursive: true });
   const src = join(scratch, "spans.rs");
-  const bin = join(scratch, "spans");
+  const bin = join(scratch, "spans.exe"); // the ending is for Windows, the others do not mind
   writeFileSync(src, main);
   const r = sh("rustc", ["--edition", "2021", "-O", "-A", "warnings", src, "-o", bin]);
   if (r.status !== 0) throw new Error(`could not compile the spans tool:\n${r.stderr}`);
@@ -202,7 +209,7 @@ function parseDiff(text) {
 /** `Input:` of `synctex edit` as a project-relative path. */
 const relInput = (input) => {
   const i = input.lastIndexOf("/./");
-  const rel = i >= 0 ? input.slice(i + 3) : input;
+  const rel = slashed(i >= 0 ? input.slice(i + 3) : input);
   return rel.replace(/^.*\.cache\/wt\/[0-9a-f]{40}\//, "");
 };
 
@@ -210,9 +217,9 @@ const relInput = (input) => {
  * @param {{ root: string, repo: string, now: number, demo: string }} world
  * `fake` are the home screen's other projects: just records, no files.
  */
-export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, cache }) {
+export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, cache, plugins = [], zotero = false }) {
   const real = (p) => (typeof p === "string" && p.startsWith(VIRTUAL) ? join(root, "overleaf", p.slice(VIRTUAL.length)) : p);
-  const virt = (p) => (typeof p === "string" && p.startsWith(join(root, "overleaf")) ? VIRTUAL + p.slice(join(root, "overleaf").length) : p);
+  const virt = (p) => (typeof p === "string" && p.startsWith(join(root, "overleaf")) ? VIRTUAL + slashed(p.slice(join(root, "overleaf").length)) : p);
   const paperVirt = virt(paper.path);
   const cfg = { groups: [...groups], projects: fake.map((f) => ({ ...f })) };
   const byPath = (p) => cfg.projects.find((x) => x.path === p);
@@ -271,7 +278,7 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
         if (e.name.startsWith(".")) continue;
         const p = join(d, e.name);
         if (e.isDirectory()) walk(p);
-        else if (/\.(tex|bib|sty|cls)$/.test(e.name)) files.push(relative(path, p));
+        else if (/\.(tex|bib|sty|cls)$/.test(e.name)) files.push(slashed(relative(path, p)));
       }
     };
     walk(path);
@@ -280,7 +287,82 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
     return { files, main: files.find((f) => f === "main.tex" && isRoot(f)) ?? files.find(isRoot) ?? null };
   };
 
+  /** What is not TeX's: pictures, data, and folders with "/" at their end. */
+  const listOthers = (virtual) => {
+    const path = real(virtual);
+    const out = [];
+    const walk = (d) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.name.startsWith(".") || e.name === "builds") continue;
+        const p = join(d, e.name);
+        const rel = slashed(relative(path, p));
+        if (e.isDirectory()) (out.push(`${rel}/`), walk(p));
+        else if (!/\.(tex|bib|sty|cls)$/.test(e.name)) out.push(rel);
+      }
+    };
+    walk(path);
+    return out.sort();
+  };
+  const bytes = (f) => ({ __bytes: readFileSync(f).toString("base64") });
+  const own = (p, name) => join(real(p), ".overtree", name);
+  const text = (f) => (existsSync(f) ? readFileSync(f, "utf8") : "");
+  const put = (f, t) => (mkdirSync(dirname(f), { recursive: true }), writeFileSync(f, t));
+
+  // plugins: the ones of this repository, installed as `plugins` says
+  const index = JSON.parse(readFileSync(join(repo, "plugins/index.json"), "utf8")).plugins;
+  const pluginFile = (id, name) => readFileSync(join(repo, "plugins", id, name), "utf8").replaceAll("\r\n", "\n");
+  const manifest = ({ files, ...m }) => ({ style: null, env: [], ...m });
+  const storage = {};
+
   const handlers = {
+    list_others: ({ path }) => listOthers(path),
+    read_asset: ({ path, rel }) => bytes(join(real(path), rel)),
+    create_entry: ({ path, rel, folder }) => (folder ? void mkdirSync(join(real(path), rel)) : put(join(real(path), rel), "")),
+    rename_entry: ({ path, from, to }) => renameSync(join(real(path), from), join(real(path), to)),
+    delete_entry: ({ path, rel }) => rmSync(join(real(path), rel), { recursive: true }),
+
+    plugins_installed: () => index.filter((m) => plugins.includes(m.id)).map((m) => ({ id: m.id, manifest: manifest(m), enabled: true, granted: [...m.permissions, ...(m.env ?? []).map((e) => `env:${e}`)].sort(), dev: false, path: null, error: null })),
+    plugins_registry: () => index,
+    plugin_source: ({ id }) => ({ manifest: manifest(index.find((m) => m.id === id)), main: pluginFile(id, "main.js"), style: pluginFile(id, "style.css") }),
+    sha256_hex: ({ text }) => createHash("sha256").update(text).digest("hex"),
+    plugin_programs: () => ACCOUNTS.map(({ name, path }) => ({ name, path, installable: name === "opencode", command: null })),
+    plugin_storage_get: ({ id }) => JSON.stringify(storage[id] ?? {}),
+    plugin_storage_set: ({ id, json }) => void (storage[id] = JSON.parse(json)),
+    plugin_files: ({ path }) => [...listTex(path).files, ...listOthers(path).filter((f) => !f.endsWith("/"))].sort(),
+    plugin_read: ({ path, rel }) => readFileSync(join(real(path), rel), "utf8"),
+    plugin_picture: ({ path, rel }) => bytes(join(real(path), rel)),
+    /** No agent runs: `be.agent`, set by the scenario, says what one prints and does. A list of models is not in the pictures. */
+    plugin_run: async ({ path, args, onLine }) => {
+      if (args.includes("--input-format")) return { code: 0, stderr: "", stopped: false, changed: false };
+      let index = 0;
+      const say = (line) => be.emit(Number(onLine.split(":")[1]), { index: index++, message: JSON.stringify(line) });
+      const before = hashDir(real(path));
+      await be.agent({ say, edit: (rel, change) => writeFileSync(join(real(path), rel), change(readFileSync(join(real(path), rel), "utf8"))), wait: (ms) => new Promise((r) => setTimeout(r, ms)) });
+      return { code: 0, stderr: "", stopped: false, changed: hashDir(real(path)) !== before };
+    },
+    edit_snapshot: ({ path }) => {
+      const env = { GIT_INDEX_FILE: join(root, "snapshot-index") };
+      gitIn(real(path), env, "add", "-A");
+      return git(real(path), "commit-tree", gitIn(real(path), env, "write-tree").trim(), "-p", "HEAD", "-m", "before").trim();
+    },
+    agent_accounts: () => ACCOUNTS,
+    agent_limits: () => LIMITS(now),
+
+    backlog_read: ({ path }) => ({ text: text(own(path, "backlog.md")), exists: existsSync(own(path, "backlog.md")), last: text(own(path, "backlog-last.md")) || undefined }),
+    backlog_write: ({ path, text }) => put(own(path, "backlog.md"), text),
+    backlog_history: ({ path }) => text(own(path, "backlog-log.jsonl")).split("\n").filter(Boolean).map((l) => JSON.parse(l)),
+    backlog_log: ({ path, entry, last }) => {
+      put(own(path, "backlog-last.md"), last);
+      appendFileSync(own(path, "backlog-log.jsonl"), `${JSON.stringify(entry)}\n`);
+    },
+
+    git_token_hosts: () => ["git.overleaf.com"],
+    overleaf_saved: () => true,
+    zotero_connected: () => zotero,
+    zotero_get: ({ path, query }) => library(path, query),
+    check_update: () => fail("not in the pictures"),
+    add_project: () => fail("AUTH_REQUIRED:git.overleaf.com:none"),
+
     list_projects: () => cfg.projects.map(({ authors, last, tip, news, extraAuthors, ...p }) => p),
     list_groups: () => cfg.groups,
     menu_project: () => null,
@@ -329,8 +411,6 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
       if (base != null && existsSync(f) && readFileSync(f, "utf8") !== base) fail(`CHANGED_ON_DISK: ${rel} was changed by another program`);
       writeFileSync(f, content);
     },
-    plugins_installed: () => [],
-    plugins_registry: () => [],
     load_notes: ({ path }) => (existsSync(stateFile(path)) ? JSON.parse(readFileSync(stateFile(path), "utf8")) : []),
     save_notes: ({ path, notes }) => {
       mkdirSync(dirname(stateFile(path)), { recursive: true });
@@ -429,16 +509,26 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
       const wt = join(dir, ".cache/wt", sha);
       rmSync(wt, { recursive: true, force: true });
       mkdirSync(wt, { recursive: true });
-      execFileSync("sh", ["-c", `git -C '${dir}' archive ${sha} | tar -x -C '${wt}'`]);
+      execFileSync("tar", ["-xf", "-"], { cwd: wt, input: execFileSync("git", ["-C", dir, "archive", sha], { maxBuffer: 1 << 28 }) });
       const out = join(dir, ".cache/ver", sha);
       const r = buildTeX(wt, out, main, cache);
       rmSync(wt, { recursive: true, force: true });
       return { quick: false, pdf: virt(join(out, main.replace(/\.tex$/, ".pdf"))), errors: r.errors, cached: r.cached, log: r.log };
     },
-    read_pdf: ({ pdf }) => ({ __bytes: readFileSync(real(pdf)).toString("base64") }),
+    /** One file alone, as the app does it (`compile_part` in tex.rs): the main file's preamble, then that file. */
+    compile_part: ({ path, main, part }) => {
+      const dir = real(path);
+      const out = join(dir, ".cache/part");
+      const stem = main.replace(/\.tex$/, "");
+      mkdirSync(out, { recursive: true });
+      cpSync(join(dir, `.cache/build/${stem}.aux`), join(out, `${stem}.aux`));
+      const r = sh("pdflatex", ["-synctex=1", "-interaction=nonstopmode", "-file-line-error", `-output-directory=${out}`, `-jobname=${stem}`, `\\AddToHook{begindocument/end}{\\input{${part}}\\enddocument}\\input{${main}}`], { cwd: dir });
+      return { quick: true, pdf: virt(join(out, `${stem}.pdf`)), errors: errorsIn(r), cached: false, log: "" };
+    },
+    read_pdf: ({ pdf }) => bytes(real(pdf)),
     synctex_spans: ({ pdf, want }) => {
       const gz = synctexIn(real(pdf)) ?? fail("no SyncTeX data");
-      const text = execFileSync("gzip", ["-dc", gz], { maxBuffer: 1 << 28 });
+      const text = gunzipSync(readFileSync(gz));
       const r = spawnSync(spansBin, want.map(([f, l]) => `${f}:${l.join(",")}`), { input: text, encoding: "utf8", maxBuffer: 1 << 28 });
       if (r.status !== 0) fail(r.stderr);
       return JSON.parse(r.stdout);
@@ -465,8 +555,13 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
       return input && line ? [relInput(input.trim()), Number(line)] : null;
     },
   };
-  return {
+  const be = {
     cfg,
+    /** Set by shots.mjs: hands a message to a Channel of the page. */
+    emit: null,
+    /** Set by a scenario: what the agent prints and does, `({ say, edit, wait })`. */
+    agent: null,
+    storage,
     paperPath: paperVirt,
     real,
     virt,
@@ -480,6 +575,7 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
       return h(a);
     },
   };
+  return be;
 }
 
 function parseSynctex(out) {

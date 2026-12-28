@@ -1,8 +1,8 @@
-// Makes docs/screenshots/*.png: runs the real front end (Vite) in headless Chromium against a stand-in
+// Makes site/shots/{light,dark}/*.png, for the site and the README: runs the real front end (Vite) in headless Chromium against a stand-in
 // backend (backend.mjs) that works on a demo paper with real git and real pdfLaTeX. See the README.
 //
 //   node docs/screenshots/make/shots.mjs [name ...]      # all shots, or only those named
-//   SHOTS_SCHEME=light SHOTS_OUT=site/shots/light node docs/screenshots/make/shots.mjs editor compare-fetch news   # the site's copies
+//   SHOTS_SCHEME=light node docs/screenshots/make/shots.mjs editor     # one theme only
 //
 // Needs: node, git, latexmk + synctex (MacTeX), rustc (for the SyncTeX marks) and playwright-core
 // with a Chromium (PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core if it is not found).
@@ -18,7 +18,7 @@ import { SHOTS } from "./scenarios.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../..");
-const out = resolve(process.env.SHOTS_OUT ?? resolve(here, "..")); // SHOTS_OUT, SHOTS_SCHEME: the site makes its light and dark copies this way
+const base = resolve(process.env.SHOTS_OUT ?? join(repo, "site/shots"));
 const PORT = 5189; // not Tauri's 1420: a running `tauri dev` is left alone
 const scratch = process.env.SHOTS_TMP ?? mkdtempSync(join(tmpdir(), "overtree-shots-"));
 mkdirSync(scratch, { recursive: true });
@@ -38,7 +38,7 @@ function loadPlaywright() {
 }
 
 async function startVite() {
-  const proc = spawn(join(repo, "node_modules/.bin/vite"), ["--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [join(repo, "node_modules/vite/bin/vite.js"), "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
   for (let i = 0; i < 100; i++) {
     try {
       if ((await fetch(`http://127.0.0.1:${PORT}/`)).ok) return proc;
@@ -54,9 +54,12 @@ async function startVite() {
 /** The browser side of the stand-in: Tauri's `invoke`, `transformCallback` and the dialog plugin, all answered by Node. */
 const SHIM = () => {
   let ids = 0;
+  const calls = {};
+  window.__emit = (id, message) => calls[id]?.(message); // a Channel's message
+  Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }); // a Mac's keys in the pictures, wherever they are made
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
-    transformCallback: () => ++ids,
+    transformCallback: (f) => ((calls[++ids] = f), ids),
     unregisterCallback() {},
     convertFileSrc: (p) => p,
     async invoke(cmd, args) {
@@ -81,7 +84,7 @@ function findBrowser() {
   const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   return existsSync(chrome) ? chrome : undefined;
 }
-const browser = await chromium.launch({ executablePath: findBrowser() });
+const browser = await chromium.launch({ executablePath: findBrowser(), args: ["--disable-features=IsolateSandboxedIframes"] });
 process.on("exit", () => vite.kill());
 
 const demo = join(here, "demo");
@@ -90,7 +93,7 @@ const cache = join(scratch, "tex-cache");
 mkdirSync(cache, { recursive: true });
 
 /** A fresh world for one shot: its own copy of the demo paper's repositories, and a browser page in front of it. */
-async function open(opts = {}) {
+async function open(scheme, opts = {}) {
   const now = Math.floor(Date.now() / 1000);
   const root = mkdtempSync(join(scratch, "world-"));
   const paper = makePaper(root, demo, now);
@@ -101,11 +104,14 @@ async function open(opts = {}) {
     paper,
     cache,
     spansBin,
+    plugins: opts.plugins,
+    zotero: opts.zotero,
     groups: opts.groups ?? [...GROUPS],
-    fake: [paperRecord(paper.path.replace(join(root, "overleaf"), "/Users/demo/Documents/overleaf"), paper.commits.c3), ...fakeProjects(now)].map((p) => (opts.ungrouped ? { ...p, group: undefined } : p)),
+    fake: [paperRecord("/Users/demo/Documents/overleaf/Sparse-arrays", paper.commits.c3), ...fakeProjects(now)].map((p) => (opts.ungrouped ? { ...p, group: undefined } : p)),
   });
-  const context = await browser.newContext({ viewport: opts.viewport ?? { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: process.env.SHOTS_SCHEME ?? opts.scheme ?? "dark", locale: "en-GB" });
+  const context = await browser.newContext({ viewport: opts.viewport ?? { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme, locale: "en-GB" });
   const page = await context.newPage();
+  be.emit = (id, message) => page.evaluate(([id, message]) => window.__emit(id, message), [id, message]);
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -127,22 +133,34 @@ const written = new Set();
 /** Shrinks the PNGs to a 256-colour palette (a UI has few colours; 700 KB becomes 250 KB). Skipped without python3 + Pillow. */
 function optimise(files) {
   const py = `import sys\nfrom PIL import Image\nfor f in sys.argv[1:]:\n    Image.open(f).convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(f, optimize=True)`;
-  const r = spawnSync("python3", ["-I", "-c", py, ...files], { encoding: "utf8" });
+  const r = spawnSync(process.env.PYTHON ?? "python3", ["-I", "-c", py, ...files], { encoding: "utf8" });
   console.log(r.status === 0 ? `optimised ${files.length} PNGs` : `PNGs left as they are (python3 + Pillow missing?): ${r.stderr.split("\n").slice(-2)[0]}`);
+}
+
+/** Prints where `marks` ({label: selector}) stand, in percent of the picture: for `data-spots` in site/index.html. */
+async function spots(page, name, marks) {
+  const { width, height } = page.viewportSize();
+  const pct = (n, of) => Math.round((n / of) * 1000) / 10;
+  for (const [label, selector] of Object.entries(marks)) {
+    const b = typeof selector === "string" ? await page.locator(selector).first().boundingBox() : selector;
+    if (b) console.log(`spot ${name}: ${JSON.stringify([pct(b.x, width), pct(b.y, height), pct(b.width, width), pct(b.height, height), label])}`);
+  }
 }
 
 const want = process.argv.slice(2);
 let failed = 0;
-for (const shot of SHOTS) {
+const schemes = process.env.SHOTS_SCHEME ? [process.env.SHOTS_SCHEME] : ["dark", "light"];
+for (const [scheme, shot] of schemes.flatMap((s) => SHOTS.map((shot) => [s, shot]))) {
   if (want.length && !want.includes(shot.name)) continue;
   const t = Date.now();
-  const w = await open(shot.open ?? {});
+  const out = join(base, scheme);
+  const w = await open(scheme, shot.open);
   try {
-    await shot.run({ ...w, file: (n) => (written.add(join(out, `${n}.png`)), join(out, `${n}.png`)), out, repo, scratch });
-    console.log(`ok   ${shot.name} (${((Date.now() - t) / 1000).toFixed(1)} s)${w.errors.length ? `  console errors: ${w.errors.slice(0, 3).join(" | ")}` : ""}`);
+    await shot.run({ ...w, spots: (...a) => spots(w.page, ...a), file: (n) => (written.add(join(out, `${n}.png`)), join(out, `${n}.png`)), scheme, repo, scratch });
+    console.log(`ok   ${scheme} ${shot.name} (${((Date.now() - t) / 1000).toFixed(1)} s)${w.errors.length ? `  console errors: ${w.errors.slice(0, 3).join(" | ")}` : ""}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${shot.name}: ${e?.stack ?? e}`);
+    console.log(`FAIL ${scheme} ${shot.name}: ${e?.stack ?? e}\n     console errors: ${w.errors.join(" | ")}`);
     await w.page.screenshot({ path: join(scratch, `fail-${shot.name}.png`) }).catch(() => {});
   } finally {
     await w.close();

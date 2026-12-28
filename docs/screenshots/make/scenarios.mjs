@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openFile, openPaper, selectInPdf, textBox } from "./helpers.mjs";
+import { EDITS, PLAN, SOURCES, notes, usage } from "./fixtures.mjs";
+import { clickFile, inPdf, openAssistant, openFile, openPaper, selectInPdf, textBox, writeOwn } from "./helpers.mjs";
 
 /** Changes the demo paper's files on disk, as if typed and saved: `edits` is [file, [[from, to], ...]]. */
 function edit({ be }, ...edits) {
@@ -89,9 +90,9 @@ export const SHOTS = [
     },
   },
   {
-    // the home screen as a flat list, in the light theme: what the last fetch found, in a line over the list and on each card
+    // the home screen as a flat list: what the last fetch found, in a line over the list and on each card
     name: "news",
-    open: { scheme: "light", groups: [], viewport: { width: 1440, height: 900 } },
+    open: { groups: [] },
     async run({ page, file }) {
       await page.waitForFunction(() => document.querySelectorAll(".chip.new").length > 0);
       await page.waitForTimeout(500);
@@ -99,10 +100,11 @@ export const SHOTS = [
     },
   },
   {
-    // a card dragged from one group to another, held halfway; and the same drag as frames for a GIF
+    // a card dragged from one group to another, as frames for site/shots/group-drag.gif (dark only: a GIF cannot follow the theme)
     name: "group-drag",
     open: { viewport: { width: 1440, height: 1200 } },
-    async run({ page, file, scratch }) {
+    async run({ page, scheme, repo, scratch }) {
+      if (scheme !== "dark") return;
       await page.waitForFunction(() => document.querySelectorAll(".chip.new").length > 0);
       await page.waitForTimeout(600);
       // the pointer is not in a screenshot: a cursor arrow of our own follows it
@@ -130,20 +132,18 @@ export const SHOTS = [
         await page.mouse.move(x, card.y + 14 + ((y1 - card.y - 14) * i) / steps);
         await page.waitForTimeout(40);
         await frame();
-        if (i === 15) await page.screenshot({ path: file("group-drag"), clip });
       }
       await page.mouse.up();
       await page.waitForTimeout(500);
       for (let i = 0; i < 12; i++) await frame();
-      const gif = join(file("group-drag").replace(/\.png$/, ".gif"));
+      const gif = join(repo, "site/shots/group-drag.gif");
       const r = spawnSync("ffmpeg", ["-y", "-loglevel", "error", "-framerate", "12", "-i", join(frames, "f%03d.png"), "-vf", "scale=760:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4", gif]);
       if (r.status !== 0) console.log("no GIF:", String(r.stderr || r.error));
     },
   },
   {
-    // light theme, the Files pane folded away
-    name: "light",
-    open: { scheme: "light" },
+    // the Files pane folded away
+    name: "folded",
     async run({ page, file }) {
       await openPaper(page, { file: "sections/method.tex" });
       await page.waitForSelector('#pdf .page[data-page="2"] .textLayer span');
@@ -151,7 +151,7 @@ export const SHOTS = [
       await page.waitForTimeout(900);
       await page.evaluate(() => document.querySelector('#pdf .page[data-page="2"]').scrollIntoView());
       await page.waitForTimeout(800);
-      await page.screenshot({ path: file("light") });
+      await page.screenshot({ path: file("folded") });
     },
   },
   {
@@ -174,7 +174,6 @@ export const SHOTS = [
   },
   {
     name: "compare",
-    open: { scheme: "light" },
     async run(w) {
       const { page, file } = w;
       // what has been typed since the last commit
@@ -273,6 +272,245 @@ export const SHOTS = [
       await page.keyboard.type("offset");
       await page.waitForTimeout(1500);
       await page.screenshot({ path: file("find-pdf") });
+    },
+  },
+  {
+    // the assistant has edited two files: what it says beside the PDF, where its edits are marked
+    name: "assistant",
+    open: { plugins: ["assistant"] },
+    async run(w) {
+      const { page, file } = w;
+      await openPaper(page, { file: "sections/intro.tex" });
+      const a = await openAssistant(w, { agent: EDITS, notes: true });
+      await a.ask("Bring the abstract in line with the results, and tighten the second paragraph of the introduction.");
+      await page.waitForFunction(() => /changed files.*(Compiled|Nothing changed)/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 120000 });
+      await page.waitForSelector("#agentmarks:not([hidden])");
+      await page.click("#agentnext");
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("assistant") });
+      await w.spots("assistant", { "It says what it did": "#pluginpane", "Its edits": "#agentmarks", "marked in the PDF": "#pdf .marks" });
+    },
+  },
+  {
+    // Plan: it reads, and says what it would do
+    name: "assistant-plan",
+    open: { plugins: ["assistant"] },
+    async run(w) {
+      const { page, file } = w;
+      await openPaper(page, { file: "sections/results.tex" });
+      const a = await openAssistant(w, { agent: PLAN, notes: true });
+      await a.frame.locator("#mode").selectOption("plan");
+      await a.ask("Would a plot say more than Table 1? The numbers are in @data/sinr-vs-offset.csv");
+      await a.frame.getByText("Carry out the plan").waitFor();
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: file("assistant-plan") });
+    },
+  },
+  {
+    // what "/" offers
+    name: "assistant-skills",
+    open: { plugins: ["assistant"] },
+    async run(w) {
+      const { page, file } = w;
+      await openPaper(page, { file: "sections/intro.tex" });
+      const a = await openAssistant(w, { notes: true });
+      await a.frame.locator("#msg").pressSequentially("/");
+      await a.frame.locator("#picks:not([hidden])").waitFor();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: file("assistant-skills") });
+    },
+  },
+  {
+    name: "notes",
+    async run({ page, file, be }) {
+      await openPaper(page);
+      writeOwn(be, "backlog.md", notes(Date.now() / 1000));
+      await page.keyboard.press("Meta+Shift+B");
+      await page.waitForSelector(".bl-now .bl-item");
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("notes") });
+    },
+  },
+  {
+    name: "plugins",
+    open: { plugins: ["assistant"], viewport: { width: 1000, height: 800 } },
+    async run({ page, file }) {
+      await page.keyboard.press("Meta+Shift+X");
+      await page.waitForSelector("dialog.plugins .pl-row:nth-of-type(2), dialog.plugins h3 + .pl-row");
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("plugins") });
+    },
+  },
+  {
+    // a plugin that only reads
+    name: "word-count",
+    open: { plugins: ["word-count"] },
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/method.tex" });
+      await page.click('#pluginbtns [data-id="word-count"]');
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("word-count") });
+    },
+  },
+  {
+    name: "settings",
+    open: { plugins: ["assistant"], viewport: { width: 1000, height: 900 } },
+    async run({ page, file, be }) {
+      be.storage.assistant = { usage: usage(Date.now() / 1000) };
+      await page.waitForFunction(() => document.querySelector("#olbtn").textContent.startsWith("✓"));
+      await page.keyboard.press("Meta+,");
+      await page.waitForFunction(() => document.querySelectorAll(".st-ai .pl-row").length > 2);
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: file("settings") });
+      await page.getByRole("button", { name: "AI usage" }).click();
+      await page.waitForSelector(".st-limit");
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: file("usage") });
+    },
+  },
+  {
+    // the sources of the linked collection, and what the rest of the library has
+    name: "zotero",
+    open: { zotero: true },
+    async run({ page, file, be }) {
+      writeOwn(be, "sources.json", JSON.stringify(SOURCES));
+      await openPaper(page, { file: "sections/intro.tex" });
+      await page.click("#zotero");
+      await page.getByText("Find, cite or add a source…").click();
+      await page.fill("#zq", "robust");
+      await page.getByText("Elsewhere in this Zotero library").waitFor();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: file("zotero") });
+    },
+  },
+  {
+    // a CSV file: the table, the form over it, and the plot it wrote
+    name: "data",
+    async run(w) {
+      const { page, file } = w;
+      await openPaper(page, { file: "sections/results.tex" });
+      const at = await textBox(page, ".cm-content", "The proposed design loses under");
+      await page.mouse.click(at.x + 1, at.y + at.h / 2);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ArrowUp");
+      await clickFile(page, "data/sinr-vs-offset.csv");
+      const form = page.locator(".dataform");
+      await form.locator("select").first().selectOption("line");
+      await form.locator("input").fill("Output SINR in dB against the offset bound in percent of a wavelength, 16 elements.");
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: file("data") });
+      await form.getByRole("button", { name: "Insert" }).click();
+      await page.waitForFunction(() => !document.querySelector("#editor").hidden && document.querySelector(".cm-content").textContent.includes("\\plot["));
+      await page.evaluate(() => (document.querySelector("#status").textContent = "")); // it may still tell of the first build
+      await page.click("#fullbuild");
+      await page.waitForFunction(() => /^Compiled|^Nothing changed|error/.test(document.querySelector("#status").textContent), null, { timeout: 240000 });
+      await inPdf(page, "Output SINR in dB against");
+      await page.waitForTimeout(1200);
+      await page.screenshot({ path: file("plot") });
+    },
+  },
+  {
+    // the list of keys inside \\citep{}
+    name: "complete",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/intro.tex" });
+      const at = await textBox(page, ".cm-content", "The price is sensitivity");
+      await page.mouse.click(at.x + 0.5, at.y + at.h / 2);
+      await page.keyboard.type("Both need exact positions \\citep{", { delay: 30 });
+      await page.waitForSelector(".cm-tooltip-autocomplete li");
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("complete") });
+    },
+  },
+  {
+    name: "file-menu",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/method.tex" });
+      await page.locator('#tree [data-file="sections/results.tex"]').click({ button: "right" });
+      await page.waitForSelector(".menu");
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: file("file-menu") });
+    },
+  },
+  {
+    name: "one-file",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/results.tex" });
+      await page.click("#partbtn");
+      await page.waitForFunction(() => /alone/.test(document.querySelector("#status").textContent), null, { timeout: 60000 });
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: file("one-file") });
+    },
+  },
+  {
+    name: "picture",
+    async run({ page, file }) {
+      await openPaper(page);
+      await clickFile(page, "figures/beampattern.png");
+      await page.waitForFunction(() => /×/.test(document.querySelector("#viewer").textContent));
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("picture") });
+    },
+  },
+  {
+    // two mistakes: a command that does not exist, and a brace left open in the maths
+    name: "errors",
+    async run(w) {
+      const { page, file } = w;
+      await openPaper(page, { file: "sections/method.tex" });
+      edit(w, ["sections/method.tex", [["  \\centering", "  \\centring"], ["$N$ sensors", "$N_$ sensors"]]]);
+      await page.click("#back");
+      await openPaper(page, { file: "sections/method.tex" });
+      await page.waitForSelector("#errors:not([hidden]) li", { timeout: 120000 });
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: file("errors") });
+    },
+  },
+  {
+    // what will be sent, in the words OverTree wrote for it
+    name: "commit",
+    async run(w) {
+      const { page, file } = w;
+      edit(w, ["sections/method.tex", [["its worst case is attained", "its worst case is always attained"]]], ["sections/results.tex", [["$-6.1$", "$-6.4$"]]]);
+      await openPaper(page, { file: "sections/results.tex" });
+      await page.click("#gitstate");
+      await page.waitForSelector("#commitform:not([hidden])");
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("commit") });
+    },
+  },
+  {
+    name: "engine",
+    async run(w) {
+      const { page, file } = w;
+      edit(w, ["main.tex", [["\\usepackage{tikz}", "\\usepackage{tikz}\n\\usepackage{fontspec}"]]]);
+      await page.locator(".project", { hasText: "Adaptive beamforming" }).locator(".name").click();
+      await page.waitForSelector("#enginebar:not([hidden])");
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: file("engine") });
+    },
+  },
+  {
+    // the menu on a selection in the PDF
+    name: "pdf-menu",
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/intro.tex" });
+      await page.waitForSelector('#pdf .page[data-page="1"] .textLayer span');
+      await selectInPdf(page, "Calibration with a known source", "stays put afterwards.");
+      await page.waitForSelector("#selbar:not([hidden])");
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: file("pdf-menu") });
+    },
+  },
+  {
+    name: "clone",
+    open: { storage: { parent: P.slice(0, -1) } },
+    async run({ page, file }) {
+      await page.fill("#url", "https://www.overleaf.com/project/6700a1f2c3d4e5f607182930");
+      await page.click("#clonebtn");
+      await page.waitForSelector("#token:not([hidden])");
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("clone"), clip: { ...COLUMN, height: 700 } });
     },
   },
 ];

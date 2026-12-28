@@ -1,4 +1,7 @@
 // Small things the scenarios share: finding text on the page and driving the pointer over it.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { notes } from "./fixtures.mjs";
 
 /** The client rectangle of the first `phrase` inside `root`'s text (a DOM Range over its text nodes). */
 export async function textBox(page, root, phrase, { nth = 0 } = {}) {
@@ -56,9 +59,49 @@ export async function openPaper(page, { file } = {}) {
 }
 
 /** Clicks a file in the tree, opening its folder first. */
-export async function openFile(page, rel) {
+export async function clickFile(page, rel) {
   const btn = page.locator(`#tree [data-file="${rel}"]`);
   if (!(await btn.isVisible())) await page.locator("#tree").getByText(rel.split("/")[0], { exact: true }).click();
   await btn.click();
+}
+
+/** Opens a file in the editor. */
+export async function openFile(page, rel) {
+  await clickFile(page, rel);
   await page.waitForFunction((n) => document.querySelector("#fname")?.textContent?.endsWith(n), rel.split("/").pop());
+}
+
+/** Writes `name` in the paper's `.overtree` folder. */
+export function writeOwn(be, name, text) {
+  const f = join(be.real(be.paperPath), ".overtree", name);
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, text);
+}
+
+/** Scrolls the PDF until `phrase` stands a third from the top. */
+export async function inPdf(page, phrase) {
+  for (const sheet of await page.locator("#pdf .page").all()) {
+    await sheet.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500); // its text layer is drawn when it comes near
+    if (await textBox(page, "#pdf .textLayer", phrase)) break;
+  }
+  const box = await textBox(page, "#pdf .textLayer", phrase);
+  if (!box) throw new Error(`no "${phrase}" in the PDF`);
+  await page.evaluate((y) => (document.querySelector("#pdf").scrollTop += y - innerHeight * 0.62), box.y);
+}
+
+/** Opens the assistant's pane, the file list folded to make room. `agent`: what it says and does when it is asked. */
+export async function openAssistant({ page, be }, { agent, notes: seed }) {
+  if (seed) writeOwn(be, "backlog.md", notes(Date.now() / 1000));
+  be.agent = agent;
+  await page.click('#pluginbtns [data-id="assistant"]');
+  await page.click("#treepane .panehead button:last-child");
+  const frame = page.frameLocator("#pluginframes iframe:not([hidden])");
+  await frame.locator("#choice").waitFor();
+  await page.waitForTimeout(500);
+  const ask = async (text) => {
+    await frame.locator("#msg").fill(text);
+    await frame.locator("#send").click();
+  };
+  return { frame, ask };
 }
