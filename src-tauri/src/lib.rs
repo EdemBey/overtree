@@ -8,6 +8,7 @@ use std::{
 };
 
 mod backlog;
+mod files;
 mod overleaf;
 mod plugins;
 mod programs;
@@ -814,9 +815,13 @@ fn is_asset(p: &Path) -> bool {
     p.extension().is_some_and(|x| ASSETS.iter().any(|a| x.eq_ignore_ascii_case(a)))
 }
 
-/// Every other file of the project (`list_tex` has TeX's own); hidden ones, our builds and TeX's by-products left out.
+/// Every other file of the project (`list_tex` has TeX's own), and every folder, as `name/`; hidden ones, our builds and TeX's by-products left out.
 #[tauri::command(async)]
 fn list_others(path: PathBuf) -> Result<Vec<String>, String> {
+    plugins::known_project(&path)?;
+    Ok(others(&path))
+}
+fn others(path: &Path) -> Vec<String> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -826,17 +831,19 @@ fn list_others(path: PathBuf) -> Result<Vec<String>, String> {
             }
             let p = e.path();
             match e.file_type() {
-                Ok(t) if t.is_dir() => walk(&p, root, out), // not through a link
+                Ok(t) if t.is_dir() => {
+                    out.push(slashed(p.strip_prefix(root).unwrap()) + "/"); // an empty one is in no file's path
+                    walk(&p, root, out); // not through a link
+                }
                 Ok(t) if t.is_file() && !tex_output(&p) && !["tex", "bib", "sty", "cls"].iter().any(|e| p.extension().is_some_and(|x| x == *e)) => out.push(slashed(p.strip_prefix(root).unwrap())),
                 _ => {}
             }
         }
     }
-    plugins::known_project(&path)?;
     let mut out = vec![];
-    walk(&path, &path, &mut out);
+    walk(path, path, &mut out);
     out.sort();
-    Ok(out)
+    out
 }
 
 /// A picture, a PDF or a table of data. A co-author's link that leads out of the project is not followed.
@@ -1565,6 +1572,9 @@ pub fn run() {
             read_file,
             search_project,
             write_file,
+            files::create_entry,
+            files::rename_entry,
+            files::delete_entry,
             compile,
             compile_pages,
             compile_part,

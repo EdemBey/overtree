@@ -2060,6 +2060,7 @@ version = "0.2.0"
 dependencies = [
  "directories",
  "flate2",
+ "gio",
  "git2",
  "objc2-foundation",
  "openssl-sys",
@@ -2071,6 +2072,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "toml",
  "url",
+ "windows",
 ]
 
 [[package]]

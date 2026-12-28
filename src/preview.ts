@@ -34,6 +34,15 @@ async function saveNotes(p = project) {
   await invoke("save_notes", { path: p.path, notes: [...notes.filter((n) => n.text.trim()), ...highlights] }); // an empty pin is not kept
 }
 
+/** Files were renamed: the notes go by their names now. `moved` gives a file's. */
+export async function renameInNotes(moved: (f: string) => string) {
+  const was = JSON.stringify([notes, highlights]);
+  for (const n of notes) if (n.file) n.file = moved(n.file) || n.file;
+  for (const x of [...notes, ...highlights]) if (x.main) x.main = moved(x.main) || x.main;
+  if (previewMain) previewMain = moved(previewMain) || previewMain;
+  if (JSON.stringify([notes, highlights]) !== was) await saveNotes();
+}
+
 // What is typed in a popover goes into its note at once and to the file a moment after the last key; `flushNotes` does it now.
 let editing: { id: string; ta: HTMLTextAreaElement } | null = null; // the open popover, to open it again when the pages are drawn anew
 let pending: { timer: number; p: Project } | null = null;

@@ -13,13 +13,15 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { conflictCount, conflictField } from "./conflictView";
 import type { Build, Highlight, Note, Project, TexError } from "./types";
 import { $, dark, el, fail, oops, say, status } from "./util";
-import { home, popup, refresh } from "./home";
+import { home, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
 import { closeFinds, pdfDocs, renderPdf } from "./pdf";
-import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
+import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, renameInNotes, setPreviewMain, setPreviewPdf } from "./preview";
 import { afterGit, armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
 import { agentMarks, lastEdited } from "./edits";
+import { stopNaming } from "./files";
+import { renameBib } from "./zotero";
 import { dropAsset, openAsset, SHOWN } from "./viewer";
 import { neededEngines, preambleFiles } from "./source";
 import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
@@ -47,7 +49,7 @@ export let locked = false; // whether it is on, for a file opened meanwhile
 export const setLocked = (v: typeof locked) => (locked = v);
 const darkSlot = new Compartment(); // which of CodeMirror's built-in light/dark styles is on
 const vimSlot = new Compartment(); // whether codemirror-vim vim mode is on/off
-let vimOn = localStorage.getItem("vim") === "1";
+export let vimOn = localStorage.getItem("vim") === "1";
 export const engineSel = $<HTMLSelectElement>("engine");
 const mainSel = $<HTMLSelectElement>("mainsel");
 export const mainKey = () => `main:${project!.path}`;
@@ -85,7 +87,7 @@ export const plural = (n: number) => `${n} error${n === 1 ? "" : "s"}`;
 const NO_PDF = $("pdf").dataset.empty!; // what the empty PDF pane says before the first build
 
 
-function setMain(rel: string) {
+export function setMain(rel: string) {
   localStorage.setItem(mainKey(), rel);
   if (![...mainSel.options].some((o) => o.value === rel)) mainSel.add(new Option(rel)); // a root that is no .tex file
   mainSel.value = rel;
@@ -98,14 +100,14 @@ function setMain(rel: string) {
 
 type Dir = { dirs: Map<string, Dir>; files: string[] };
 
-let part: string | null = null; // the one file the PDF pane is to show, or none: the whole document
+export let part: string | null = null; // the one file the PDF pane is to show, or none: the whole document
 let partShown: string | null = null; // the same of the pages that are there
 export function setPart(rel: string | null) {
   part = rel;
   $("pdftitle").textContent = rel ? `PDF · only ${rel.slice(rel.lastIndexOf("/") + 1)}` : "PDF";
   offerPart();
 }
-const isPart = (rel: string) => rel.endsWith(".tex") && rel !== mainSel.value;
+export const isPart = (rel: string) => rel.endsWith(".tex") && rel !== mainSel.value;
 /** The switch beside Compile. It names the file shown alone, which stays when another one is opened; a click then takes that one. */
 function offerPart() {
   const other = !asset && isPart(file) && file !== part;
@@ -120,21 +122,11 @@ function offerPart() {
   b.setAttribute("aria-pressed", String(!!part));
   $("wholebtn").setAttribute("aria-pressed", String(!part));
 }
-const showOnly = (rel: string | null) => {
+export const showOnly = (rel: string | null) => {
   if (rel !== part) (setPart(rel), compile());
 };
 $("partbtn").onclick = () => !asset && isPart(file) && showOnly(file);
 $("wholebtn").onclick = () => showOnly(null);
-$("tree").addEventListener("contextmenu", (e) => {
-  const rel = (e.target as HTMLElement).closest<HTMLElement>(".tfile")?.dataset.file;
-  if (!rel?.endsWith(".tex")) return;
-  e.preventDefault();
-  popup(e.clientX, e.clientY, [
-    isPart(rel)
-      ? { label: "Show only this file in the PDF", disabled: rel === part, run: () => showOnly(rel) }
-      : { label: "Show the whole document in the PDF", disabled: !part, run: () => showOnly(null) },
-  ]);
-});
 
 /** Folder tree on the left: folders collapse, the open file is highlighted, ★ marks main. */
 export function buildTree(files: string[]) {
@@ -146,7 +138,8 @@ export function buildTree(files: string[]) {
   readOthers();
 }
 
-let others: string[] = []; // the project's files that are not TeX's: pictures, data, scripts, notes
+let others: string[] = []; // the project's files that are not TeX's: pictures, data, scripts, notes; and every folder, as "name/"
+export const listed = () => [...texFiles, ...others];
 export async function readOthers() {
   const p = project;
   const now = await invoke<string[] | null>("list_others", { path: p!.path }).catch(() => null);
@@ -155,7 +148,7 @@ export async function readOthers() {
   drawTree(texFiles);
   markActive();
 }
-let asset: string | null = null; // the picture, PDF or table on screen in the editor's place
+export let asset: string | null = null; // the picture, PDF or table on screen in the editor's place
 export function setAsset(rel: string | null) {
   asset = rel;
   $("viewer").hidden = !rel;
@@ -165,7 +158,23 @@ export function setAsset(rel: string | null) {
   markActive();
 }
 
+/** Files were renamed or deleted: what is open, shown and remembered goes by the names they have now. `moved` gives a
+ * file's, or none. */
+export async function follow(p: Project, moved: (f: string) => string) {
+  if (file && !(file = moved(file))) dirty = false; // what was typed went to the disk before the file went
+  if (asset) setAsset(moved(asset) || null);
+  if (part) setPart(moved(part) || null);
+  partShown &&= moved(partShown) || null;
+  const main = moved(localStorage.getItem(mainKey())!);
+  if (main) setMain(main);
+  for (const d of $("tree").querySelectorAll("details")) d.dataset.dir = moved(d.dataset.dir!); // they stay open
+  nameFile();
+  await renameInNotes(moved).catch(fail);
+  await renameBib(p, moved).catch(fail);
+}
+
 function drawTree(files: string[]) {
+  stopNaming();
   const open = new Set([...$("tree").querySelectorAll<HTMLElement>("details[open]")].map((d) => d.dataset.dir));
   const root: Dir = { dirs: new Map(), files: [] };
   for (const f of [...files, ...others].sort()) {
@@ -174,7 +183,7 @@ function drawTree(files: string[]) {
       if (!d.dirs.has(part)) d.dirs.set(part, { dirs: new Map(), files: [] });
       d = d.dirs.get(part)!;
     }
-    d.files.push(f);
+    if (!f.endsWith("/")) d.files.push(f);
   }
   const render = (d: Dir, at = ""): HTMLElement[] => [
     ...[...d.dirs].sort(([a], [b]) => a.localeCompare(b)).map(([name, sub]) => {
@@ -212,7 +221,7 @@ export function markActive() {
 let saving: Promise<unknown> = Promise.resolve();
 let saveTimer = 0;
 /** Runs `job` once the saves and reloads before it are done: each one counts on what the last left on disk. */
-function inTurn<T>(job: () => Promise<T>) {
+export function inTurn<T>(job: () => Promise<T>) {
   const run = saving.then(job);
   saving = run.catch(() => {});
   return run;
@@ -725,6 +734,9 @@ export async function openFile(rel: string, line?: number, col?: number, len?: n
   view.focus();
 }
 
+/** The file to build when none is chosen: the one that looks like a document (`list_tex` says which). */
+export const rootOf = ({ files, main }: { files: string[]; main: string | null }) => main ?? files.find((f) => f.endsWith(".tex")) ?? files[0];
+
 export async function openProject(p: Project) {
   const { files, main } = await invoke<{ files: string[]; main: string | null }>("list_tex", { path: p.path });
   if (!files.length) return say("No .tex files in this project", true);
@@ -778,7 +790,7 @@ export async function openProject(p: Project) {
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
   buildTree(files);
   const m = slashed(localStorage.getItem(mainKey()) ?? "");
-  const root = files.includes(m) ? m : (main ?? files.find((f) => f.endsWith(".tex")) ?? files[0]);
+  const root = files.includes(m) ? m : rootOf({ files, main });
   setMain(root);
   engineSel.value = localStorage.getItem(engineKey()) ?? "pdflatex";
   status("");

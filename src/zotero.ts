@@ -86,6 +86,15 @@ async function choose() {
   menu(items.map((c) => ({ label: c.name, run: () => chooseBib(p, c) })));
 }
 
+/** The .bib that Zotero fills was renamed: the next update goes on in it, under its new name. */
+export async function renameBib(p: Project, moved: (f: string) => string) {
+  const link = await readLink(p);
+  const bib = link && moved(link.bib);
+  if (!link || !bib || bib === link.bib) return;
+  await invoke("write_file", { path: p.path, rel: SOURCES, content: JSON.stringify({ ...link, bib }, null, 2) });
+  if (shown?.p.path === p.path) shown.link.bib = bib;
+}
+
 function chooseBib(p: Project, c: { name: string; from: string }) {
   const bibs = texFiles.filter((f) => f.endsWith(".bib"));
   const link = (bib: string) => busy(async () => update(p, { ...c, bib, sources: (await readLink(p))?.sources ?? [] }));
