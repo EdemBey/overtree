@@ -1,0 +1,1368 @@
+% overtree-data.sty: tables, plots and numbers straight from CSV files. Plain LaTeX: it also works on Overleaf.
+%
+%   \datatable[options]{results.csv}               a table
+%   \plot[options]{results.csv}                    a plot (also \dataplot, if another package has \plot)
+%   \datastat[options]{results.csv}{column}{mean}  a number in the text: mean, sd, median, min, max, sum, count
+%   \datacell[options]{results.csv}{column}{3}     the cell in the third row
+%
+% Options go in brackets, with commas between them; a value that has a comma goes in braces: y={acc, f1}.
+% A column is its name in the first line of the file, or its number.
+%
+% For all four:  where={model=A, epoch>10}   only these rows (= != < > <= >=)
+%                rows=1-20     every=10      a part of the rows; every tenth
+%                sort=acc      sort=-acc     from low to high; from high to low
+%                sep=;         header=false  the separator is found by itself: , ; | or a tab
+%                tex                         the cells hold LaTeX, such as $x^2$ (otherwise they are plain text)
+% Table, plot:   caption=...   label=...     with a caption it is numbered and floats
+%                place=t                     where it may float
+% Table:         columns={a, b}   names={A, B}   align=lrr   digits=2   font=\small   fit
+%                bold=max   bold={acc=max, loss=min}   the best number of each column in bold
+%                long   long=false           over several pages (by itself from 45 rows)
+% Plot:          type=line scatter bar hbar stacked area step hist box heatmap
+%                x=epoch   y={train, test}   group=model   error=sd   trend   names={Train, Test}
+%                xlabel=...   ylabel=...   title=...   legend=south east   legend=outside   legend=none
+%                xmin   xmax   ymin   ymax   log=y   bins=20   values   markers=false   smooth   grid=false
+%                width=8cm   height=5cm
+%                axis={...}   style={...}    anything else pgfplots knows, for the axis or for the lines
+\NeedsTeXFormat{LaTeX2e}[2020/10/01]
+\RequirePackage{booktabs,longtable,graphicx,pgfplots}
+\usepgfplotslibrary{statistics}
+\ProvidesExplPackage{overtree-data}{2026-12-28}{1.0}{Tables and plots from CSV files}
+
+\msg_new:nnn { otd } { no-file } { There~is~no~file~"#1".~Its~path~starts~at~the~folder~of~the~main~.tex~file. }
+\msg_new:nnn { otd } { empty } { "#1"~has~no~rows~to~show. }
+\msg_new:nnn { otd } { no-column } { "#1"~has~no~column~"#2".~It~has:~#3. }
+\msg_new:nnn { otd } { no-numbers } { Column~"#2"~of~"#1"~is~not~all~numbers:~it~has~"#3". }
+\msg_new:nnn { otd } { no-y } { "#1"~has~no~column~of~numbers~to~plot. }
+\msg_new:nnn { otd } { bad-where } { "#1"~is~not~a~condition~like~acc>0.5~or~model=A. }
+\msg_new:nnn { otd } { bad-type } { "#1"~is~not~a~type~of~plot.~There~are:~line,~scatter,~bar,~hbar,~stacked,~area,~step,~hist,~box,~heatmap. }
+\msg_new:nnn { otd } { bad-stat } { "#1"~is~not~one~of~mean,~sd,~median,~min,~max,~sum,~count. }
+\msg_new:nnn { otd } { no-row } { "#1"~has~no~row~#2~here. }
+\msg_new:nnn { otd } { plot-taken } { Another~package~has~\string\plot:~use~\string\dataplot~instead. }
+
+\int_new:N \g__otd_files_int
+\int_new:N \l__otd_id_int      % the file in hand
+\int_new:N \l__otd_row_int
+\int_new:N \l__otd_col_int
+\int_new:N \l__otd_n_int
+\int_new:N \l__otd_m_int
+\tl_new:N \l__otd_file_tl
+\tl_new:N \l__otd_path_tl
+\tl_new:N \l__otd_key_tl
+\tl_new:N \l__otd_line_tl
+\tl_new:N \l__otd_cell_tl
+\tl_new:N \l__otd_a_tl
+\tl_new:N \l__otd_b_tl
+\tl_new:N \l__otd_out_tl
+\tl_new:N \l__otd_body_tl
+\tl_new:N \l__otd_opts_tl
+\tl_new:N \l__otd_c_tl
+\tl_new:N \l__otd_sepnow_tl
+\seq_new:N \l__otd_fields_seq
+\seq_new:N \l__otd_rows_seq
+\seq_new:N \l__otd_part_seq
+\seq_new:N \l__otd_cols_seq
+\seq_new:N \l__otd_names_seq
+\seq_new:N \l__otd_match_seq
+\seq_new:N \l__otd_cats_seq
+\seq_new:N \l__otd_groups_seq
+\seq_new:N \l__otd_errors_seq
+\seq_new:N \l__otd_labels_seq
+\prop_new:N \l__otd_pos_prop
+\prop_new:N \l__otd_bold_prop
+\bool_new:N \l__otd_quoted_bool
+\bool_new:N \l__otd_closed_bool
+\bool_new:N \l__otd_ok_bool
+\bool_new:N \l__otd_text_x_bool
+\fp_new:N \l__otd_sum_fp
+\fp_new:N \l__otd_sumb_fp
+\fp_new:N \l__otd_sumc_fp
+\fp_new:N \l__otd_sumd_fp
+\fp_new:N \l__otd_lo_fp
+\fp_new:N \l__otd_hi_fp
+\ior_new:N \g__otd_ior
+\str_const:Nx \c__otd_tab_str { \char_generate:nn { 9 } { 12 } }
+\str_const:Nn \c__otd_quote_str { " }
+\regex_const:Nn \c__otd_num_regex { \A [+\-]? (\d+\.?\d*|\.\d+) ([eE][+\-]?\d+)? \Z }
+\regex_const:Nn \c__otd_comma_regex { \A [+\-]? \d* , \d+ ([eE][+\-]?\d+)? \Z }
+\regex_const:Nn \c__otd_where_regex { \A \s* (.+?) \s* (!=|<=|>=|=|<|>) \s* (.*?) \s* \Z }
+
+\tl_new:N \l__otd_d_tl
+\tl_new:N \l__otd_text_tl
+\tl_new:N \l__otd_head_tl
+\tl_new:N \l__otd_plots_tl
+\tl_new:N \l__otd_axisopts_tl
+\int_new:N \l__otd_xc_int
+\int_new:N \l__otd_yc_int
+\int_new:N \l__otd_ec_int
+\int_new:N \l__otd_gc_int
+\int_new:N \l__otd_series_int
+\int_new:N \l__otd_count_int
+\seq_new:N \l__otd_ys_seq
+\seq_new:N \l__otd_mine_seq
+\seq_new:N \l__otd_legend_seq
+\fp_new:N \l__otd_x_fp
+\fp_new:N \l__otd_y_fp
+
+\cs_generate_variant:Nn \str_if_in:nnTF { VV }
+\cs_generate_variant:Nn \str_count:n { e }
+\cs_generate_variant:Nn \str_case:nnTF { V }
+\cs_generate_variant:Nn \str_case:nnF { V }
+\cs_generate_variant:Nn \str_case:nn { V }
+\cs_generate_variant:Nn \str_if_eq:nnTF { VV }
+\cs_generate_variant:Nn \seq_set_split:Nnn { NVV , NnV }
+\cs_generate_variant:Nn \seq_if_in:NnF { NV }
+\cs_generate_variant:Nn \regex_match:NnTF { NV }
+\cs_generate_variant:Nn \regex_match:nnTF { nV }
+\cs_generate_variant:Nn \regex_extract_once:NnNTF { NV }
+\cs_generate_variant:Nn \msg_error:nnnnn { nnxxx }
+\cs_generate_variant:Nn \msg_error:nnnn { nnxx }
+\cs_generate_variant:Nn \msg_error:nnn { nnx }
+\cs_generate_variant:Nn \prop_put:Nnn { Nxx , NVV }
+\cs_generate_variant:Nn \prop_get:NnNF { NV }
+\cs_generate_variant:Nn \tl_set_rescan:Nnn { NnV }
+\cs_generate_variant:Nn \tl_set_eq:NN { cN , cc , Nc }
+\cs_generate_variant:Nn \tl_gset_eq:NN { cN }
+\cs_generate_variant:Nn \tl_if_blank:nF { V }
+\cs_generate_variant:Nn \tl_remove_once:Nn { NV }
+\cs_generate_variant:Nn \tl_remove_all:Nn { Nx }
+\cs_generate_variant:Nn \tl_build_put_right:Nn { Nx }
+\cs_generate_variant:Nn \ior_open:Nn { NV }
+\cs_generate_variant:Nn \file_get_full_name:nNTF { V }
+
+% ---- options ----
+\keys_define:nn { otd / all }
+  {
+    where   .clist_set:N = \l__otd_where_clist ,
+    rows    .tl_set:N = \l__otd_range_tl ,
+    every   .int_set:N = \l__otd_every_int ,
+    sort    .tl_set:N = \l__otd_sort_tl ,
+    sep     .tl_set:N = \l__otd_sep_tl ,
+    header  .bool_set:N = \l__otd_header_bool ,
+    tex     .bool_set:N = \l__otd_tex_bool ,
+    digits  .tl_set:N = \l__otd_digits_tl ,
+    caption .tl_set:N = \l__otd_caption_tl ,
+    label   .tl_set:N = \l__otd_label_tl ,
+    place   .tl_set:N = \l__otd_place_tl ,
+    names   .clist_set:N = \l__otd_names_clist ,
+  }
+\keys_define:nn { otd }
+  {
+    table .inherit:n = otd / all ,
+    plot  .inherit:n = otd / all ,
+    value .inherit:n = otd / all ,
+  }
+\keys_define:nn { otd / table }
+  {
+    columns .clist_set:N = \l__otd_columns_clist ,
+    align   .tl_set:N = \l__otd_align_tl ,
+    font    .tl_set:N = \l__otd_font_tl ,
+    fit     .bool_set:N = \l__otd_fit_bool ,
+    bold    .clist_set:N = \l__otd_bold_clist ,
+    long    .tl_set:N = \l__otd_long_tl ,
+    long    .default:n = true ,
+  }
+\keys_define:nn { otd / plot }
+  {
+    type    .tl_set:N = \l__otd_type_tl ,
+    x       .tl_set:N = \l__otd_x_tl ,
+    y       .clist_set:N = \l__otd_y_clist ,
+    group   .tl_set:N = \l__otd_group_tl ,
+    error   .clist_set:N = \l__otd_error_clist ,
+    trend   .bool_set:N = \l__otd_trend_bool ,
+    xlabel  .tl_set:N = \l__otd_xlabel_tl ,
+    ylabel  .tl_set:N = \l__otd_ylabel_tl ,
+    title   .tl_set:N = \l__otd_title_tl ,
+    legend  .tl_set:N = \l__otd_legend_tl ,
+    xmin    .tl_set:N = \l__otd_xmin_tl ,
+    xmax    .tl_set:N = \l__otd_xmax_tl ,
+    ymin    .tl_set:N = \l__otd_ymin_tl ,
+    ymax    .tl_set:N = \l__otd_ymax_tl ,
+    log     .tl_set:N = \l__otd_log_tl ,
+    bins    .tl_set:N = \l__otd_bins_tl ,
+    values  .bool_set:N = \l__otd_values_bool ,
+    markers .bool_set:N = \l__otd_markers_bool ,
+    smooth  .bool_set:N = \l__otd_smooth_bool ,
+    grid    .bool_set:N = \l__otd_grid_bool ,
+    width   .tl_set:N = \l__otd_width_tl ,
+    height  .tl_set:N = \l__otd_height_tl ,
+    axis    .tl_set:N = \l__otd_axis_tl ,
+    style   .tl_set:N = \l__otd_style_tl ,
+  }
+
+\int_set:Nn \l__otd_every_int { 1 }
+\bool_set_true:N \l__otd_header_bool
+\tl_set:Nn \l__otd_place_tl { htbp }
+\tl_set:Nn \l__otd_xlabel_tl { \q_no_value }
+\tl_set:Nn \l__otd_ylabel_tl { \q_no_value }
+\tl_set:Nn \l__otd_bins_tl { 10 }
+\bool_set_true:N \l__otd_markers_bool
+\bool_set_true:N \l__otd_grid_bool
+\tl_set:Nn \l__otd_width_tl { 0.8 \linewidth }
+\tl_set:Nn \l__otd_height_tl { 0.5\linewidth }
+
+% ---- reading: every cell is kept as plain characters in \g__otd_<file>_<row>_<column>_tl; row 0 has the names ----
+\cs_new:Npn \__otd_cell:nn #1#2 { g__otd_ \int_use:N \l__otd_id_int _ \int_eval:n {#1} _ \int_eval:n {#2} _tl }
+\cs_new:Npn \__otd_num:nn #1#2 { g__otd_num_ \int_use:N \l__otd_id_int _ \int_eval:n {#1} _ \int_eval:n {#2} _tl }
+\cs_new:Npn \__otd_rows: { \int_use:c { g__otd_rows_ \int_use:N \l__otd_id_int _int } }
+\cs_new:Npn \__otd_cols: { \int_use:c { g__otd_cols_ \int_use:N \l__otd_id_int _int } }
+
+% #1 file. T: it is there, and \l__otd_id_int is set
+\cs_new_protected:Npn \__otd_load:nT #1#2
+  {
+    \tl_set:Nx \l__otd_file_tl { \tl_to_str:n {#1} }
+    \tl_trim_spaces:N \l__otd_file_tl
+    \file_get_full_name:VNTF \l__otd_file_tl \l__otd_path_tl
+      {
+        \tl_set:Nx \l__otd_key_tl { g__otd_id_ \l__otd_file_tl / \tl_to_str:N \l__otd_sep_tl / \bool_if:NTF \l__otd_header_bool { h } { n } _int }
+        \int_if_exist:cF { \l__otd_key_tl } { \__otd_read: }
+        \int_set_eq:Nc \l__otd_id_int { \l__otd_key_tl }
+        #2
+      }
+      { \msg_error:nnx { otd } { no-file } { \l__otd_file_tl } }
+  }
+
+\cs_new_protected:Npn \__otd_read:
+  {
+    \int_gincr:N \g__otd_files_int
+    \int_new:c { \l__otd_key_tl }
+    \int_gset_eq:cN { \l__otd_key_tl } \g__otd_files_int
+    \int_set_eq:NN \l__otd_id_int \g__otd_files_int
+    \int_new:c { g__otd_rows_ \int_use:N \l__otd_id_int _int }
+    \int_new:c { g__otd_cols_ \int_use:N \l__otd_id_int _int }
+    \int_set:Nn \l__otd_row_int { \bool_if:NTF \l__otd_header_bool { -1 } { 0 } }
+    \tl_clear:N \l__otd_sepnow_tl
+    \seq_clear:N \l__otd_fields_seq
+    \tl_clear:N \l__otd_cell_tl
+    \bool_set_false:N \l__otd_quoted_bool
+    \ior_open:NV \g__otd_ior \l__otd_path_tl
+    \ior_str_map_inline:Nn \g__otd_ior { \__otd_line:n {##1} }
+    \ior_close:N \g__otd_ior
+    \bool_if:NT \l__otd_quoted_bool { \bool_set_false:N \l__otd_quoted_bool \__otd_push: \__otd_store: }
+    \int_gset:cn { g__otd_rows_ \int_use:N \l__otd_id_int _int } { \int_max:nn { 0 } { \l__otd_row_int } }
+    \bool_if:NF \l__otd_header_bool
+      { \int_step_inline:nn { \__otd_cols: } { \tl_gset:cx { \__otd_cell:nn { 0 } {##1} } { \tl_to_str:n {##1} } } }
+  }
+
+\cs_new_protected:Npn \__otd_line:n #1
+  {
+    \tl_set:Nn \l__otd_line_tl {#1}
+    \tl_if_empty:NT \l__otd_sepnow_tl { \__otd_first: }
+    \bool_if:NTF \l__otd_quoted_bool
+      { \__otd_split: }
+      {
+        \tl_if_blank:VF \l__otd_line_tl
+          {
+            \str_if_in:VVTF \l__otd_line_tl \c__otd_quote_str
+              { \__otd_split: }
+              { \seq_set_split:NVV \l__otd_fields_seq \l__otd_sepnow_tl \l__otd_line_tl \__otd_store: }
+          }
+      }
+  }
+
+% the first line: without the mark that Excel puts in front, and with the separator it has most of
+\cs_new_protected:Npn \__otd_first:
+  {
+    \sys_if_engine_pdftex:TF
+      { \tl_set:Nx \l__otd_a_tl { \char_generate:nn { "EF } { 12 } \char_generate:nn { "BB } { 12 } \char_generate:nn { "BF } { 12 } } }
+      { \tl_set:Nx \l__otd_a_tl { \char_generate:nn { "FEFF } { 12 } } }
+    \tl_remove_once:NV \l__otd_line_tl \l__otd_a_tl
+    \tl_if_empty:NTF \l__otd_sep_tl
+      {
+        \int_zero:N \l__otd_n_int
+        \tl_set:Nn \l__otd_sepnow_tl { , }
+        \tl_map_inline:nn { , ; \c__otd_tab_str | }
+          {
+            \tl_set:Nx \l__otd_a_tl {##1}
+            \seq_set_split:NVV \l__otd_part_seq \l__otd_a_tl \l__otd_line_tl
+            \int_compare:nNnT { \seq_count:N \l__otd_part_seq } > { \l__otd_n_int + 1 }
+              {
+                \int_set:Nn \l__otd_n_int { \seq_count:N \l__otd_part_seq - 1 }
+                \tl_set_eq:NN \l__otd_sepnow_tl \l__otd_a_tl
+              }
+          }
+      }
+      {
+        \tl_set:Nx \l__otd_sepnow_tl { \tl_to_str:N \l__otd_sep_tl }
+        \str_if_eq:VnT \l__otd_sepnow_tl { tab } { \tl_set_eq:NN \l__otd_sepnow_tl \c__otd_tab_str }
+      }
+  }
+
+% a line with quotes: a separator between them is text, "" is a quote, and a line may end inside them
+\cs_new_protected:Npn \__otd_split:
+  {
+    \bool_if:NTF \l__otd_quoted_bool
+      { \tl_put_right:Nn \l__otd_cell_tl { ~ } }
+      { \seq_clear:N \l__otd_fields_seq \tl_clear:N \l__otd_cell_tl }
+    \bool_set_false:N \l__otd_closed_bool
+    \str_map_inline:Nn \l__otd_line_tl
+      {
+        \str_if_eq:VnTF \c__otd_quote_str {##1}
+          {
+            \bool_if:NTF \l__otd_quoted_bool
+              { \bool_set_false:N \l__otd_quoted_bool \bool_set_true:N \l__otd_closed_bool }
+              {
+                \bool_if:NT \l__otd_closed_bool { \tl_put_right:Nn \l__otd_cell_tl {##1} }
+                \bool_set_true:N \l__otd_quoted_bool
+              }
+          }
+          {
+            \bool_set_false:N \l__otd_closed_bool
+            \bool_lazy_and:nnTF { ! \l__otd_quoted_bool } { \str_if_eq_p:Vn \l__otd_sepnow_tl {##1} }
+              { \__otd_push: }
+              { \tl_put_right:Nn \l__otd_cell_tl {##1} }
+          }
+      }
+    \bool_if:NF \l__otd_quoted_bool { \__otd_push: \__otd_store: }
+  }
+\cs_new_protected:Npn \__otd_push:
+  {
+    \tl_trim_spaces:N \l__otd_cell_tl
+    \seq_put_right:NV \l__otd_fields_seq \l__otd_cell_tl
+    \tl_clear:N \l__otd_cell_tl
+  }
+\cs_new_protected:Npn \__otd_store:
+  {
+    \int_incr:N \l__otd_row_int
+    \int_zero:N \l__otd_col_int
+    \seq_map_inline:Nn \l__otd_fields_seq
+      {
+        \int_incr:N \l__otd_col_int
+        \tl_gset:cn { \__otd_cell:nn { \l__otd_row_int } { \l__otd_col_int } } {##1}
+      }
+    \int_compare:nNnT { \l__otd_col_int } > { \__otd_cols: }
+      { \int_gset_eq:cN { g__otd_cols_ \int_use:N \l__otd_id_int _int } \l__otd_col_int }
+  }
+
+% the text of a cell; a short row has none in its last columns
+\cs_new:Npn \__otd_get:nn #1#2 { \tl_if_exist:cT { \__otd_cell:nn {#1} {#2} } { \exp_not:v { \__otd_cell:nn {#1} {#2} } } }
+
+% ---- numbers: a column has them if every cell that is not empty is one ----
+\cs_new:Npn \__otd_kind: { g__otd_kind_ \int_use:N \l__otd_id_int _ }
+% whether \l__otd_a_tl is a number; a regex takes long and a file has many cells, so 12, -3.4 and plain words are told without it
+\int_new:N \l__otd_look_int % 0 no number, 1 a number, 2 the regex is to say
+\cs_new_protected:Npn \__otd_look:
+  {
+    \int_set:Nn \l__otd_look_int { \exp_after:wN \__otd_look:N \l__otd_a_tl \q_stop }
+  }
+\cs_new:Npn \__otd_look:N #1
+  {
+    \if_int_compare:w `#1 = `- \exp_stop_f: \exp_after:wN \__otd_look_start:N
+    \else: \exp_after:wN \__otd_look_start:N \exp_after:wN #1
+    \fi:
+  }
+\cs_new:Npn \__otd_look_start:N #1
+  {
+    \token_if_eq_meaning:NNTF #1 \q_stop { 0 }
+      {
+        \__otd_if_digit:NTF #1 { \__otd_look_rest:nN { 0 } }
+          { \str_case:nnTF {#1} { { + } { } { . } { } { , } { } } { 2 } { 0 } \use_none_delimit_by_q_stop:w }
+      }
+  }
+\cs_new:Npn \__otd_look_rest:nN #1#2
+  {
+    \token_if_eq_meaning:NNTF #2 \q_stop { 1 }
+      {
+        \__otd_if_digit:NTF #2 { \__otd_look_rest:nN {#1} }
+          {
+            \bool_lazy_and:nnTF { \int_compare_p:nNn {#1} = { 0 } } { \str_if_eq_p:nn {#2} { . } }
+              { \__otd_look_rest:nN { 1 } }
+              { 2 \use_none_delimit_by_q_stop:w }
+          }
+      }
+  }
+\prg_new_conditional:Npnn \__otd_if_digit:N #1 { TF }
+  {
+    \if_int_compare:w `#1 < `0 \exp_stop_f: \prg_return_false:
+    \else: \if_int_compare:w `#1 > `9 \exp_stop_f: \prg_return_false: \else: \prg_return_true: \fi:
+    \fi:
+  }
+\cs_new_protected:Npn \__otd_is_number:TF
+  {
+    \__otd_look:
+    \int_case:nnF { \l__otd_look_int } { { 0 } { \use_ii:nn } { 1 } { \use_i:nn } }
+      { \regex_match:NVTF \c__otd_num_regex \l__otd_a_tl }
+  }
+\cs_new_protected:Npn \__otd_is_comma:TF
+  {
+    \int_compare:nNnTF { \l__otd_look_int } = { 0 } { \use_ii:nn }
+      { \regex_match:NVTF \c__otd_comma_regex \l__otd_a_tl }
+  }
+\cs_new_protected:Npn \__otd_numbers:n #1
+  {
+    \tl_if_exist:cF { \__otd_kind: \int_eval:n {#1} _tl }
+      {
+        \tl_clear:N \l__otd_c_tl % the first cell that is no number
+        \tl_set:Nn \l__otd_b_tl { empty }
+        \int_step_inline:nn { \__otd_rows: }
+          {
+            \tl_set:Nx \l__otd_a_tl { \__otd_get:nn {##1} {#1} }
+            \str_case:VnTF \l__otd_a_tl { { } { } { NA } { } { NaN } { } { nan } { } { N/A } { } { null } { } { - } { } }
+              { \tl_clear:N \l__otd_a_tl }
+              {
+                \__otd_is_number:TF
+                  {
+                    \str_if_eq:VnT \l__otd_b_tl { empty } { \tl_set:Nn \l__otd_b_tl { whole } }
+                    \str_if_in:NnT \l__otd_a_tl { . } { \tl_set:Nn \l__otd_b_tl { decimal } }
+                  }
+                  {
+                    \__otd_is_comma:TF
+                      {
+                        \str_replace_all:Nnn \l__otd_a_tl { , } { . }
+                        \tl_set:Nn \l__otd_b_tl { decimal }
+                      }
+                      { \tl_if_empty:NT \l__otd_c_tl { \tl_set_eq:NN \l__otd_c_tl \l__otd_a_tl } \tl_clear:N \l__otd_a_tl }
+                  }
+              }
+            \tl_gset_eq:cN { \__otd_num:nn {##1} {#1} } \l__otd_a_tl
+          }
+        \tl_if_empty:NF \l__otd_c_tl { \tl_set:Nn \l__otd_b_tl { text } }
+        \tl_gset_eq:cN { \__otd_kind: \int_eval:n {#1} _tl } \l__otd_b_tl
+        \tl_gset_eq:cN { \__otd_kind: \int_eval:n {#1} _bad_tl } \l__otd_c_tl
+      }
+  }
+\cs_new:Npn \__otd_kind:n #1 { \tl_use:c { \__otd_kind: \int_eval:n {#1} _tl } }
+\prg_new_conditional:Npnn \__otd_if_numbers:n #1 { TF , T , F , p }
+  {
+    \str_if_eq:eeTF { \__otd_kind:n {#1} } { text } { \prg_return_false: }
+      { \str_if_eq:eeTF { \__otd_kind:n {#1} } { empty } { \prg_return_false: } { \prg_return_true: } }
+  }
+\cs_new_protected:Npn \__otd_must_be_numbers:n #1
+  {
+    \__otd_numbers:n {#1}
+    \__otd_if_numbers:nF {#1}
+      { \msg_error:nnxxx { otd } { no-numbers } { \l__otd_file_tl } { \__otd_get:nn { 0 } {#1} } { \tl_use:c { \__otd_kind: \int_eval:n {#1} _bad_tl } } }
+  }
+
+% #1: a column as the user names it; #2: the integer that gets its number, 0 if there is none
+\cs_new_protected:Npn \__otd_column:nN #1#2
+  {
+    \int_zero:N #2
+    \tl_set:Nx \l__otd_a_tl { \tl_to_str:n {#1} }
+    \tl_remove_all:Nx \l__otd_a_tl { \c_backslash_str } % \% and \_ in the document are % and _ in the file
+    \tl_trim_spaces:N \l__otd_a_tl
+    \int_step_inline:nn { \__otd_cols: }
+      {
+        \int_compare:nNnT {#2} = { 0 }
+          { \str_if_eq:eeT { \l__otd_a_tl } { \__otd_get:nn { 0 } {##1} } { \int_set:Nn #2 {##1} } }
+      }
+    \int_compare:nNnT {#2} = { 0 }
+      {
+        \regex_match:nVTF { \A \d{1,4} \Z } \l__otd_a_tl { \int_set:Nn #2 { \l__otd_a_tl } } { }
+        \int_compare:nNnT {#2} > { \__otd_cols: } { \int_zero:N #2 }
+      }
+    \int_compare:nNnT {#2} = { 0 }
+      {
+        \seq_clear:N \l__otd_part_seq
+        \int_step_inline:nn { \__otd_cols: } { \seq_put_right:Nx \l__otd_part_seq { \__otd_get:nn { 0 } {##1} } }
+        \msg_error:nnxxx { otd } { no-column } { \l__otd_file_tl } { \l__otd_a_tl } { \seq_use:Nn \l__otd_part_seq { ,~ } }
+      }
+  }
+\cs_generate_variant:Nn \__otd_column:nN { VN }
+
+% ---- which rows, and in what order: \l__otd_rows_seq ----
+\cs_new_protected:Npn \__otd_select:
+  {
+    \seq_clear:N \l__otd_rows_seq
+    \int_step_inline:nn { \__otd_rows: } { \seq_put_right:Nn \l__otd_rows_seq {##1} }
+    \clist_map_inline:Nn \l__otd_where_clist { \__otd_where:n {##1} }
+    \tl_if_empty:NF \l__otd_sort_tl { \__otd_sort: }
+    \tl_if_empty:NF \l__otd_range_tl
+      {
+        \seq_set_split:NnV \l__otd_part_seq { - } \l__otd_range_tl
+        \int_set:Nn \l__otd_n_int { 0 \seq_item:Nn \l__otd_part_seq { 1 } }
+        \int_set:Nn \l__otd_m_int { 0 \seq_item:Nn \l__otd_part_seq { -1 } }
+        \int_compare:nNnT { \l__otd_m_int } = { 0 } { \int_set_eq:NN \l__otd_m_int \c_max_int }
+        \__otd_keep:n { \int_compare_p:nNn { ##1 } > { \l__otd_n_int - 1 } && \int_compare_p:nNn { ##1 } < { \l__otd_m_int + 1 } }
+      }
+    \int_compare:nNnT { \l__otd_every_int } > { 1 }
+      { \__otd_keep:n { \int_compare_p:nNn { \int_mod:nn { ##1 - 1 } { \l__otd_every_int } } = { 0 } } }
+  }
+% keeps the rows whose place in the list fits #1
+\cs_new_protected:Npn \__otd_keep:n #1
+  {
+    \cs_set_protected:Npn \__otd_keep_aux:nn ##1##2 { \bool_if:nT {#1} { \seq_put_right:Nn \l__otd_part_seq {##2} } }
+    \seq_clear:N \l__otd_part_seq
+    \seq_map_indexed_function:NN \l__otd_rows_seq \__otd_keep_aux:nn
+    \seq_set_eq:NN \l__otd_rows_seq \l__otd_part_seq
+  }
+\cs_new_protected:Npn \__otd_where:n #1
+  {
+    \tl_set:Nx \l__otd_a_tl { \tl_to_str:n {#1} }
+    \regex_extract_once:NVNTF \c__otd_where_regex \l__otd_a_tl \l__otd_match_seq
+      {
+        \tl_set:Nx \l__otd_b_tl { \seq_item:Nn \l__otd_match_seq { 2 } }
+        \exp_args:Nx \__otd_column:nN { \seq_item:Nn \l__otd_match_seq { 2 } } \l__otd_col_int
+        \int_compare:nNnT { \l__otd_col_int } > { 0 }
+          {
+            \__otd_numbers:n { \l__otd_col_int }
+            \tl_set:Nx \l__otd_b_tl { \seq_item:Nn \l__otd_match_seq { 3 } }
+            \tl_set:Nx \l__otd_c_tl { \seq_item:Nn \l__otd_match_seq { 4 } }
+            \regex_match:NVTF \c__otd_num_regex \l__otd_c_tl { \bool_set_true:N \l__otd_ok_bool } { \bool_set_false:N \l__otd_ok_bool }
+            \seq_clear:N \l__otd_part_seq
+            \seq_map_inline:Nn \l__otd_rows_seq
+              {
+                \__otd_fits:nTF {##1} { \seq_put_right:Nn \l__otd_part_seq {##1} } { }
+              }
+            \seq_set_eq:NN \l__otd_rows_seq \l__otd_part_seq
+          }
+      }
+      { \msg_error:nnx { otd } { bad-where } {#1} }
+  }
+% the cell of row #1 against \l__otd_c_tl: as numbers if both are, else only whether the texts are the same
+\prg_new_protected_conditional:Npnn \__otd_fits:n #1 { TF }
+  {
+    \tl_set:Nx \l__otd_a_tl { \tl_use:c { \__otd_num:nn {#1} { \l__otd_col_int } } }
+    \bool_lazy_and:nnTF { \l__otd_ok_bool } { ! \tl_if_empty_p:N \l__otd_a_tl }
+      {
+        \fp_compare:nNnTF { \l__otd_a_tl } = { \l__otd_c_tl }
+          { \tl_set:Nn \l__otd_d_tl { = } }
+          { \tl_set:Nx \l__otd_d_tl { \fp_compare:nNnTF { \l__otd_a_tl } < { \l__otd_c_tl } { < } { > } } }
+      }
+      { \tl_set:Nx \l__otd_d_tl { \str_if_eq:eeTF { \__otd_get:nn {#1} { \l__otd_col_int } } { \l__otd_c_tl } { = } { ? } } }
+    \str_if_eq:VnTF \l__otd_b_tl { != }
+      { \str_if_eq:VnTF \l__otd_d_tl { = } { \prg_return_false: } { \prg_return_true: } }
+      { \str_if_in:VVTF \l__otd_b_tl \l__otd_d_tl { \prg_return_true: } { \prg_return_false: } }
+  }
+
+\cs_new_protected:Npn \__otd_sort:
+  {
+    \bool_set_false:N \l__otd_ok_bool % true: from high to low
+    \tl_set:Nx \l__otd_c_tl { \tl_to_str:N \l__otd_sort_tl }
+    \tl_trim_spaces:N \l__otd_c_tl
+    \str_if_eq:eeT { \str_head:N \l__otd_c_tl } { - }
+      { \bool_set_true:N \l__otd_ok_bool \tl_set:Nx \l__otd_c_tl { \str_tail:N \l__otd_c_tl } }
+    \__otd_column:VN \l__otd_c_tl \l__otd_col_int
+    \int_compare:nNnT { \l__otd_col_int } > { 0 }
+      {
+        \__otd_numbers:n { \l__otd_col_int }
+        \__otd_if_numbers:nTF { \l__otd_col_int }
+          {
+            \seq_sort:Nn \l__otd_rows_seq
+              {
+                \tl_set_eq:Nc \l__otd_a_tl { \__otd_num:nn {##1} { \l__otd_col_int } }
+                \tl_set_eq:Nc \l__otd_b_tl { \__otd_num:nn {##2} { \l__otd_col_int } }
+                \tl_if_empty:NTF \l__otd_a_tl % empty cells last, either way
+                  { \tl_if_empty:NTF \l__otd_b_tl { \sort_return_same: } { \sort_return_swapped: } }
+                  {
+                    \tl_if_empty:NTF \l__otd_b_tl { \sort_return_same: }
+                      {
+                        \fp_compare:nNnTF { \l__otd_a_tl } = { \l__otd_b_tl } { \sort_return_same: }
+                          {
+                            \bool_xor:nnTF { \fp_compare_p:nNn { \l__otd_a_tl } > { \l__otd_b_tl } } { \l__otd_ok_bool }
+                              { \sort_return_swapped: } { \sort_return_same: }
+                          }
+                      }
+                  }
+              }
+          }
+          {
+            \seq_sort:Nn \l__otd_rows_seq
+              {
+                \tl_set:Nx \l__otd_a_tl { \__otd_get:nn {##1} { \l__otd_col_int } }
+                \tl_set:Nx \l__otd_b_tl { \__otd_get:nn {##2} { \l__otd_col_int } }
+                \str_if_eq:VVTF \l__otd_a_tl \l__otd_b_tl { \sort_return_same: }
+                  {
+                    \bool_if:NTF \l__otd_ok_bool
+                      { \__otd_before:VVTF \l__otd_a_tl \l__otd_b_tl { \sort_return_swapped: } { \sort_return_same: } }
+                      { \__otd_before:VVTF \l__otd_b_tl \l__otd_a_tl { \sort_return_swapped: } { \sort_return_same: } }
+                  }
+              }
+          }
+      }
+  }
+\cs_new:Npn \__otd_before:nnTF #1#2 { \str_compare:nNnTF {#1} < {#2} }
+\cs_generate_variant:Nn \__otd_before:nnTF { VV }
+
+% ---- the text of a cell as LaTeX: #1 the text, #2 where it goes ----
+\cs_new_protected:Npn \__otd_text:nN #1#2
+  {
+    \tl_set:Nx \l__otd_a_tl {#1}
+    \bool_if:NF \l__otd_tex_bool
+      {
+        \tl_clear:N \l__otd_text_tl
+        \str_map_inline:Nn \l__otd_a_tl
+          {
+            \str_case_e:nnF {##1}
+              {
+                { \c_backslash_str } { \tl_put_right:Nx \l__otd_text_tl { \tl_to_str:n { \textbackslash {} } } }
+                { \c_left_brace_str } { \tl_put_right:Nx \l__otd_text_tl { \c_backslash_str \c_left_brace_str } }
+                { \c_right_brace_str } { \tl_put_right:Nx \l__otd_text_tl { \c_backslash_str \c_right_brace_str } }
+                { \c_dollar_str } { \tl_put_right:Nx \l__otd_text_tl { \c_backslash_str \c_dollar_str } }
+                { \c_ampersand_str } { \tl_put_right:Nx \l__otd_text_tl { \c_backslash_str \c_ampersand_str } }
+                { \c_hash_str } { \tl_put_right:Nx \l__otd_text_tl { \c_backslash_str \c_hash_str } }
+                { \c_percent_str } { \tl_put_right:Nx \l__otd_text_tl { \c_backslash_str \c_percent_str } }
+                { \c_underscore_str } { \tl_put_right:Nx \l__otd_text_tl { \c_backslash_str \c_underscore_str } }
+                { \c_circumflex_str } { \tl_put_right:Nx \l__otd_text_tl { \tl_to_str:n { \textasciicircum {} } } }
+                { \c_tilde_str } { \tl_put_right:Nx \l__otd_text_tl { \tl_to_str:n { \textasciitilde {} } } }
+                { < } { \tl_put_right:Nx \l__otd_text_tl { \tl_to_str:n { \textless {} } } }
+                { > } { \tl_put_right:Nx \l__otd_text_tl { \tl_to_str:n { \textgreater {} } } }
+                { | } { \tl_put_right:Nx \l__otd_text_tl { \tl_to_str:n { \textbar {} } } }
+              }
+              { \tl_put_right:Nn \l__otd_text_tl {##1} }
+          }
+        \tl_set_eq:NN \l__otd_a_tl \l__otd_text_tl
+      }
+    \tl_set_rescan:NnV #2 { \cctab_select:N \c_document_cctab } \l__otd_a_tl
+  }
+
+% ---- a number: #1 it, #2 whether it is to have `digits`, #3 where it goes ----
+\cs_new_protected:Npn \__otd_number:nnN #1#2#3
+  {
+    \tl_set:Nx #3 {#1}
+    \bool_lazy_or:nnF { \tl_if_empty_p:N #3 } { \tl_if_empty_p:N \l__otd_digits_tl }
+      {
+        \bool_if:nT {#2}
+          {
+            \tl_set:Nx #3 { \fp_to_decimal:n { round ( #3 , \l__otd_digits_tl ) } }
+            \fp_compare:nNnT {#3} = { 0 } { \tl_set:Nn #3 { 0 } } % not -0
+            \int_compare:nNnT { \l__otd_digits_tl } > { 0 }
+              {
+                \tl_if_in:NnF #3 { . } { \tl_put_right:Nn #3 { . } }
+                \seq_set_split:NnV \l__otd_part_seq { . } #3
+                \tl_put_right:Nx #3
+                  { \prg_replicate:nn { \int_max:nn { 0 } { \l__otd_digits_tl - \str_count:e { \seq_item:Nn \l__otd_part_seq { 2 } } } } { 0 } }
+              }
+          }
+      }
+    \str_if_eq:eeT { \str_head:N #3 } { - } { \tl_set:Nx #3 { \exp_not:n { \ensuremath { - } } \str_tail:N #3 } }
+  }
+
+% ---- \datatable ----
+\cs_new_protected:Npn \__otd_table:n #1
+  {
+    \__otd_load:nT {#1}
+      {
+        \__otd_select:
+        \seq_clear:N \l__otd_cols_seq
+        \clist_if_empty:NTF \l__otd_columns_clist
+          { \int_step_inline:nn { \__otd_cols: } { \seq_put_right:Nn \l__otd_cols_seq {##1} } }
+          { \clist_map_inline:Nn \l__otd_columns_clist { \__otd_add_column:nN {##1} \l__otd_cols_seq } }
+        \bool_lazy_or:nnTF { \seq_if_empty_p:N \l__otd_rows_seq } { \seq_if_empty_p:N \l__otd_cols_seq }
+          { \msg_error:nnx { otd } { empty } { \l__otd_file_tl } }
+          { \__otd_table_body: \__otd_table_out: }
+      }
+  }
+\cs_new_protected:Npn \__otd_add_column:nN #1#2
+  {
+    \__otd_column:nN {#1} \l__otd_col_int
+    \int_compare:nNnT { \l__otd_col_int } > { 0 } { \seq_put_right:NV #2 \l__otd_col_int }
+  }
+
+% `bold`: for each column, the number to look for, in \l__otd_bold_prop
+\cs_new_protected:Npn \__otd_find_bold:n #1
+  {
+    \tl_if_in:nnTF {#1} { = }
+      {
+        \seq_set_split:Nnn \l__otd_part_seq { = } {#1}
+        \seq_pop_left:NN \l__otd_part_seq \l__otd_b_tl
+        \seq_pop_left:NN \l__otd_part_seq \l__otd_d_tl
+        \__otd_column:VN \l__otd_b_tl \l__otd_col_int
+        \int_compare:nNnT { \l__otd_col_int } > { 0 } { \__otd_best:n { \l__otd_col_int } }
+      }
+      { \tl_set:Nn \l__otd_d_tl {#1} \seq_map_inline:Nn \l__otd_cols_seq { \__otd_best:n {##1} } }
+  }
+\cs_new_protected:Npn \__otd_best:n #1
+  {
+    \__otd_numbers:n {#1}
+    \__otd_if_numbers:nT {#1}
+      {
+        \__otd_extent:n {#1}
+        \prop_put:Nxx \l__otd_bold_prop { \int_eval:n {#1} }
+          { \str_if_eq:VnTF \l__otd_d_tl { min } { \fp_use:N \l__otd_lo_fp } { \fp_use:N \l__otd_hi_fp } }
+      }
+  }
+% the lowest and the highest number of a column in the chosen rows
+\cs_new_protected:Npn \__otd_extent:n #1
+  {
+    \fp_set_eq:NN \l__otd_lo_fp \c_inf_fp
+    \fp_set_eq:NN \l__otd_hi_fp \c_minus_inf_fp
+    \seq_map_inline:Nn \l__otd_rows_seq
+      {
+        \tl_if_empty:cF { \__otd_num:nn {##1} {#1} }
+          {
+            \fp_set:Nn \l__otd_x_fp { \tl_use:c { \__otd_num:nn {##1} {#1} } }
+            \fp_compare:nNnT \l__otd_x_fp < \l__otd_lo_fp { \fp_set_eq:NN \l__otd_lo_fp \l__otd_x_fp }
+            \fp_compare:nNnT \l__otd_x_fp > \l__otd_hi_fp { \fp_set_eq:NN \l__otd_hi_fp \l__otd_x_fp }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__otd_table_body:
+  {
+    \prop_clear:N \l__otd_bold_prop
+    \clist_map_inline:Nn \l__otd_bold_clist { \__otd_find_bold:n {##1} }
+    \seq_map_inline:Nn \l__otd_cols_seq { \__otd_numbers:n {##1} }
+    \tl_if_empty:NT \l__otd_align_tl
+      { \tl_set:Nx \l__otd_align_tl { \seq_map_function:NN \l__otd_cols_seq \__otd_align:n } }
+    \tl_clear:N \l__otd_head_tl
+    \seq_map_indexed_inline:Nn \l__otd_cols_seq
+      {
+        \__otd_name:nn {##1} {##2}
+        \int_compare:nNnT {##1} > { 1 } { \tl_put_right:Nn \l__otd_head_tl { & } }
+        \tl_put_right:Nx \l__otd_head_tl { { \exp_not:V \l__otd_out_tl } }
+      }
+    \tl_build_begin:N \l__otd_body_tl
+    \seq_map_inline:Nn \l__otd_rows_seq
+      {
+        \bool_set_false:N \l__otd_ok_bool
+        \seq_map_inline:Nn \l__otd_cols_seq
+          {
+            \bool_if:NT \l__otd_ok_bool { \tl_build_put_right:Nn \l__otd_body_tl { & } }
+            \bool_set_true:N \l__otd_ok_bool
+            \__otd_table_cell:nn {##1} {####1}
+          }
+        \tl_build_put_right:Nn \l__otd_body_tl { \\ }
+      }
+    \tl_build_end:N \l__otd_body_tl
+  }
+\cs_new:Npn \__otd_align:n #1 { \__otd_if_numbers:nTF {#1} { r } { l } }
+\cs_new_protected:Npn \__otd_table_cell:nn #1#2
+  {
+    \__otd_if_numbers:nTF {#2}
+      {
+        \__otd_number:nnN { \tl_use:c { \__otd_num:nn {#1} {#2} } } { \str_if_eq_p:ee { \__otd_kind:n {#2} } { decimal } } \l__otd_out_tl
+        \tl_if_empty:NT \l__otd_out_tl { \__otd_text:nN { \__otd_get:nn {#1} {#2} } \l__otd_out_tl } % NA stays NA
+        \prop_get:NnNT \l__otd_bold_prop {#2} \l__otd_b_tl
+          {
+            \tl_if_empty:cF { \__otd_num:nn {#1} {#2} }
+              {
+                \fp_compare:nNnT { \tl_use:c { \__otd_num:nn {#1} {#2} } } = { \l__otd_b_tl }
+                  { \tl_set:Nx \l__otd_out_tl { \exp_not:N \textbf { \exp_not:V \l__otd_out_tl } } }
+              }
+          }
+      }
+      { \__otd_text:nN { \__otd_get:nn {#1} {#2} } \l__otd_out_tl }
+    \tl_build_put_right:Nx \l__otd_body_tl { { \exp_not:V \l__otd_out_tl } }
+  }
+% #1: the place among those shown, #2: the column. Its name, as the user or the file has it, goes to \l__otd_out_tl
+\cs_new_protected:Npn \__otd_name:nn #1#2
+  {
+    \tl_set:Nx \l__otd_out_tl { \clist_item:Nn \l__otd_names_clist {#1} }
+    \tl_if_empty:NT \l__otd_out_tl { \__otd_text:nN { \__otd_get:nn { 0 } {#2} } \l__otd_out_tl }
+  }
+
+\cs_new_protected:Npn \__otd_table_out:
+  {
+    \str_if_eq:VnTF \l__otd_long_tl { true } { \bool_set_true:N \l__otd_ok_bool }
+      {
+        \bool_set:Nn \l__otd_ok_bool
+          { \tl_if_empty_p:N \l__otd_long_tl && \int_compare_p:nNn { \seq_count:N \l__otd_rows_seq } > { 45 } }
+      }
+    \bool_if:NTF \l__otd_ok_bool
+      {
+        \par \group_begin: \l__otd_font_tl
+        \use:x % the caption has to come first in the table, with nothing before it
+          {
+            \exp_not:N \begin { longtable } { \exp_not:V \l__otd_align_tl }
+            \tl_if_empty:NF \l__otd_caption_tl
+              {
+                \exp_not:N \caption { \exp_not:V \l__otd_caption_tl }
+                \tl_if_empty:NF \l__otd_label_tl { \exp_not:N \label { \exp_not:V \l__otd_label_tl } }
+                \exp_not:n { \\ }
+              }
+          }
+        \toprule \l__otd_head_tl \\ \midrule \endfirsthead
+        \toprule \l__otd_head_tl \\ \midrule \endhead
+        \bottomrule \endfoot
+        \l__otd_body_tl
+        \end { longtable }
+        \group_end:
+      }
+      {
+        \__otd_float:nn { table }
+          {
+            \l__otd_font_tl
+            \bool_if:NTF \l__otd_fit_bool
+              { \resizebox { \ifdim \width > \linewidth \linewidth \else \width \fi } { ! } { \__otd_tabular: } }
+              { \__otd_tabular: }
+          }
+      }
+  }
+\cs_new_protected:Npn \__otd_tabular:
+  {
+    \use:x { \exp_not:N \begin { tabular } { \exp_not:V \l__otd_align_tl } }
+    \toprule \l__otd_head_tl \\ \midrule \l__otd_body_tl \bottomrule
+    \end { tabular }
+  }
+\cs_new_protected:Npn \__otd_caption:
+  {
+    \exp_args:NV \caption \l__otd_caption_tl
+    \tl_if_empty:NF \l__otd_label_tl { \exp_args:NV \label \l__otd_label_tl }
+  }
+% #1 table or figure, #2 the thing; without a caption the thing alone, where it is written
+\cs_new_protected:Npn \__otd_float:nn #1#2
+  {
+    \tl_if_empty:NTF \l__otd_caption_tl { \mode_leave_vertical: \group_begin: #2 \group_end: }
+      {
+        \use:x { \exp_not:N \begin {#1} [ \l__otd_place_tl ] }
+        \centering
+        \str_if_eq:nnTF {#1} { table } { \__otd_caption: \par \medskip #2 } { #2 \par \__otd_caption: }
+        \end {#1}
+      }
+  }
+
+% ---- \plot ----
+\seq_const_from_clist:Nn \c__otd_types_seq { line , scatter , bar , hbar , stacked , area , step , hist , box , heatmap }
+\definecolor { otd1 } { HTML } { 0072B2 }
+\definecolor { otd2 } { HTML } { D55E00 }
+\definecolor { otd3 } { HTML } { 009E73 }
+\definecolor { otd4 } { HTML } { CC79A7 }
+\definecolor { otd5 } { HTML } { E69F00 }
+\definecolor { otd6 } { HTML } { 56B4E9 }
+\definecolor { otd7 } { HTML } { 8C6D31 }
+\definecolor { otd8 } { HTML } { 555555 }
+\definecolor { otdlow } { HTML } { F7FBFF }
+\definecolor { otdmid } { HTML } { 9ECAE1 }
+\definecolor { otdhigh } { HTML } { 4292C6 }
+\pgfplotsset { colormap = { otd } { color = (otdlow) ~ color = (otdmid) ~ color = (otdhigh) } }
+\seq_const_from_clist:Nn \c__otd_marks_seq { * , square* , triangle* , diamond* , o , square , triangle , diamond }
+
+\prg_new_conditional:Npnn \__otd_type:n #1 { p , T , F , TF }
+  { \str_if_eq:VnTF \l__otd_type_tl {#1} { \prg_return_true: } { \prg_return_false: } }
+\cs_new_protected:Npn \__otd_plot:n #1
+  {
+    \__otd_load:nT {#1}
+      {
+        \__otd_select:
+        \seq_if_empty:NTF \l__otd_rows_seq { \msg_error:nnx { otd } { empty } { \l__otd_file_tl } }
+          {
+            \__otd_plot_columns:
+            \seq_if_empty:NF \l__otd_ys_seq
+              {
+                \tl_clear:N \l__otd_plots_tl
+                \tl_clear:N \l__otd_axisopts_tl
+                \__otd_type:nTF { heatmap } { \__otd_heatmap: } { \__otd_series: }
+                \__otd_axis_options:
+                \__otd_float:nn { figure }
+                  {
+                    \pgfplotsset { compat = 1.16 }
+                    \tl_set:Nx \l__otd_out_tl
+                      {
+                        \exp_not:n { \begin {tikzpicture} \begin {axis} } [ \exp_not:V \l__otd_axisopts_tl ]
+                        \exp_not:V \l__otd_plots_tl
+                        \exp_not:n { \end {axis} \end {tikzpicture} }
+                      }
+                    \l__otd_out_tl
+                  }
+              }
+          }
+      }
+  }
+
+% which columns, and the type where none is given: bars for names, a line for numbers
+\cs_new_protected:Npn \__otd_plot_columns:
+  {
+    \int_zero:N \l__otd_xc_int
+    \int_zero:N \l__otd_gc_int
+    \seq_clear:N \l__otd_ys_seq
+    \tl_if_empty:NF \l__otd_type_tl
+      {
+        \seq_if_in:NVF \c__otd_types_seq \l__otd_type_tl
+          { \msg_error:nnx { otd } { bad-type } { \tl_to_str:N \l__otd_type_tl } \tl_clear:N \l__otd_type_tl }
+      }
+    \tl_if_empty:NF \l__otd_group_tl { \__otd_column:VN \l__otd_group_tl \l__otd_gc_int }
+    \tl_if_empty:NTF \l__otd_x_tl
+      {
+        \bool_lazy_any:nF { { \__otd_type_p:n { hist } } { \__otd_type_p:n { box } } { \int_compare_p:nNn { \__otd_cols: } = { 1 } } }
+          { \int_set:Nn \l__otd_xc_int { \int_compare:nNnTF { \l__otd_gc_int } = { 1 } { 2 } { 1 } } }
+      }
+      { \__otd_column:VN \l__otd_x_tl \l__otd_xc_int }
+    \seq_clear:N \l__otd_errors_seq
+    \clist_map_inline:Nn \l__otd_error_clist { \__otd_add_numbers:nN {##1} \l__otd_errors_seq }
+    \clist_if_empty:NTF \l__otd_y_clist
+      {
+        \int_step_inline:nn { \__otd_cols: }
+          {
+            \bool_lazy_any:nF { { \int_compare_p:nNn {##1} = { \l__otd_xc_int } } { \int_compare_p:nNn {##1} = { \l__otd_gc_int } } }
+              {
+                \seq_if_in:NnF \l__otd_errors_seq {##1}
+                  { \__otd_numbers:n {##1} \__otd_if_numbers:nT {##1} { \seq_put_right:Nn \l__otd_ys_seq {##1} } }
+              }
+          }
+        \seq_if_empty:NT \l__otd_ys_seq { \msg_error:nnx { otd } { no-y } { \l__otd_file_tl } }
+      }
+      { \clist_map_inline:Nn \l__otd_y_clist { \__otd_add_numbers:nN {##1} \l__otd_ys_seq } }
+    \bool_set_false:N \l__otd_text_x_bool
+    \int_compare:nNnT { \l__otd_xc_int } > { 0 }
+      { \__otd_numbers:n { \l__otd_xc_int } \__otd_if_numbers:nF { \l__otd_xc_int } { \bool_set_true:N \l__otd_text_x_bool } }
+    \tl_if_empty:NT \l__otd_type_tl { \tl_set:Nx \l__otd_type_tl { \bool_if:NTF \l__otd_text_x_bool { bar } { line } } }
+    \int_compare:nNnT { \l__otd_xc_int } > { 0 } % a bar stands over a name, a year too
+      { \bool_lazy_any:nT { { \__otd_type_p:n { bar } } { \__otd_type_p:n { hbar } } { \__otd_type_p:n { stacked } } } { \bool_set_true:N \l__otd_text_x_bool } }
+  }
+\cs_new_protected:Npn \__otd_add_numbers:nN #1#2
+  {
+    \__otd_column:nN {#1} \l__otd_col_int
+    \int_compare:nNnT { \l__otd_col_int } > { 0 }
+      {
+        \__otd_must_be_numbers:n { \l__otd_col_int }
+        \__otd_if_numbers:nT { \l__otd_col_int } { \seq_put_right:NV #2 \l__otd_col_int }
+      }
+  }
+
+% the place of each row on the x axis: its number, or 1, 2, 3... for a text, whose words go to \l__otd_cats_seq
+\cs_new:Npn \__otd_pos:n #1 { l__otd_pos_ #1 _tl }
+\cs_new_protected:Npn \__otd_places:
+  {
+    \seq_clear:N \l__otd_cats_seq
+    \prop_clear:N \l__otd_pos_prop
+    \int_zero:N \l__otd_n_int
+    \seq_map_inline:Nn \l__otd_rows_seq
+      {
+        \int_compare:nNnTF { \l__otd_xc_int } = { 0 }
+          { \int_incr:N \l__otd_n_int \tl_set:cx { \__otd_pos:n {##1} } { \int_use:N \l__otd_n_int } }
+          {
+            \bool_if:NTF \l__otd_text_x_bool
+              {
+                \tl_set:Nx \l__otd_a_tl { \__otd_get:nn {##1} { \l__otd_xc_int } }
+                % the rows of different groups share a name; without groups each row has its own place
+                \int_compare:nNnTF { \l__otd_gc_int } = { 0 } { \tl_clear:N \l__otd_b_tl }
+                  { \prop_get:NVNF \l__otd_pos_prop \l__otd_a_tl \l__otd_b_tl { \tl_clear:N \l__otd_b_tl } }
+                \tl_if_empty:NT \l__otd_b_tl
+                  {
+                    \seq_put_right:NV \l__otd_cats_seq \l__otd_a_tl
+                    \tl_set:Nx \l__otd_b_tl { \seq_count:N \l__otd_cats_seq }
+                    \prop_put:NVV \l__otd_pos_prop \l__otd_a_tl \l__otd_b_tl
+                  }
+                \tl_set_eq:cN { \__otd_pos:n {##1} } \l__otd_b_tl
+              }
+              { \tl_set_eq:cc { \__otd_pos:n {##1} } { \__otd_num:nn {##1} { \l__otd_xc_int } } }
+          }
+      }
+  }
+
+% one series for each column of y, and for each group if there are groups
+\cs_new_protected:Npn \__otd_series:
+  {
+    \__otd_places:
+    \seq_clear:N \l__otd_groups_seq
+    \int_compare:nNnT { \l__otd_gc_int } > { 0 }
+      {
+        \seq_map_inline:Nn \l__otd_rows_seq { \seq_put_right:Nx \l__otd_groups_seq { \__otd_get:nn {##1} { \l__otd_gc_int } } }
+        \seq_remove_duplicates:N \l__otd_groups_seq
+      }
+    \int_set:Nn \l__otd_count_int { \seq_count:N \l__otd_ys_seq * \int_max:nn { 1 } { \seq_count:N \l__otd_groups_seq } }
+    \int_zero:N \l__otd_series_int
+    \seq_clear:N \l__otd_legend_seq
+    \seq_map_indexed_inline:Nn \l__otd_ys_seq
+      {
+        \int_set:Nn \l__otd_yc_int {##2}
+        \int_zero:N \l__otd_ec_int
+        \seq_if_empty:NF \l__otd_errors_seq
+          { \int_set:Nn \l__otd_ec_int { \seq_item:Nn \l__otd_errors_seq { \int_min:nn {##1} { \seq_count:N \l__otd_errors_seq } } } }
+        \int_compare:nNnTF { \l__otd_gc_int } = { 0 }
+          {
+            \seq_set_eq:NN \l__otd_mine_seq \l__otd_rows_seq
+            \int_incr:N \l__otd_series_int
+            \__otd_name:nn { \l__otd_series_int } {##2}
+            \__otd_one_series:
+          }
+          { \seq_map_inline:Nn \l__otd_groups_seq { \__otd_group:nn {####1} {##2} } }
+      }
+  }
+% #1 the group, #2 the column
+\cs_new_protected:Npn \__otd_group:nn #1#2
+  {
+    \seq_clear:N \l__otd_mine_seq
+    \seq_map_inline:Nn \l__otd_rows_seq
+      { \str_if_eq:eeT { \__otd_get:nn {##1} { \l__otd_gc_int } } {#1} { \seq_put_right:Nn \l__otd_mine_seq {##1} } }
+    \int_incr:N \l__otd_series_int
+    \tl_set:Nx \l__otd_out_tl { \clist_item:Nn \l__otd_names_clist { \l__otd_series_int } }
+    \tl_if_empty:NT \l__otd_out_tl
+      {
+        \__otd_text:nN {#1} \l__otd_out_tl
+        \int_compare:nNnT { \seq_count:N \l__otd_ys_seq } > { 1 }
+          {
+            \__otd_text:nN { \__otd_get:nn { 0 } {#2} } \l__otd_d_tl
+            \tl_put_right:Nx \l__otd_out_tl { ,~ \exp_not:V \l__otd_d_tl }
+          }
+      }
+    \__otd_one_series:
+  }
+
+\cs_new:Npn \__otd_yval:n #1 { \tl_use:c { \__otd_num:nn {#1} { \l__otd_yc_int } } }
+\cs_new:Npn \__otd_point:n #1
+  {
+    \bool_lazy_or:nnF { \tl_if_empty_p:c { \__otd_num:nn {#1} { \l__otd_yc_int } } } { \tl_if_empty_p:c { \__otd_pos:n {#1} } }
+      {
+        \__otd_type:nTF { hbar }
+          { ( \__otd_yval:n {#1} , \tl_use:c { \__otd_pos:n {#1} } ) }
+          { ( \tl_use:c { \__otd_pos:n {#1} } , \__otd_yval:n {#1} ) }
+        \int_compare:nNnT { \l__otd_ec_int } > { 0 }
+          {
+            \tl_if_empty:cF { \__otd_num:nn {#1} { \l__otd_ec_int } }
+              { ~ +- ~ ( \tl_use:c { \__otd_num:nn {#1} { \l__otd_ec_int } } , \tl_use:c { \__otd_num:nn {#1} { \l__otd_ec_int } } ) }
+          }
+        \c_space_tl
+      }
+  }
+% hist and box take one number of each row
+\cs_new:Npn \__otd_single:n #1 { \tl_if_empty:cF { \__otd_num:nn {#1} { \l__otd_yc_int } } { ( 0 , \__otd_yval:n {#1} ) \c_space_tl } }
+
+\cs_new:Npn \__otd_color: { otd \int_eval:n { \int_mod:nn { \l__otd_series_int - 1 } { 8 } + 1 } }
+\cs_new:Npn \__otd_mark: { \seq_item:Nn \c__otd_marks_seq { \int_mod:nn { \l__otd_series_int - 1 } { 8 } + 1 } }
+\cs_new:Npn \__otd_style:
+  {
+    \str_case:Vn \l__otd_type_tl
+      {
+        { line }
+          {
+            thick , \bool_if:NT \l__otd_smooth_bool { smooth , }
+            \bool_lazy_and:nnTF { \l__otd_markers_bool } { \int_compare_p:nNn { \seq_count:N \l__otd_mine_seq } < { 31 } }
+              { mark = \__otd_mark: , mark~size = 1.6pt , } { no~marks , }
+          }
+        { step } { const~plot , thick , no~marks , }
+        { scatter } { only~marks , mark = \__otd_mark: , mark~size = 1.6pt , mark~options = { fill~opacity = 0.6 , draw~opacity = 0 } , }
+        { bar } { draw = none , fill = \__otd_color: !80 , }
+        { hbar } { draw = none , fill = \__otd_color: !80 , }
+        { stacked } { draw = none , fill = \__otd_color: !80 , }
+        { area } { draw = \__otd_color: , fill = \__otd_color: !60 , }
+        { hist }
+          {
+            draw = white , fill = \__otd_color: !80 , \int_compare:nNnT { \l__otd_count_int } > { 1 } { fill~opacity = 0.5 , }
+            hist = { data = y , bins = \l__otd_bins_tl } ,
+          }
+        { box }
+          { boxplot = { draw~position = \int_use:N \l__otd_series_int } , draw = \__otd_color: , fill = \__otd_color: !25 , mark = * , mark~size = 1pt , }
+      }
+    \int_compare:nNnT { \l__otd_ec_int } > { 0 }
+      { error~bars/.cd , \__otd_type:nTF { hbar } { x } { y } ~dir = both , \__otd_type:nTF { hbar } { x } { y } ~explicit , error~bar~style = { black!70 } , /pgfplots/.cd , }
+  }
+% \l__otd_mine_seq has the rows, \l__otd_out_tl the name
+\cs_new_protected:Npn \__otd_one_series:
+  {
+    \seq_put_right:NV \l__otd_legend_seq \l__otd_out_tl
+    \tl_put_right:Nx \l__otd_plots_tl
+      {
+        \exp_not:N \addplot [ color = \__otd_color: , \__otd_style: \exp_not:V \l__otd_style_tl ] ~ coordinates ~
+          {
+            \bool_lazy_or:nnTF { \__otd_type_p:n { hist } } { \__otd_type_p:n { box } }
+              { \seq_map_function:NN \l__otd_mine_seq \__otd_single:n }
+              { \seq_map_function:NN \l__otd_mine_seq \__otd_point:n }
+          }
+        \__otd_type:nT { area } { \exp_not:N \closedcycle }
+        ;
+      }
+    \bool_if:NT \l__otd_trend_bool
+      {
+        \bool_lazy_any:nF { { \l__otd_text_x_bool } { \__otd_type_p:n { hist } } { \__otd_type_p:n { box } } { \__otd_type_p:n { area } } }
+          { \__otd_trend: }
+      }
+  }
+
+% the straight line nearest to the points
+\cs_new_protected:Npn \__otd_trend:
+  {
+    \int_zero:N \l__otd_n_int
+    \fp_zero:N \l__otd_sum_fp
+    \fp_zero:N \l__otd_sumb_fp
+    \fp_zero:N \l__otd_sumc_fp
+    \fp_zero:N \l__otd_sumd_fp
+    \fp_set_eq:NN \l__otd_lo_fp \c_inf_fp
+    \fp_set_eq:NN \l__otd_hi_fp \c_minus_inf_fp
+    \seq_map_inline:Nn \l__otd_mine_seq
+      {
+        \bool_lazy_or:nnF { \tl_if_empty_p:c { \__otd_num:nn {##1} { \l__otd_yc_int } } } { \tl_if_empty_p:c { \__otd_pos:n {##1} } }
+          {
+            \fp_set:Nn \l__otd_x_fp { \tl_use:c { \__otd_pos:n {##1} } }
+            \fp_set:Nn \l__otd_y_fp { \__otd_yval:n {##1} }
+            \int_incr:N \l__otd_n_int
+            \fp_add:Nn \l__otd_sum_fp { \l__otd_x_fp }
+            \fp_add:Nn \l__otd_sumb_fp { \l__otd_y_fp }
+            \fp_add:Nn \l__otd_sumc_fp { \l__otd_x_fp * \l__otd_x_fp }
+            \fp_add:Nn \l__otd_sumd_fp { \l__otd_x_fp * \l__otd_y_fp }
+            \fp_set:Nn \l__otd_lo_fp { min ( \l__otd_lo_fp , \l__otd_x_fp ) }
+            \fp_set:Nn \l__otd_hi_fp { max ( \l__otd_hi_fp , \l__otd_x_fp ) }
+          }
+      }
+    \fp_compare:nNnT { \l__otd_hi_fp } > { \l__otd_lo_fp }
+      {
+        \fp_set:Nn \l__otd_x_fp % the slope
+          { ( \l__otd_n_int * \l__otd_sumd_fp - \l__otd_sum_fp * \l__otd_sumb_fp ) / ( \l__otd_n_int * \l__otd_sumc_fp - \l__otd_sum_fp * \l__otd_sum_fp ) }
+        \fp_set:Nn \l__otd_y_fp { ( \l__otd_sumb_fp - \l__otd_x_fp * \l__otd_sum_fp ) / \l__otd_n_int }
+        \tl_put_right:Nx \l__otd_plots_tl
+          {
+            \exp_not:N \addplot [ color = \__otd_color: !70!black , dashed , thick , no~marks , forget~plot ] ~ coordinates ~
+              { \int_step_function:nnN { 0 } { 24 } \__otd_trend_point:n } ;
+          }
+      }
+  }
+% 25 points: on a logarithmic axis the line is bent
+\cs_new:Npn \__otd_trend_point:n #1
+  {
+    ( \fp_eval:n { \l__otd_lo_fp + ( \l__otd_hi_fp - \l__otd_lo_fp ) * #1 / 24 } ,
+      \fp_eval:n { \l__otd_y_fp + \l__otd_x_fp * ( \l__otd_lo_fp + ( \l__otd_hi_fp - \l__otd_lo_fp ) * #1 / 24 ) } ) \c_space_tl
+  }
+
+% rows by columns, each number a coloured square
+\cs_new_protected:Npn \__otd_heatmap:
+  {
+    \bool_set_true:N \l__otd_text_x_bool
+    \int_zero:N \l__otd_n_int
+    \seq_clear:N \l__otd_cats_seq
+    \tl_clear:N \l__otd_c_tl
+    \seq_map_inline:Nn \l__otd_rows_seq
+      {
+        \int_incr:N \l__otd_n_int
+        \seq_put_right:Nx \l__otd_cats_seq { \int_compare:nNnTF { \l__otd_xc_int } = { 0 } {##1} { \__otd_get:nn {##1} { \l__otd_xc_int } } }
+        \seq_map_indexed_inline:Nn \l__otd_ys_seq
+          {
+            \tl_put_right:Nx \l__otd_c_tl
+              { ( ####1 , \int_use:N \l__otd_n_int ) ~ [ \tl_if_empty:cTF { \__otd_num:nn {##1} {####2} } { nan } { \tl_use:c { \__otd_num:nn {##1} {####2} } } ] ~ }
+          }
+      }
+    \tl_set:Nx \l__otd_plots_tl
+      {
+        \exp_not:N \addplot [ matrix~plot* , point~meta = explicit , mesh/cols = \seq_count:N \l__otd_ys_seq , \exp_not:V \l__otd_style_tl ] ~ coordinates ~ { \l__otd_c_tl } ;
+      }
+  }
+
+% ---- the axis ----
+\cs_new_protected:Npn \__otd_opt:n #1 { \tl_put_right:Nn \l__otd_axisopts_tl { #1 , } }
+\cs_new_protected:Npn \__otd_opt:x #1 { \tl_put_right:Nx \l__otd_axisopts_tl { #1 , } }
+\cs_new_protected:Npn \__otd_opt:nN #1#2 { \tl_if_empty:NF #2 { \tl_put_right:Nx \l__otd_axisopts_tl { \exp_not:n {#1} = { \exp_not:V #2 } , } } }
+\cs_new_protected:Npn \__otd_axis_options:
+  {
+    \__otd_opt:nN { width } \l__otd_width_tl
+    \__otd_opt:nN { height } \l__otd_height_tl
+    \__otd_opt:n
+      {
+        tick~align = outside , tick~pos = left , axis~line~style = { black!60 } , tick~style = { black!60 } ,
+        label~style = { font = \small } , tick~label~style = { font = \footnotesize } ,
+        legend~style = { font = \footnotesize , draw = none , fill = none } , legend~cell~align = left ,
+        x~tick~label~style = { /pgf/number~format/1000~sep = {} } , scaled~x~ticks = false
+      }
+    \bool_if:NT \l__otd_grid_bool
+      {
+        \__otd_type:nF { heatmap }
+          {
+            \__otd_opt:x
+              {
+                \str_case:VnF \l__otd_type_tl
+                  { { bar } { ymajorgrids } { stacked } { ymajorgrids } { hist } { ymajorgrids } { box } { ymajorgrids } { hbar } { xmajorgrids } }
+                  { grid = major } ,
+                major~grid~style = { black!12 }
+              }
+          }
+      }
+    \str_case:Vn \l__otd_type_tl
+      {
+        { bar } { \__otd_opt:x { ybar = 0pt , bar~width = \fp_eval:n { 0.8 / \l__otd_count_int } , enlarge~x~limits = { abs = 0.6 } } \__otd_from_zero:n { ymin } }
+        { hbar } { \__otd_opt:x { xbar = 0pt , bar~width = \fp_eval:n { 0.8 / \l__otd_count_int } , enlarge~y~limits = { abs = 0.6 } , y~dir = reverse } \__otd_from_zero:n { xmin } }
+        { stacked } { \__otd_opt:n { ybar~stacked , bar~width = 0.7 , enlarge~x~limits = { abs = 0.6 } } \__otd_from_zero:n { ymin } }
+        { area } { \__otd_opt:n { stack~plots = y , area~style , enlarge~x~limits = false } \__otd_from_zero:n { ymin } }
+        { hist } { \__otd_opt:n { ybar , ymin = 0 , area~legend } }
+        { box } { \__otd_opt:n { boxplot/draw~direction = y } }
+        { heatmap }
+          {
+            \__otd_opt:n
+              {
+                colormap~name = otd , enlargelimits = false , y~dir = reverse , axis~line~style = { draw = none } , tick~style = { draw = none } ,
+                every~node~near~coord/.append~style = { black , anchor = center }
+              }
+            \bool_set_true:N \l__otd_values_bool
+          }
+      }
+    \bool_if:NT \l__otd_values_bool
+      {
+        \__otd_opt:n { nodes~near~coords , every~node~near~coord/.append~style = { font = \footnotesize , /pgf/number~format/1000~sep = {} } }
+        \tl_if_empty:NF \l__otd_digits_tl
+          { \__otd_opt:x { every~node~near~coord/.append~style = { /pgf/number~format/fixed , /pgf/number~format/fixed~zerofill , /pgf/number~format/precision = \l__otd_digits_tl } } }
+      }
+    \__otd_ticks:
+    \__otd_labels:
+    \__otd_legend:
+    \__otd_opt:nN { title } \l__otd_title_tl
+    \__otd_opt:nN { xmin } \l__otd_xmin_tl
+    \__otd_opt:nN { xmax } \l__otd_xmax_tl
+    \__otd_opt:nN { ymin } \l__otd_ymin_tl
+    \__otd_opt:nN { ymax } \l__otd_ymax_tl
+    \tl_if_in:NnT \l__otd_log_tl { x } { \__otd_opt:n { xmode = log } }
+    \tl_if_in:NnT \l__otd_log_tl { y } { \__otd_opt:n { ymode = log } }
+    \tl_put_right:NV \l__otd_axisopts_tl \l__otd_axis_tl
+  }
+% bars and areas begin at zero, unless a number is below it or the axis is logarithmic
+\cs_new_protected:Npn \__otd_from_zero:n #1
+  {
+    \bool_set:Nn \l__otd_ok_bool { \tl_if_empty_p:N \l__otd_log_tl }
+    \seq_map_inline:Nn \l__otd_ys_seq
+      { \__otd_extent:n {##1} \fp_compare:nNnT { \l__otd_lo_fp } < { 0 } { \bool_set_false:N \l__otd_ok_bool } }
+    \bool_if:NT \l__otd_ok_bool { \__otd_opt:n { #1 = 0 } }
+  }
+% #1: x or y; the words of \l__otd_cats_seq at 1, 2, 3...; of many, some
+\cs_new_protected:Npn \__otd_words:n #1
+  {
+    \int_set:Nn \l__otd_m_int { \str_if_eq:nnTF {#1} { x } { \int_div_truncate:nn { \seq_count:N \l__otd_cats_seq - 1 } { 20 } + 1 } { 1 } }
+    \seq_clear:N \l__otd_labels_seq
+    \seq_clear:N \l__otd_part_seq
+    \int_zero:N \l__otd_n_int
+    \seq_map_indexed_inline:Nn \l__otd_cats_seq
+      {
+        \int_compare:nNnT { \int_mod:nn { ##1 - 1 } { \l__otd_m_int } } = { 0 }
+          {
+            \int_add:Nn \l__otd_n_int { \str_count:n {##2} + 2 }
+            \__otd_text:nN {##2} \l__otd_out_tl
+            \seq_put_right:NV \l__otd_labels_seq \l__otd_out_tl
+            \seq_put_right:Nn \l__otd_part_seq {##1}
+          }
+      }
+    \__otd_opt:x { #1 tick = { \seq_use:Nn \l__otd_part_seq { , } } , #1 ticklabels = { \seq_map_function:NN \l__otd_labels_seq \__otd_braced:n } }
+    \str_if_eq:nnT {#1} { x }
+      { \int_compare:nNnT { \l__otd_n_int } > { 50 } { \__otd_opt:n { x~tick~label~style = { rotate = 45 , anchor = north~east , inner~sep = 1pt } } } }
+  }
+\cs_new:Npn \__otd_braced:n #1 { { \exp_not:n {#1} } , }
+\cs_new_protected:Npn \__otd_ticks:
+  {
+    \str_case:VnF \l__otd_type_tl
+      {
+        { hist } { }
+        { hbar } { \bool_if:NT \l__otd_text_x_bool { \__otd_words:n { y } } }
+        { box } { \__otd_opt:x { xtick = { 1 , ... , \int_use:N \l__otd_count_int } , xticklabels = { \seq_map_function:NN \l__otd_legend_seq \__otd_braced:n } } }
+        { heatmap }
+          {
+            \__otd_words:n { y }
+            \seq_clear:N \l__otd_cats_seq
+            \seq_map_inline:Nn \l__otd_ys_seq { \seq_put_right:Nx \l__otd_cats_seq { \__otd_get:nn { 0 } {##1} } }
+            \__otd_words:n { x }
+          }
+      }
+      { \bool_if:NT \l__otd_text_x_bool { \__otd_words:n { x } } }
+  }
+% an axis with one column has its name
+\cs_new_protected:Npn \__otd_labels:
+  {
+    \tl_clear:N \l__otd_c_tl
+    \tl_clear:N \l__otd_d_tl
+    \__otd_type:nF { heatmap }
+      {
+        \int_compare:nNnT { \l__otd_xc_int } > { 0 } { \__otd_text:nN { \__otd_get:nn { 0 } { \l__otd_xc_int } } \l__otd_c_tl }
+        \int_compare:nNnT { \seq_count:N \l__otd_ys_seq } = { 1 } { \__otd_text:nN { \__otd_get:nn { 0 } { \seq_item:Nn \l__otd_ys_seq { 1 } } } \l__otd_d_tl }
+      }
+    \__otd_type:nT { box }
+      {
+        \tl_clear:N \l__otd_c_tl
+        \int_compare:nNnT { \l__otd_gc_int } = { 0 } { \tl_clear:N \l__otd_d_tl } % the names are under the boxes
+      }
+    \__otd_type:nT { hist } { \tl_set_eq:NN \l__otd_c_tl \l__otd_d_tl \tl_clear:N \l__otd_d_tl }
+    \__otd_type:nT { hbar } { \tl_set_eq:NN \l__otd_b_tl \l__otd_c_tl \tl_set_eq:NN \l__otd_c_tl \l__otd_d_tl \tl_set_eq:NN \l__otd_d_tl \l__otd_b_tl }
+    \str_if_eq:VnF \l__otd_xlabel_tl { \q_no_value } { \tl_set_eq:NN \l__otd_c_tl \l__otd_xlabel_tl }
+    \str_if_eq:VnF \l__otd_ylabel_tl { \q_no_value } { \tl_set_eq:NN \l__otd_d_tl \l__otd_ylabel_tl }
+    \__otd_opt:nN { xlabel } \l__otd_c_tl
+    \__otd_opt:nN { ylabel } \l__otd_d_tl
+  }
+% over the plot, where it hides nothing, unless told otherwise
+\cs_new_protected:Npn \__otd_legend:
+  {
+    \bool_lazy_any:nF
+      { { \int_compare_p:nNn { \l__otd_count_int } < { 2 } } { \__otd_type_p:n { box } } { \__otd_type_p:n { heatmap } } { \str_if_eq_p:Vn \l__otd_legend_tl { none } } }
+      {
+        \__otd_opt:x { legend~entries = { \seq_map_function:NN \l__otd_legend_seq \__otd_braced:n } }
+        \str_case:VnF \l__otd_legend_tl
+          {
+            { }
+              {
+                \__otd_opt:n { legend~style = { at = { (0.5,1.02) } , anchor = south , legend~columns = 4 , /tikz/every~even~column/.append~style = { column~sep = 6pt } } }
+                \tl_if_empty:NF \l__otd_title_tl { \__otd_opt:n { title~style = { yshift = 14pt } } }
+              }
+            { outside } { \__otd_opt:n { legend~style = { at = { (1.02,1) } , anchor = north~west } } }
+          }
+          { \__otd_opt:nN { legend~pos } \l__otd_legend_tl }
+      }
+  }
+
+% ---- numbers in the text ----
+\cs_new_protected:Npn \__otd_stat:nnn #1#2#3
+  {
+    \__otd_load:nT {#1}
+      {
+        \__otd_select:
+        \__otd_column:nN {#2} \l__otd_yc_int
+        \int_compare:nNnT { \l__otd_yc_int } > { 0 }
+          {
+            \str_if_eq:nnTF {#3} { count } { \__otd_numbers:n { \l__otd_yc_int } } { \__otd_must_be_numbers:n { \l__otd_yc_int } }
+            \seq_clear:N \l__otd_mine_seq
+            \seq_map_inline:Nn \l__otd_rows_seq
+              { \tl_if_empty:cF { \__otd_num:nn {##1} { \l__otd_yc_int } } { \seq_put_right:Nx \l__otd_mine_seq { \__otd_yval:n {##1} } } }
+            \int_set:Nn \l__otd_n_int { \seq_count:N \l__otd_mine_seq }
+            \str_if_eq:nnTF {#3} { count }
+              { % the cells that are not empty, of a column of words too
+                \__otd_if_numbers:nF { \l__otd_yc_int }
+                  {
+                    \int_zero:N \l__otd_n_int
+                    \seq_map_inline:Nn \l__otd_rows_seq { \str_if_eq:eeF { \__otd_get:nn {##1} { \l__otd_yc_int } } { } { \int_incr:N \l__otd_n_int } }
+                  }
+                \int_use:N \l__otd_n_int
+              }
+              {
+                \int_compare:nNnTF { \l__otd_n_int } = { 0 } { \msg_error:nnx { otd } { empty } { \l__otd_file_tl } }
+                  { \__otd_stat_out:n {#3} }
+              }
+          }
+      }
+  }
+\cs_new_protected:Npn \__otd_stat_out:n #1
+  {
+    \fp_zero:N \l__otd_sum_fp
+    \seq_map_inline:Nn \l__otd_mine_seq { \fp_add:Nn \l__otd_sum_fp {##1} }
+    \str_case:nnF {#1}
+      {
+        { sum } { \fp_set_eq:NN \l__otd_sumc_fp \l__otd_sum_fp }
+        { mean } { \fp_set:Nn \l__otd_sumc_fp { \l__otd_sum_fp / \l__otd_n_int } }
+        { min } { \__otd_extent:n { \l__otd_yc_int } \fp_set_eq:NN \l__otd_sumc_fp \l__otd_lo_fp }
+        { max } { \__otd_extent:n { \l__otd_yc_int } \fp_set_eq:NN \l__otd_sumc_fp \l__otd_hi_fp }
+        { median }
+          {
+            \seq_sort:Nn \l__otd_mine_seq { \fp_compare:nNnTF {##1} > {##2} { \sort_return_swapped: } { \sort_return_same: } }
+            \fp_set:Nn \l__otd_sumc_fp
+              {
+                ( \seq_item:Nn \l__otd_mine_seq { \int_div_truncate:nn { \l__otd_n_int + 1 } { 2 } }
+                + \seq_item:Nn \l__otd_mine_seq { \int_div_truncate:nn { \l__otd_n_int } { 2 } + 1 } ) / 2
+              }
+          }
+        { sd } % of a sample: over n - 1
+          {
+            \fp_set:Nn \l__otd_y_fp { \l__otd_sum_fp / \l__otd_n_int }
+            \fp_zero:N \l__otd_sumb_fp
+            \seq_map_inline:Nn \l__otd_mine_seq { \fp_add:Nn \l__otd_sumb_fp { ( (##1) - \l__otd_y_fp ) ** 2 } }
+            \fp_set:Nn \l__otd_sumc_fp { sqrt ( \l__otd_sumb_fp / max ( 1 , \l__otd_n_int - 1 ) ) }
+          }
+      }
+      { \msg_error:nnn { otd } { bad-stat } {#1} \fp_zero:N \l__otd_sumc_fp }
+    % without `digits`, what was computed gets four figures
+    \bool_lazy_and:nnT { \tl_if_empty_p:N \l__otd_digits_tl } { ! \fp_compare_p:nNn { \l__otd_sumc_fp } = { 0 } }
+      {
+        \str_case:nn {#1} { { mean } { \__otd_four: } { sd } { \__otd_four: } { median } { \__otd_four: } }
+      }
+    \__otd_number:nnN { \fp_to_decimal:N \l__otd_sumc_fp } { \c_true_bool } \l__otd_out_tl
+    \l__otd_out_tl
+  }
+\cs_new_protected:Npn \__otd_four: { \fp_set:Nn \l__otd_sumc_fp { round ( \l__otd_sumc_fp , max ( 0 , 3 - logb ( \l__otd_sumc_fp ) ) ) } }
+
+\cs_new_protected:Npn \__otd_one_cell:nnn #1#2#3
+  {
+    \__otd_load:nT {#1}
+      {
+        \__otd_select:
+        \__otd_column:nN {#2} \l__otd_yc_int
+        \int_compare:nNnT { \l__otd_yc_int } > { 0 }
+          {
+            \__otd_numbers:n { \l__otd_yc_int }
+            \tl_set:Nx \l__otd_c_tl { \seq_item:Nn \l__otd_rows_seq {#3} }
+            \tl_if_empty:NTF \l__otd_c_tl { \msg_error:nnxx { otd } { no-row } { \l__otd_file_tl } { \tl_to_str:n {#3} } }
+              {
+                \prop_clear:N \l__otd_bold_prop
+                \tl_build_begin:N \l__otd_body_tl
+                \exp_args:NVV \__otd_table_cell:nn \l__otd_c_tl \l__otd_yc_int
+                \tl_build_end:N \l__otd_body_tl
+                \l__otd_body_tl
+              }
+          }
+      }
+  }
+
+% ---- the commands ----
+\NewDocumentCommand \datatable { O{} m } { \group_begin: \keys_set:nn { otd / table } {#1} \__otd_table:n {#2} \group_end: }
+\NewDocumentCommand \dataplot { O{} m } { \group_begin: \keys_set:nn { otd / plot } {#1} \__otd_plot:n {#2} \group_end: }
+\NewDocumentCommand \datastat { O{} m m m } { \group_begin: \keys_set:nn { otd / value } {#1} \__otd_stat:nnn {#2} {#3} {#4} \group_end: }
+\NewDocumentCommand \datacell { O{} m m m } { \group_begin: \keys_set:nn { otd / value } {#1} \__otd_one_cell:nnn {#2} {#3} {#4} \group_end: }
+\cs_if_exist:NTF \plot { \msg_warning:nn { otd } { plot-taken } } { \cs_new_eq:NN \plot \dataplot }

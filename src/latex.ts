@@ -29,6 +29,7 @@ const COMMANDS = String.raw`
 \to \rightarrow \leftarrow \Rightarrow \Leftarrow \leftrightarrow \Leftrightarrow \iff \implies \mapsto \longrightarrow \uparrow \downarrow \xrightarrow{#}
 \tag{#} \notag \nonumber \allowbreak \displaystyle \textstyle \substack{#}
 \SI{#}{#} \si{#} \num{#} \qty{#}{#} \unit{#} \ang{#}
+\plot{#} \datatable{#} \datastat{#}{#}{#} \datacell{#}{#}{#}
 \draw \node \fill \path \coordinate \usetikzlibrary{#} \begin{tikzpicture}`
   .trim()
   .split(/\s+/);
@@ -81,4 +82,53 @@ export function closingEnvironment(after: string) {
     if (m[1] === "begin") depth++;
     else if (!depth--) return m[2];
   return null;
+}
+
+/** The commands of overtree-data.sty, which reads CSV files, and what their options are. */
+export const DATA = ["\\plot", "\\datatable", "\\datastat", "\\datacell"];
+const ROWS = "where rows every sort sep header tex digits";
+export const DATA_OPTIONS: Record<string, string[]> = {
+  plot: `type x y group error trend names caption label title xlabel ylabel legend log xmin xmax ymin ymax bins values markers smooth grid width height place axis style ${ROWS}`.split(" "),
+  datatable: `columns names align bold font fit long caption label place ${ROWS}`.split(" "),
+  datastat: ROWS.split(" "),
+  datacell: ROWS.split(" "),
+};
+/** What an option can be, where that is one of a few words. */
+export const DATA_VALUES: Record<string, string[]> = {
+  type: "line scatter bar hbar stacked area step hist box heatmap".split(" "),
+  legend: ["none", "outside", "north west", "north east", "south west", "south east"],
+  log: ["x", "y", "xy"],
+  bold: ["max", "min"],
+};
+/** One of these commands with its file. */
+export const READS_DATA = /\\(?:plot|dataplot|datatable|datastat|datacell)(?:\[[^\]]*\])?\{[^{}]+\.(?:csv|tsv|dat|txt)\}/i;
+/** The options that name columns of the file. */
+export const DATA_COLUMNS = /^(x|y|group|error|columns|sort|where|bold)$/;
+export const STATS = "mean sd median min max sum count".split(" ");
+
+/** Where the cursor stands in one of these commands: at an option, at the value of one, in the file, or in a column or a
+ * statistic after it. `typed` is what is there of the word so far. */
+export function dataPlace(before: string, after: string) {
+  const m = /\\(plot|dataplot|datatable|datastat|datacell)((?:\[[^\]]*)?)((?:\]?\{[^{}\\]*\}?){0,3})$/.exec(before.slice(-1000));
+  if (!m) return null;
+  const command = m[1] === "dataplot" ? "plot" : m[1];
+  if (!m[3] || !m[2] !== !m[3].startsWith("]")) {
+    // still between the brackets; a group like y={a, b} may be open
+    const inside = (m[2] + m[3]).slice(1);
+    if (!m[2]) return null;
+    const file = /^[^\]]*\]\s*\{([^{}]+)\}/.exec(after)?.[1] ?? null;
+    const flat = inside.replace(/\{[^{}]*\}/g, (g) => "_".repeat(g.length)); // commas in a closed group part nothing
+    const open = flat.lastIndexOf("{");
+    const part = open < 0 ? flat.slice(flat.lastIndexOf(",") + 1) : flat.slice(flat.lastIndexOf(",", open) + 1);
+    const eq = part.indexOf("=");
+    if (eq < 0) return { command, at: "option" as const, option: "", typed: /[^\s]*$/.exec(part)![0], file };
+    return { command, at: "value" as const, option: part.slice(0, eq).trim(), typed: /[^{,=<>!-]*$/.exec(part.slice(eq + 1))![0].trimStart(), file };
+  }
+  const args = m[3].replace(/^\]/, "").split("{").slice(1);
+  if (args[args.length - 1].endsWith("}")) return null;
+  const typed = args[args.length - 1];
+  const file = args[0].replace(/\}$/, "");
+  if (args.length === 1) return { command, at: "file" as const, option: "", typed, file: null };
+  if (command !== "datastat" && command !== "datacell") return null;
+  return { command, at: args.length === 2 ? ("column" as const) : ("stat" as const), option: "", typed, file };
 }

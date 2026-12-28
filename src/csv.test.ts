@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseCsv } from "./csv.ts";
+import { besideMain, dataCode, isNumbers, parseCsv } from "./csv.ts";
 
 test("parseCsv: quotes, line ends, an empty cell, and the separator found by itself", () => {
   assert.deepEqual(parseCsv('﻿a,b\r\n"x, ""y""",\r\n'), { rows: [["a", "b"], ['x, "y"', ""]], more: false });
@@ -14,4 +14,17 @@ test("parseCsv: stops at the limit and says so", () => {
   assert.deepEqual(parseCsv("1\n2\n3\n", 2), { rows: [["1"], ["2"]], more: true });
   assert.equal(parseCsv("1\n2\n", 2).more, false);
   assert.equal(parseCsv("1\n2\n3", 2).more, true);
+});
+
+test("dataCode: the command says what was chosen and no more", () => {
+  const names = ["model", "acc", "loss %", "acc", "2,5"];
+  assert.equal(dataCode("a.csv", names, { kind: "table" }), "\\datatable{a.csv}");
+  assert.equal(dataCode("d/my run.csv", names, { kind: "bar", x: 0, y: [1, 2], group: 4, caption: "50% of {all}" }), "\\plot[type=bar, x=model, y={acc, 3}, group=5, caption={50\\% of all}, label=fig:my-run]{d/my run.csv}");
+  assert.equal(dataCode("a.csv", names, { kind: "hist", y: [3] }), "\\plot[type=hist, y=4]{a.csv}", "the second acc goes by its number");
+});
+
+test("isNumbers, besideMain", () => {
+  const rows = [["a", "b", "c", "d"], ["1", "x", "", "0,5"], ["-2.5e3", "2", "NA", "NA"]];
+  assert.deepEqual([0, 1, 2, 3].map((c) => isNumbers(rows, c)), [true, false, false, true]);
+  assert.deepEqual([besideMain("a.csv", "main.tex"), besideMain("p/d/a.csv", "p/main.tex"), besideMain("d/a.csv", "p/q/main.tex"), besideMain("p/a.csv", "p/q/m.tex")], ["a.csv", "d/a.csv", "../../d/a.csv", "../a.csv"]);
 });

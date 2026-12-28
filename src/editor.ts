@@ -1,7 +1,7 @@
 // The editor: opening a project, the files tree, saving, comments, completion, compiling, and the project-wide search.
 import { invoke } from "@tauri-apps/api/core";
 import { basicSetup } from "codemirror";
-import { Decoration, type DecorationSet, EditorView, keymap } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, type ViewUpdate, keymap } from "@codemirror/view";
 import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
 import { autocompletion, type Completion, type CompletionContext, type CompletionResult, pickedCompletion, snippet } from "@codemirror/autocomplete";
 import { toggleComment } from "@codemirror/commands";
@@ -17,12 +17,14 @@ import { home, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
 import { closeFinds, pdfDocs, renderPdf } from "./pdf";
 import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
-import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
+import { afterGit, armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
 import { agentMarks, lastEdited } from "./edits";
 import { dropAsset, openAsset, SHOWN } from "./viewer";
 import { neededEngines, preambleFiles } from "./source";
-import { CLASSES, closingEnvironment, commands, COMMON, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES } from "./latex";
+import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
+import { besideMain, parseCsv } from "./csv";
+import dataSty from "./overtree-data.sty?raw";
 import { Menu } from "@tauri-apps/api/menu";
 import { vim, Vim } from "@replit/codemirror-vim";
 
@@ -388,6 +390,7 @@ async function readIndex(): Promise<Index> {
         cites.push({ label: m[1], detail: /\btitle\s*=\s*[{"]+([^}"]+)/i.exec(m[2])?.[1].replace(/\s+/g, " ").slice(0, 70) ?? f });
       continue;
     }
+    if (f.endsWith("overtree-data.sty")) continue; // its commands are in the list, its insides are no one's
     const names = ownNames(text);
     for (const c of names.used) if (!commands.has(c)) own.add(c);
     names.envs.forEach((n) => envs.add(n));
@@ -408,6 +411,84 @@ const insertCommand = (template: string) => (v: EditorView, c: Completion, from:
   if (v.state.sliceDoc(to, to + 1) === "{") return v.dispatch({ changes: { from, to, insert: c.label }, selection: { anchor: from + c.label.length }, userEvent: "input.complete", annotations: pickedCompletion.of(c) });
   snippet(template)(v, c, from, to);
 };
+
+let dataFor = ""; // the main file this was looked after for: once, so that a line the user takes out stays out
+/** After a \plot{runs.csv} is written the project gets what it needs, if it has it not: overtree-data.sty beside the main
+ * file, and the line that loads it. */
+async function useData() {
+  const [p, main] = [project!, mainSel.value];
+  if (!main || dataFor === `${p.path}/${main}`) return;
+  dataFor = `${p.path}/${main}`;
+  const rel = main.slice(0, main.lastIndexOf("/") + 1) + "overtree-data.sty";
+  const read = (f: string) => (f === file ? Promise.resolve(view.state.doc.toString()) : invoke<string>("read_file", { path: p.path, rel: f }));
+  const added: string[] = [];
+  let note = "";
+  // shortcut: a file that is there stays as it is; compare versions once the package has a second one
+  if (!texFiles.includes(rel) && (await read(rel).catch(() => null)) === null) {
+    await invoke("write_file", { path: p.path, rel, content: dataSty });
+    added.push(rel);
+  }
+  const text = await read(main);
+  const own = preambleFiles(text).map((f) => besideRoot(f, main)).filter((f) => texFiles.includes(f) && f !== rel);
+  const all = [text, ...(await Promise.all(own.map((f) => read(f).catch(() => ""))))];
+  if (!isOpen(p)) return;
+  if (!all.some((t) => /^[^%\n]*\\(?:usepackage|RequirePackage)[^%\n]*\bovertree-data\b/m.test(t))) {
+    const at = /^[ \t]*\\begin\{document\}/m.exec(text)?.index;
+    if (at === undefined) note = `Add \\usepackage{overtree-data} before \\begin{document} by hand: ${main} has no such line`;
+    else {
+      const line = "\\usepackage{overtree-data} % tables and plots from CSV files\n";
+      if (main === file) {
+        const now = /^[ \t]*\\begin\{document\}/m.exec(view.state.doc.toString())?.index;
+        if (now !== undefined && !view.state.readOnly) view.dispatch({ changes: { from: now, insert: line }, userEvent: "input" });
+      } else await invoke("write_file", { path: p.path, rel: main, content: text.slice(0, at) + (text.includes("\r\n") ? line.replace("\n", "\r\n") : line) + text.slice(at), base: text });
+      added.push(`\\usepackage in ${main}`);
+    }
+  }
+  if (added.length) {
+    await afterGit(p);
+    refreshGit();
+  }
+  if (isOpen(p) && (note || added.length)) status(note || `Added ${added.join(" and ")}`, !!note);
+}
+const wroteData = (u: ViewUpdate) => {
+  if (!file.endsWith(".tex") || !u.transactions.some((t) => t.isUserEvent("input"))) return;
+  const head = u.state.selection.main.head;
+  // not inside the update: this may write into the editor
+  if (READS_DATA.test(u.state.sliceDoc(Math.max(0, head - 1000), u.state.doc.lineAt(head).to))) setTimeout(() => useData().catch((e) => ((dataFor = ""), fail(e))));
+};
+const besideRoot = (f: string, main: string) => main.slice(0, main.lastIndexOf("/") + 1) + f;
+export const mainFile = () => mainSel.value;
+
+/** Writes `code` on a line of its own where the cursor stands in the .tex file. */
+export function insertData(code: string) {
+  if (!file.endsWith(".tex")) return status("Open the .tex file it belongs in, and put the cursor there", true);
+  if (view.state.readOnly) return status("A sync is merging this file: insert in a moment", true);
+  const text = view.state.doc.toString();
+  const [start, end] = [/^[ \t]*\\begin\{document\}.*$/m.exec(text), /^[ \t]*\\end\{document\}/m.exec(text)];
+  const head = view.state.selection.main.head;
+  if (/^[ \t]*\\documentclass/m.test(text) && start && (head <= start.index + start[0].length || (end && head > end.index))) {
+    dropAsset();
+    setAsset(null);
+    view.focus();
+    return status("Put the cursor in the text, after \\begin{document}, and insert again", true);
+  }
+  dropAsset();
+  setAsset(null);
+  status("");
+  const line = view.state.doc.lineAt(head);
+  const [from, insert] = line.text.trim() ? [line.to, `\n${code}`] : [line.from, code];
+  view.dispatch({ changes: { from, to: line.text.trim() ? from : line.to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input" });
+  view.focus();
+}
+
+/** The columns of a data file, by the name that TeX has for it. */
+async function columnsOf(name: string | null) {
+  const rel = name && others.find((f) => besideMain(f, mainSel.value) === name.trim());
+  if (!rel) return [];
+  const data = await invoke<ArrayBuffer>("read_asset", { path: project!.path, rel });
+  return parseCsv(new TextDecoder().decode(data.slice(0, 1e5)), 1, /\.tsv$/i.test(rel) ? "\t" : "").rows[0] ?? [];
+}
+
 const ARGS: Record<string, string> = { tabular: "{${}}", "tabular*": "{\\textwidth}{${}}", tabularx: "{\\textwidth}{${}}", array: "{${}}", minipage: "{${}\\textwidth}", column: "{${}\\textwidth}", thebibliography: "{99}" };
 /** Writes \begin{name}'s \end with it, unless this is the name of an environment that has one. */
 function insertEnvironment(v: EditorView, c: Completion, from: number, to: number) {
@@ -422,6 +503,16 @@ function insertEnvironment(v: EditorView, c: Completion, from: number, to: numbe
 
 const plain = (names: string[]): Completion[] => names.map((label) => ({ label }));
 async function complete(ctx: CompletionContext): Promise<CompletionResult | null> {
+  const line = ctx.state.doc.lineAt(ctx.pos);
+  const d = dataPlace(ctx.state.sliceDoc(Math.max(0, ctx.pos - 1000), ctx.pos), ctx.state.sliceDoc(ctx.pos, line.to));
+  if (d) {
+    const words =
+      d.at === "option" ? DATA_OPTIONS[d.command]
+      : d.at === "file" ? others.filter((f) => /\.[ct]sv$/i.test(f)).map((f) => besideMain(f, mainSel.value))
+      : d.at === "stat" ? (d.command === "datastat" ? STATS : [])
+      : [...(DATA_VALUES[d.option] ?? []), ...(d.at === "column" || DATA_COLUMNS.test(d.option) ? await columnsOf(d.file).catch(() => []) : [])];
+    return words.length ? { from: ctx.pos - d.typed.length, options: plain([...new Set(words)]), validFor: /^[^{},=\[\]]*$/ } : null;
+  }
   // inside a command's braces: \ref{…}, \cref{a,b…}, \citep[p. 3]{a,b…}, \begin{…}
   const m = ctx.matchBefore(/\\[a-zA-Z]+\*?(?:\[[^\][]{0,200}\]){0,3}\{[^{}\\]*$/);
   if (m) {
@@ -456,7 +547,7 @@ async function complete(ctx: CompletionContext): Promise<CompletionResult | null
   return { from, options: (await (index ??= readIndex())).commands, validFor: /^\\[a-zA-Z]*\*?$/ };
 }
 /** After these a list of what goes inside opens at once. */
-const FILLED = /^\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|begin|end|input|include|includegraphics|usepackage|documentclass|bibliography|addbibresource)\*?$/;
+const FILLED = /^\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|begin|end|input|include|includegraphics|usepackage|documentclass|bibliography|addbibresource|plot|data(?:table|stat|cell))\*?$/;
 
 // the line a double-click in the PDF lands on lights up for a moment
 const flashLine = StateEffect.define<number | null>();
@@ -511,7 +602,7 @@ export function show(rel: string, text: string) {
         EditorView.lineWrapping,
         // the system's spell check underlines typos (right-click for suggestions); autocorrect stays off, it would rewrite LaTeX
         EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
-        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved())),
+        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && wroteData(u), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved())),
       ],
     }),
   );

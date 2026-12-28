@@ -196,6 +196,11 @@ input.addtag:focus { border-style: solid; }
    The #editor prefix outranks the editor's built-in theme. */
 #editor { flex: 1; min-height: 0; }
 #viewer { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--s4) var(--s4); }
+.dataform { display: flex; position: sticky; left: 0; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; margin-top: var(--s3); font-size: 12px; }
+.dataform label { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+.dataform label[hidden] { display: none; }
+.dataform select { max-width: 180px; }
+.dataform code { flex-basis: 100%; overflow-wrap: anywhere; color: var(--muted); font-family: var(--mono); user-select: text; }
 #viewer > p { position: sticky; left: 0; margin: var(--s2) 0; font-size: 12px; }
 #viewer img, #viewer canvas { display: block; max-width: 100%; margin-bottom: var(--s3); border: 1px solid var(--border); background: #fff; } /* white: figures are drawn for paper */
 #viewer table { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }

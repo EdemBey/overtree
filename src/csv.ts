@@ -33,3 +33,38 @@ export function parseCsv(text: string, max = 2000, sep = ""): { rows: string[][]
   }
   return { rows, more: false };
 }
+
+const NUMBER = /^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$/;
+/** Whether a column holds numbers, as overtree-data.sty counts them: every cell that is not empty is one. */
+export function isNumbers(rows: string[][], col: number) {
+  const cells = rows.slice(1).map((r) => (r[col] ?? "").trim()).filter((c) => !/^(NA|N\/A|nan|NaN|null|-)?$/.test(c));
+  return cells.length > 0 && cells.every((c) => NUMBER.test(c));
+}
+
+export const KINDS = { table: "Table", line: "Line", scatter: "Points", bar: "Bars", hbar: "Bars, lying", stacked: "Bars, stacked", area: "Areas", step: "Steps", hist: "Histogram", box: "Box plot", heatmap: "Heat map" };
+export type Wish = { kind: keyof typeof KINDS; x?: number; y?: number[]; group?: number; caption?: string };
+/** The command of overtree-data.sty that draws `file` so; columns by their place, from 0. An option is written only where it says something. */
+export function dataCode(file: string, names: string[], w: Wish) {
+  // a name with a sign that LaTeX or the options read otherwise, or that stands twice, goes by its number
+  const name = (i: number) => (/^[\p{L}\p{N} _.()/:-]+$/u.test(names[i]) && names[i].trim() && names.indexOf(names[i]) === i ? names[i].trim() : String(i + 1));
+  const list = (cols: number[]) => (cols.length > 1 ? `{${cols.map(name).join(", ")}}` : name(cols[0]));
+  const o: string[] = [];
+  if (w.kind !== "table") o.push(`type=${w.kind}`);
+  if (w.x !== undefined) o.push(`x=${name(w.x)}`);
+  if (w.y?.length) o.push(`${w.kind === "table" ? "columns" : "y"}=${list(w.y)}`);
+  if (w.group !== undefined) o.push(`group=${name(w.group)}`);
+  const caption = w.caption?.trim().replace(/[{}\\]/g, "").replace(/[%#&_$]/g, "\\$&");
+  if (caption) {
+    const stem = file.slice(file.lastIndexOf("/") + 1).replace(/\.\w+$/, "").replace(/[^\p{L}\p{N}]+/gu, "-");
+    o.push(`caption={${caption}}`, `label=${w.kind === "table" ? "tab" : "fig"}:${stem}`);
+  }
+  return `\\${w.kind === "table" ? "datatable" : "plot"}${o.length ? `[${o.join(", ")}]` : ""}{${file}}`;
+}
+
+/** Names `file` as TeX does, which runs in the main file's folder; both are from the project's. */
+export function besideMain(file: string, main: string) {
+  const [f, m] = [file.split("/"), main.split("/").slice(0, -1)];
+  let same = 0;
+  while (same < m.length && same < f.length - 1 && f[same] === m[same]) same++;
+  return "../".repeat(m.length - same) + f.slice(same).join("/");
+}
