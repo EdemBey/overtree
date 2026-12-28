@@ -212,7 +212,7 @@ pub(crate) const AGENT_FILES: [&str; 7] = [".mcp.json", "opencode.json", "openco
 const PRIVATE: [&str; 2] = [".overtree", ".cache"];
 
 /// Stages everything but `PRIVATE`, which leaves git if it got there; the files stay on the disk.
-fn stage(path: &Path) -> Result<String, String> {
+pub(crate) fn stage(path: &Path) -> Result<String, String> {
     run_git(git(path).args(["add", "-A"]))?;
     run_git(git(path).args(["rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--"]).args(PRIVATE.map(|d| format!(":(top,icase){d}"))))
 }

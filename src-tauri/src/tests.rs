@@ -1510,7 +1510,7 @@ fn a_rename_of_case_alone_reaches_git() {
     fs::write(t.0.join("Intro.tex"), "text").unwrap();
     commit_all(&t.0, 1);
     files::rename(&t.0, "Intro.tex", "intro.tex").unwrap();
-    commit(&t.0, "", &mut vec![]).unwrap();
+    stage(&t.0).unwrap();
     assert_eq!(run_git(git(&t.0).args(["ls-files"])).unwrap().trim(), "intro.tex");
     #[cfg(target_os = "linux")]
     {
