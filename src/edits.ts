@@ -24,6 +24,9 @@ const says = (c: Change) => `${c.newFile ?? c.oldFile}\n${c.runs.map((r) => `${t
 /** The edits that have a mark in the PDF on screen, in reading order. */
 const marked = () => [...new Set([...$("pdf").querySelectorAll<HTMLElement>("[data-c]")].map((m) => Number(m.dataset.c)))].sort((a, b) => a - b);
 
+/** "Agent's edits 7", and "3 / 7" once one was gone to. */
+const label = (on = marked()) => void ($("agentnext").textContent = `Agent's edits ${on.includes(at) ? `${on.indexOf(at) + 1} / ` : ""}${on.length}`);
+
 /** What differs from the text as it was before the agent, in reading order. */
 async function edits(p: Project): Promise<Change[]> {
   const base = localStorage.getItem(unreviewedKey(p.path)) ?? "1";
@@ -56,22 +59,28 @@ export async function agentMarks(p: Project, pdf: string): Promise<{ deco?: Deco
       shown: () => {
         const on = marked();
         $("agentmarks").hidden = !on.length;
-        $("agentnext").textContent = `Agent's edits ${on.length}`;
         const fresh = on.find((n) => !known.has(says(changes[n])));
         changes.forEach((c) => known.add(says(c)));
         at = -1;
         if (fresh !== undefined && agentBusy(p.path)) reveal($("pdf"), (at = fresh));
+        label(on);
       },
     };
   } catch {
     return none; // the snapshot is gone, or no SyncTeX data: the PDF is shown without marks
   }
 }
-$("agentnext").onclick = () => {
+/** Goes to the next edit or the one before; after the last comes the first. */
+function step(by: 1 | -1) {
   const on = marked();
   $("pdf").querySelectorAll(".marks .on").forEach((m) => m.classList.remove("on"));
-  if (on.length) reveal($("pdf"), (at = on.find((n) => n > at) ?? on[0]));
-};
+  if (!on.length) return;
+  const i = on.indexOf(at);
+  reveal($("pdf"), (at = on[i < 0 && by < 0 ? on.length - 1 : (i + by + on.length) % on.length]));
+  label(on);
+}
+$("agentnext").onclick = $("agentdown").onclick = () => step(1);
+$("agentup").onclick = () => step(-1);
 $("agentseen").onclick = () => {
   if (project) localStorage.setItem(unreviewedKey(project.path), "1");
   $("pdf").querySelectorAll(".marks").forEach((m) => m.remove());
