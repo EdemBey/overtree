@@ -1004,6 +1004,7 @@ fn dates_and_pdf_paths() {
     assert!(own_pdf(p, Path::new("/p/builds/../../etc/x.pdf")).is_err());
     assert!(own_pdf(p, Path::new("/p/main.pdf")).is_err());
     assert_eq!(synctex_for(Path::new("/p/builds/a b · lualatex.pdf")), Path::new("/p/.cache/synctex/a b · lualatex.synctex.gz"));
+    assert!(has_synctex(&std::env::temp_dir().join("overtree-no-such.pdf")).unwrap_err().contains("last build failed"));
 }
 
 #[cfg(unix)]
@@ -1388,4 +1389,23 @@ fn reorder_groups_puts_named_first() {
     let mut cfg = Config { groups: vec!["A".into(), "B".into(), "C".into()], projects: vec![] };
     cfg.reorder_groups(&["C".into(), "A".into()]);
     assert_eq!(cfg.groups, ["C", "A", "B"]);
+}
+
+#[test]
+fn assets_are_the_projects_own() {
+    let d = std::env::temp_dir().join(format!("overtree-assets-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    let p = d.join("p");
+    fs::create_dir_all(p.join("img")).unwrap();
+    fs::write(p.join("img/Logo.PNG"), "x").unwrap();
+    fs::write(p.join("main.tex"), "x").unwrap();
+    fs::write(d.join("out.png"), "secret").unwrap();
+    assert_eq!(asset(&p, "img/Logo.PNG").unwrap(), b"x");
+    assert!(asset(&p, "main.tex").is_err() && asset(&p, "../out.png").is_err() && asset(&p, "no.png").is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.join("out.png"), p.join("img/link.png")).unwrap();
+        assert!(asset(&p, "img/link.png").is_err());
+    }
+    let _ = fs::remove_dir_all(&d);
 }

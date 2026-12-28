@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { barsOf, changesOf, pageWords, textOf, versionName, wordMarks, wordsIn, type Box, type Change, type FileDiff, type Heading, type Span, type Tok } from "./compare";
 import type { Build, Commit, GitState } from "./types";
 import { $, el, fail, status } from "./util";
-import { buildWork, engineSel, openFile, plural, project, save, view } from "./editor";
+import { buildWork, engineAsked, engineSel, openFile, PICK_ENGINE, plural, project, save, view } from "./editor";
 import { type Deco, at, glyph, refitPdfs, renderPdf } from "./pdf";
 import { restoreVersion } from "./sync";
 import { cmpSplit } from "./layout";
@@ -48,6 +48,7 @@ $("cmpbtn").onclick = () => ($("cmp").hidden ? enterCompare() : showCompare(fals
 
 let enterRun = 0; // the latest enterCompare: an older one's Overleaf list is dropped
 export async function enterCompare(a?: string, b?: string) {
+  if (engineAsked()) return status(PICK_ENGINE); // its builds need the answer, and it would hide the question
   try {
     await save();
     const p = project!;

@@ -59,6 +59,78 @@ export async function chooseSource(ranked: [string, number][], word: string, lin
   return ranked[0] ?? null;
 }
 
+/** Whether `line` holds enough of the words printed around a place to be its source, though the word itself is not in it
+ * (a macro printed it: `\\gls{av}`). */
+export function holdsContext(line: string, ctx: [string[], string[]]) {
+  const near = [...ctx[0], ...ctx[1]];
+  const has = new Set(words(sourceText(line)));
+  return near.length > 0 && near.filter((w) => has.has(w)).length >= Math.min(5, Math.ceil(near.length / 2));
+}
+
+/** The files `main` is made of, itself first: what it inputs, and what those do. */
+export function reached(main: string, files: Map<string, string>) {
+  const dir = main.slice(0, main.lastIndexOf("/") + 1);
+  const out = new Set([main]);
+  for (const f of out) // grows while it is walked
+    for (const m of (files.get(f) ?? "").replace(/(^|[^\\])%.*$/gm, "$1").matchAll(/\\(?:input|include|subfile)[ \t]{0,20}\{([^{}]{1,500})\}/g)) {
+      const name = dir + m[1].trim().replace(/^\.\//, "");
+      for (const n of [name, `${name}.tex`]) if (files.has(n)) out.add(n);
+    }
+  return [...out].filter((f) => files.has(f));
+}
+
+/** Where in the project's files `word` stands between the words printed around it (`ctx`): the file and line whose
+ * neighbours agree best, for a place SyncTeX names wrongly or not at all (LuaLaTeX's title pages). Null when too few
+ * agree to tell. */
+export function findPrinted(files: [string, string][], word: string, ctx: [string[], string[]]): [string, number] | null {
+  const w = word.normalize("NFKC");
+  if (!w) return null;
+  const need = Math.min(3, nearScore(ctx[0], ctx[0], true) + nearScore(ctx[1], ctx[1], false));
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu");
+  let best: { file: string; text: string; at: number; score: number } | null = null;
+  let ties = 0;
+  const until = performance.now() + 500; // a common word in a file of one long line
+  for (const [file, text] of files)
+    for (const { index: at } of text.matchAll(re)) {
+      if (performance.now() > until) return null; // the best is not known
+      if (/(^|[^\\])%/.test(text.slice(text.lastIndexOf("\n", at - 1) + 1, at))) continue; // in a comment
+      const near = (t: string) => words(sourceText(dropNotes(t)));
+      const score = nearScore(near(text.slice(Math.max(0, at - 300), at)), ctx[0], true) + nearScore(near(text.slice(at + w.length, at + w.length + 300)), ctx[1], false);
+      if (score < need || (best && score < best.score)) continue;
+      ties = best?.score === score ? ties + 1 : 0;
+      if (!ties) best = { file, text, at, score };
+    }
+  return best && (need || !ties) ? [best.file, best.text.slice(0, best.at).split("\n").length] : null;
+}
+
+/** The engines that can build a document whose preamble (its files one after another, the main one first) is `texts`,
+ * the best first; none when any will do. A `% !TEX program = lualatex` line decides, as in TeXShop and VS Code, else the
+ * packages that stop pdfLaTeX. A preamble that asks which engine runs (`\ifluatex`) is made for more than one. */
+export function neededEngines(texts: string[]): string[] {
+  for (const t of texts) {
+    const m = /^[ \t]*%[ \t]*![ \t]*TEX[ \t]+(?:TS-)?program[ \t]*=[ \t]*(\w+)/im.exec(t.split("\n", 20).join("\n"))?.[1].toLowerCase();
+    if (m && ["pdflatex", "xelatex", "lualatex"].includes(m)) return [m];
+  }
+  const code = texts.map(preamble).join("\n");
+  if (/\\if(?:pdf|xe|lua)(?:la)?tex|\\iftutex|\\if(?:x|defined)[ \t]*\\(?:XeTeX|directlua|luatex|pdftex)|\{(?:xe|lua|pdf)tex\}|sys_if_engine_/i.test(code)) return [];
+  const used = new Set([...code.matchAll(LOADS)].filter((m) => /package/i.test(m[1])).flatMap((m) => m[2].split(",").map((x) => x.trim())));
+  const has = (...names: string[]) => names.some((n) => used.has(n));
+  if (has("luacode", "luatexja", "luatexja-fontspec")) return ["lualatex"];
+  if (has("xeCJK", "xltxtra", "mathspec")) return ["xelatex"];
+  return has("fontspec", "unicode-math", "polyglossia") ? ["lualatex", "xelatex"] : [];
+}
+// every part is bounded: a project's file must not hold up the window
+const LOADS = /\\(input|include|documentclass|usepackage|RequirePackage)[ \t]{0,20}(?:\[[^\][]{0,2000}\])?[ \t]{0,20}\{([^{}]{0,500})\}/g;
+/** What stands before the text, without the comments. */
+const preamble = (t: string) => t.split(/^[ \t]*\\begin\{document\}/m, 1)[0].replace(/(^|[^\\])%.*$/gm, "$1");
+
+/** The files a document reads before its text begins, as it names them: inputs, and a class or packages of its own. */
+export const preambleFiles = (text: string) =>
+  [...preamble(text).matchAll(LOADS)].flatMap(([, how, names]) => {
+    const ext = how.endsWith("package") || how === "RequirePackage" ? ".sty" : how === "documentclass" ? ".cls" : ".tex";
+    return names.split(",").map((n) => n.trim().replace(/^\.\//, "")).filter(Boolean).map((f) => (/\.\w+$/.test(f) ? f : f + ext));
+  });
+
 const NOTE = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/y;
 /** Splits `sel` into the stretches that print together: the running text, and each footnote's words (a selection may
  * start inside one, which `before`, the source just before it, tells). A comment is skipped, braces and all. */

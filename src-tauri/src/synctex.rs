@@ -6,6 +6,7 @@ use crate::*;
 #[tauri::command]
 pub(crate) async fn synctex_edit(path: PathBuf, pdf: PathBuf, page: u32, x: f64, y: f64) -> Result<Option<(String, u32)>, String> {
     own_pdf(&path, &pdf)?;
+    has_synctex(&pdf)?;
     let p = path.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
         let path = p;
@@ -30,6 +31,16 @@ pub(crate) fn parse_synctex_edit(out: &str, project: &Path) -> Option<(String, u
         rel = r.components().skip(1).collect(); // built by Compare in .cache/wt/<sha>/
     }
     Some((slashed(&rel), line))
+}
+
+/// Where the SyncTeX data of `pdf` is: beside it, or in `.cache/synctex/` for a PDF kept in `builds/`.
+fn synctex_file(pdf: &Path) -> PathBuf {
+    if pdf.parent().and_then(Path::file_name).is_some_and(|d| d == "builds") { synctex_for(pdf) } else { pdf.with_extension("synctex.gz") }
+}
+
+/// A build that fails early removes the SyncTeX data and leaves the PDF of an earlier one.
+pub(crate) fn has_synctex(pdf: &Path) -> Result<(), String> {
+    if synctex_file(pdf).exists() { Ok(()) } else { Err("This PDF is not linked to the source: the last build failed, or one is still running. Compile again without errors first.".into()) }
 }
 
 /// Points `synctex` at `.cache/synctex/` for PDFs kept in `builds/`.
@@ -325,7 +336,7 @@ pub(crate) fn spans_in(text: &str, want: &[(String, Vec<u32>)]) -> Vec<Span> {
 pub(crate) async fn synctex_spans(path: PathBuf, pdf: PathBuf, want: Vec<(String, Vec<u32>)>) -> Result<Vec<Span>, String> {
     own_pdf(&path, &pdf)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let gz = if pdf.parent() == Some(path.join("builds").as_path()) { synctex_for(&pdf) } else { pdf.with_extension("synctex.gz") };
+        let gz = synctex_file(&pdf);
         let mut text = Vec::new();
         fs::File::open(&gz).and_then(|f| std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(f), &mut text)).map_err(|_| format!("no SyncTeX data for {}", pdf.display()))?;
         Ok(spans_in(&String::from_utf8_lossy(&text), &want))
@@ -350,6 +361,7 @@ pub(crate) struct Rect {
 #[tauri::command]
 pub(crate) async fn synctex_boxes(path: PathBuf, pdf: PathBuf, file: String, lines: Vec<u32>) -> Result<Vec<Rect>, String> {
     own_pdf(&path, &pdf)?;
+    has_synctex(&pdf)?;
     tauri::async_runtime::spawn_blocking(move || {
         // shortcut: one synctex process per line (~0.1 s each on a big thesis), run 8 at a time
         // and capped; a native SyncTeX parser would be faster

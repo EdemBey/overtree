@@ -144,6 +144,7 @@ btn.onclick = async () => {
   const link = await readLink(p);
   if (!isOpen(p)) return;
   menu([
+    ...(link ? [{ label: "Find, cite or add a source…", run: () => openPanel(p, link) }] : []),
     ...(link ? [{ label: `Update ${link.bib} from “${link.name}”`, run: () => void busy(() => update(p, link)) }] : []),
     { label: link ? "Choose another collection…" : "Choose a collection…", run: () => void busy(choose) },
     "-",
@@ -162,13 +163,7 @@ const libOf = (link: Link) => link.from.split("/").slice(0, 2).join("/");
 /** The collection new sources go into; none when the whole library is linked. */
 const collectionOf = (link: Link) => /\/collections\/(\w+)\//.exec(link.from)?.[1];
 
-$("sources").onclick = async () => {
-  const p = project;
-  if (!p) return;
-  if (!$("zpanel").hidden) return closePanel();
-  const [on, link] = [await invoke<boolean>("zotero_connected").catch(() => false), await readLink(p)];
-  if (!isOpen(p)) return;
-  if (!on || !link) return btn.click(); // the key first, then a collection
+function openPanel(p: Project, link: Link) {
   editSplit.reveal($("editpane"));
   shown = { p, link };
   $("zpanel").hidden = false;
@@ -176,7 +171,7 @@ $("sources").onclick = async () => {
   zq.value = "";
   list();
   zq.focus();
-};
+}
 function closePanel() {
   clearTimeout(timer);
   run++;

@@ -8,7 +8,7 @@ import { commitMessage, type FileDiff, type Heading } from "./compare";
 import type { GitState, Project } from "./types";
 import { $, el, errorSeen, fail, setErrorSeen, status } from "./util";
 import { HALF_HOUR, checkAll, checkedAt } from "./home";
-import { buildTree, compile, file, fromDisk, isOpen, jump, lockSlot, mainKey, markActive, openFile, project, save, setDirty, setIndex, setLocked, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
+import { buildTree, compile, file, fromDisk, isOpen, jump, lockSlot, mainKey, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
 import { showCompare, toCommit } from "./compareView";
 import { agentBusy, unreviewedKey } from "./edits";
 
@@ -89,6 +89,7 @@ export async function afterGit(p: Project) {
   const now = await invoke<{ files: string[] }>("list_tex", { path: p.path }).catch(() => null);
   if (!now || !isOpen(p)) return "";
   if (String(now.files) !== String(texFiles)) (setTexFiles(now.files), buildTree(now.files), markActive());
+  else readOthers();
   return closeIfGone(now.files);
 }
 

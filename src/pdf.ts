@@ -22,6 +22,25 @@ export function glyph(family: string, ch: string) {
   }
   return w;
 }
+/** Draws the pages of a PDF of the project's own, a figure say, one under another in `box`; at most 30. Returns how many it has. */
+export async function drawPages(box: HTMLElement, data: ArrayBuffer) {
+  const task = pdfjs.getDocument({ data: new Uint8Array(data) });
+  const doc = await task.promise;
+  const count = doc.numPages;
+  const width = Math.max(box.clientWidth - 32, 200);
+  for (let i = 1; i <= Math.min(count, 30) && !box.hidden; i++) {
+    const page = await doc.getPage(i);
+    const one = page.getViewport({ scale: 1 });
+    const shown = Math.min(width / one.width, 3);
+    const vp = page.getViewport({ scale: shown * devicePixelRatio });
+    const canvas = Object.assign(document.createElement("canvas"), { width: vp.width, height: vp.height });
+    canvas.style.width = `${one.width * shown}px`;
+    box.append(canvas);
+    await page.render({ canvas, viewport: vp }).promise;
+  }
+  task.destroy();
+  return count;
+}
 /** One page of a drawn PDF: `w`×`h` points at scale 1, `scale` pixels per point now, `shown` the scale its canvas was drawn at. */
 type PageRec = { div: HTMLElement; page: pdfjs.PDFPageProxy; w: number; h: number; scale: number; shown: number; ver: number; task?: ReturnType<pdfjs.PDFPageProxy["render"]>; later?: ReturnType<NonNullable<Deco>>; first: boolean };
 export const pdfDocs = new Map<HTMLElement, { tasks: ReturnType<typeof pdfjs.getDocument>[]; doc: pdfjs.PDFDocumentProxy; io: IntersectionObserver; zoom: number; recs: PageRec[] }>();

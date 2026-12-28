@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bareWord, chooseSource, dropNotes, pickInLine, pickWord, printedParts, rankSources, sourceText } from "./source.ts";
+import { bareWord, chooseSource, dropNotes, findPrinted, holdsContext, neededEngines, pickInLine, pickWord, preambleFiles, printedParts, rankSources, reached, sourceText } from "./source.ts";
 
 // ---- printedParts: the stretches of a selection that print together ----
 
@@ -119,4 +119,63 @@ test("chooseSource: of several lines, the one that holds the word wins, else the
   assert.equal(asked, 0);
   assert.equal(await chooseSource([], "x", lineOf), null);
   assert.deepEqual(await chooseSource([A, B], "a.b(", () => "a.b( x"), A); // regex characters in a word mean nothing
+});
+
+test("findPrinted: the place whose neighbours are the printed ones", () => {
+  const files: [string, string][] = [
+    ["a.tex", "The validity of a model.\n% Simulation Validity, Perception Transfer\n"],
+    ["title.tex", "\\centering\n{\\large \\textit{Simulation Validity,\nPerception Transfer, and Risk}}\\\\[2cm]"],
+  ];
+  const ctx: [string[], string[]] = [["real", "roads", "simulation"], ["perception", "transfer", "and"]];
+  assert.deepEqual(findPrinted(files, "Validity", ctx), ["title.tex", 2]);
+  assert.equal(findPrinted(files, "Validity", [["nothing", "like", "it"], ["here", "at", "all"]]), null);
+  assert.equal(findPrinted([["a.tex", "one two\ntwo one"]], "one", [[], []]), null); // nothing around it, and it is there twice
+  assert.deepEqual(findPrinted([["a.tex", "\n(Abstract)"]], "Abstract", [[], []]), ["a.tex", 2]);
+});
+
+test("findPrinted: a file that would take too long gives no answer, soon", () => {
+  const t = performance.now();
+  findPrinted([["a.tex", "the ".repeat(100000)]], "the", [["one", "two", "three"], []]);
+  assert.ok(performance.now() - t < 1500);
+});
+
+test("holdsContext: a line whose macro printed the word is still its source", () => {
+  const ctx: [string[], string[]] = [["the", "brakes", "of", "an"], ["must", "stop", "in", "time"]];
+  assert.ok(holdsContext("The brakes of an \\gls{av} must stop in time.", ctx));
+  assert.ok(!holdsContext("\\usepackage{tikz} the of", ctx));
+  assert.ok(!holdsContext("", [[], []]));
+});
+
+test("reached: what the main file is made of, not an old copy beside it", () => {
+  const files = new Map([["p/main.tex", "\\input{title}\n% \\input{old}\n\\include{ch/one}"], ["p/title.tex", ""], ["p/old.tex", ""], ["p/ch/one.tex", "\\input{./ch/two.tex}"], ["p/ch/two.tex", "\\input{main}"]]);
+  assert.deepEqual(reached("p/main.tex", files), ["p/main.tex", "p/title.tex", "p/ch/one.tex", "p/ch/two.tex"]);
+  assert.deepEqual(reached("no.tex", files), []);
+});
+
+test("neededEngines: the comment editors read, in the first lines only", () => {
+  assert.deepEqual(neededEngines(["\\input{preamble}", "% !TEX program = lualatex\n\\usepackage{fontspec}"]), ["lualatex"]);
+  assert.deepEqual(neededEngines(["\\documentclass{book}\r\n%!TeX TS-program=XeLaTeX\r\n"]), ["xelatex"]);
+  assert.deepEqual(neededEngines(["% !TEX program = rm\n"]), []);
+  assert.deepEqual(neededEngines(["% !TEX program = latex\n"]), []); // builds with pdfLaTeX too
+  assert.deepEqual(neededEngines([`${"\n".repeat(30)}% !TEX program = lualatex`]), []);
+});
+
+test("neededEngines: packages pdfLaTeX cannot load, unless the preamble asks which engine runs", () => {
+  assert.deepEqual(neededEngines(["\\usepackage{amsmath, fontspec}"]), ["lualatex", "xelatex"]);
+  assert.deepEqual(neededEngines(["\\usepackage[AutoFakeBold]{xeCJK}"]), ["xelatex"]);
+  assert.deepEqual(neededEngines(["\\RequirePackage{fontspec}\\usepackage{luacode}"]), ["lualatex"]);
+  assert.deepEqual(neededEngines(["% \\usepackage{fontspec}\n\\usepackage{graphicx}"]), []);
+  assert.deepEqual(neededEngines(["\\usepackage{iftex}\\ifPDFTeX\\usepackage[T1]{fontenc}\\else\\usepackage{fontspec}\\fi"]), []);
+  for (const guard of ["\\ifdefined\\XeTeXversion", "\\ifx\\directlua\\undefined", "\\ifboolexpr{bool{xetex} or bool{luatex}}", "\\sys_if_engine_pdftex:TF", "\\ifxetexorluatex"]) assert.deepEqual(neededEngines([`${guard}\n\\usepackage{fontspec}`]), [], guard);
+  assert.deepEqual(neededEngines(["\\begin{document}\n\\usepackage{fontspec}"]), []);
+});
+
+test("neededEngines, preambleFiles: a hostile file does not hold up the window", () => {
+  const t = performance.now();
+  for (const bad of ["\\usepackage{\n", "\\usepackage[\n", "\n", "\\input{ ", " ", "%", "\\input{" + " ".repeat(50)]) (neededEngines([bad.repeat(40000)]), preambleFiles(bad.repeat(40000)));
+  assert.ok(performance.now() - t < 3000, `${performance.now() - t} ms`);
+});
+
+test("preambleFiles: what is read before the text begins", () => {
+  assert.deepEqual(preambleFiles("\\documentclass[a4paper]{thesis}\n\\input{preamble}\n% \\input{old}\n\\usepackage{style, other}\n\\input{./sty/a.tex}\n\\begin{document}\n\\include{ch1}"), ["thesis.cls", "preamble.tex", "style.sty", "other.sty", "sty/a.tex"]);
 });
