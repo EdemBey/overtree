@@ -717,6 +717,35 @@ fn sync_commits_merges_and_pushes() {
 }
 
 #[test]
+fn sync_asks_for_a_name_and_email_when_git_has_none() {
+    let (_d, me, them) = server_and_clones("identity");
+    let forget = || for key in ["user.name", "user.email"] {
+        g(&me, &["config", "--unset", key]);
+    };
+    forget();
+    g(&me, &["config", "user.useConfigOnly", "true"]); // git guesses nothing from the machine's name
+    fs::write(me.join("main.tex"), "typed\n").unwrap();
+    // the machine that runs the tests may have an identity of its own
+    if need_identity(&me).is_err() {
+        assert_eq!(sync(&me, "mine").unwrap_err(), NO_IDENTITY);
+        assert_eq!(restore(&me, "HEAD", None, "x").unwrap_err(), NO_IDENTITY);
+    }
+    assert!(save_identity(&me, " ", "a@b.c").is_err());
+    save_identity(&me, "Ann Lee", "a@b.c").unwrap();
+    assert_eq!(sync(&me, "mine").unwrap(), "Committed “mine” · pushed");
+    assert_eq!(g(&me, &["log", "-1", "--format=%an <%ae>"]), "Ann Lee <a@b.c>");
+    // nothing to commit, but both sides have commits: the merge needs a name too
+    fs::write(them.join("refs.bib"), "@book{a}\n").unwrap();
+    sync(&them, "refs").unwrap();
+    fs::write(me.join("main.tex"), "more\n").unwrap();
+    g(&me, &["commit", "-qam", "by hand"]);
+    forget();
+    if need_identity(&me).is_err() {
+        assert_eq!(sync(&me, "").unwrap_err(), NO_IDENTITY);
+    }
+}
+
+#[test]
 fn notes_are_never_published_nor_replaced() {
     let (_d, me, them) = server_and_clones("private");
     fs::create_dir_all(me.join(".overtree")).unwrap();
@@ -1217,6 +1246,7 @@ fn titles_from_title_blocks() {
     assert_eq!(title_of(tex).as_deref(), Some("Mini-project 3: Track A"));
     assert_eq!(title_of("\\title{\\textbf{Computer Simulation Assignment}}").as_deref(), Some("Computer Simulation Assignment"));
     assert_eq!(title_of("\\titleformat{x}"), None);
+    assert_eq!(title_of("\\titleformat{\\chapter}{\\Huge}\n\\title{My Thesis}").as_deref(), Some("My Thesis"));
     assert_eq!(clean_tex("\\vspace{-2cm} \\includegraphics[width=0.8\\textwidth]{ruc.png} Hello"), "Hello");
     assert_eq!(clean_tex("\\textcolor{gray}{Teacher: Ann}"), "Teacher: Ann");
 }

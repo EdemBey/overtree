@@ -40,7 +40,33 @@ pub(crate) fn git(path: &Path) -> Command {
     let mut c = cmd("git");
     // no optional locks: a background status must not collide with a fetch or pull of the same project
     c.arg("--no-optional-locks").arg("-C").arg(path).env("GIT_TERMINAL_PROMPT", "0"); // never hang waiting for a password
+    c.env("LC_ALL", "C"); // its messages in English, whatever the system's language: `git_remote`, `merge` and others read them
     c
+}
+
+/// The error of a commit git has no name and email for; the UI asks for them on it.
+pub(crate) const NO_IDENTITY: &str = "IDENTITY_NEEDED";
+
+pub(crate) fn need_identity(path: &Path) -> Result<(), String> {
+    let known = |who: &str| run_git(git(path).args(["var", who])).is_ok();
+    if known("GIT_AUTHOR_IDENT") && known("GIT_COMMITTER_IDENT") { Ok(()) } else { Err(NO_IDENTITY.into()) }
+}
+
+/// Sets who the commits of this project are by, in its own git settings.
+#[tauri::command(async)]
+pub(crate) fn set_identity(path: PathBuf, name: String, email: String) -> Result<(), String> {
+    plugins::known_project(&path)?;
+    save_identity(&path, &name, &email)
+}
+
+/// `set_identity` without the check that the folder is a project of the config (tests).
+pub(crate) fn save_identity(path: &Path, name: &str, email: &str) -> Result<(), String> {
+    let (name, email) = (name.trim(), email.trim());
+    if name.is_empty() || email.is_empty() {
+        return Err("a name and an email are needed".into());
+    }
+    let mut cfg = git2::Repository::open(path).and_then(|r| r.config()).map_err(|e| e.to_string())?;
+    cfg.set_str("user.name", name).and_then(|_| cfg.set_str("user.email", email)).map_err(|e| e.to_string())
 }
 
 /// Branch, ahead/behind of upstream (as of the last fetch), number of changed files, and whether a merge waits.
@@ -95,14 +121,8 @@ pub(crate) fn git_remote(path: &Path, args: &[&str]) -> Result<String, String> {
     run_git(c.args(args)).map_err(|e| {
         // the UI asks for a new token on this prefix (same as a failed clone)
         let auth = ["Authentication failed", "could not read Username", "returned error: 403", "returned error: 401"].iter().any(|m| e.contains(m));
-        // a 403 with a token saved is not "rejected": the server knows the token and says no, as it does to read-only access
-        let why = |h: &str| match (token_for(h).is_some(), e.contains("returned error: 403")) {
-            (false, _) => "missing",
-            (true, true) => "forbidden",
-            (true, false) => "rejected",
-        };
         match (&host, auth) {
-            (Some(h), true) => format!("AUTH_REQUIRED:{h}:{}", why(h)),
+            (Some(h), true) => format!("AUTH_REQUIRED:{h}:{}", refused(token_for(h).is_some(), e.contains("returned error: 403"))),
             _ => e,
         }
     })
@@ -173,7 +193,7 @@ pub(crate) fn sentence(done: &[String]) -> String {
 /// this copy lacks.
 /// The app runs the three steps one by one (`sync_step`), so that the editor is locked for the merge alone and
 /// not while it waits for the server; this runs them in a row. Ok says what was done. Of the errors, the UI acts
-/// on two by their prefix: `AUTH_REQUIRED:` (ask for a token, sync again) and `CONFLICT:` with the files in
+/// on three: `IDENTITY_NEEDED` (ask for a name and email), `AUTH_REQUIRED:` (ask for a token, sync again) and `CONFLICT:` with the files in
 /// conflict, see `conflict` (the merge stays open, and nothing is pushed until their marks are gone and Sync
 /// runs again). Any other is a sentence for the status line: what was done, then why the rest was not.
 #[cfg(test)]
@@ -200,7 +220,7 @@ pub(crate) fn sync_step(path: &Path, message: &str, step: &str, mut done: Vec<St
     };
     match ran {
         Ok(()) => Ok(done),
-        Err(e) if e.starts_with("AUTH_REQUIRED:") || e.starts_with("CONFLICT:") => Err(e),
+        Err(e) if e.starts_with("AUTH_REQUIRED:") || e.starts_with("CONFLICT:") || e == NO_IDENTITY => Err(e),
         Err(e) if done.is_empty() => Err(format!("Not synced: {}", brief(&e))),
         Err(e) => Err(format!("{}. Not synced: {}", sentence(&done), brief(&e))),
     }
@@ -265,12 +285,14 @@ pub(crate) fn commit(path: &Path, message: &str, done: &mut Vec<String>) -> Resu
         // shortcut: a conflict without marks is settled as the file is on disk now, as the stop before said it
         // would be; offer "keep theirs" once co-authors really collide on pictures
         stage(path)?;
+        need_identity(path)?;
         // strip: the message git prepared ends in "# Conflicts:" lines, which are notes and not history
         run_git(git(path).args(["commit", "--no-edit", "--cleanup=strip"]))?;
         done.push("finished the merge".into());
     } else {
         stage(path)?;
         if run_git(git(path).args(["diff", "--cached", "--quiet"])).is_err() {
+            need_identity(path)?;
             let message = if message.trim().is_empty() { "Update" } else { message.trim() };
             run_git(git(path).args(["commit", "-m", message]))?;
             if !done.iter().any(|d| d.starts_with("committed")) {
@@ -303,6 +325,9 @@ pub(crate) fn merge(path: &Path, done: &mut Vec<String>) -> Result<(), String> {
             if run_git(git(path).args(["ls-files", "--error-unmatch", "--", &format!(":(literal){f}")])).is_err() {
                 return Err(format!("a co-author published {f}, and you have a file of your own there: move yours away, then Sync again"));
             }
+        }
+        if count(path, &format!("{theirs}..HEAD"))? > 0 {
+            need_identity(path)?; // both sides have commits: the merge makes one of its own
         }
         // --ff also where the user's git is set to refuse fast-forwards or to allow nothing else; diff3, so that a
         // conflict block carries the original between `|||||||` and `=======`: the app merges the words of both
@@ -372,7 +397,7 @@ pub(crate) fn restore(path: &Path, rev: &str, file: Option<&str>, before: &str) 
     let untracked = run_git(git(path).args(["ls-files", "--others", "--exclude-standard", "-z"]))?;
     // ignored files are in no commit, so nothing could bring the user's copy back: they are never restored over
     let ignored = run_git(git(path).args(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]))?;
-    commit(path, before, &mut Vec::new()).map_err(|e| format!("Nothing was restored: {}", brief(&e)))?;
+    commit(path, before, &mut Vec::new()).map_err(|e| if e == NO_IDENTITY { e } else { format!("Nothing was restored: {}", brief(&e)) })?;
     let specs: Vec<String> = match file {
         Some(f) => vec![format!(":(literal){f}")],
         None => [".".to_string()]

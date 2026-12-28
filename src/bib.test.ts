@@ -63,6 +63,12 @@ test("same title, but other DOI, year, author or address: another paper", () => 
   assert.equal(add("@article{x, title={Editorial}, year=2020, author={Jan van der Berg}}\n", "@article{y,\n\ttitle = {Editorial},\n\tauthor = {van der Berg, Jan},\n\tyear = {2020},\n}"), 0);
 });
 
+test("a quoted title that starts with braces is read whole", () => {
+  const mine = "@article{y,\n\ttitle = {{BERT}: Pre-training},\n\tauthor = {Devlin, Jacob},\n\tyear = {2019},\n}";
+  const r = mergeBib('@article{bert, title = "{BERT}: Pre-training", author = "Devlin, Jacob", year = "2019"}\n', [item("a", mine)], []);
+  assert.deepEqual([r.added, cites(r)], [0, ["bert"]]);
+});
+
 test("a paper without a title is known by its key", () => {
   const untitled = "@misc{noauthor_notitle_nodate,\n\turl = {http://x},\n}";
   assert.equal(mergeBib(`${untitled}\n`, [item("a", untitled)], []).added, 0);

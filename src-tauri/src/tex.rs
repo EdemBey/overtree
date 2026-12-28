@@ -455,6 +455,7 @@ pub(crate) async fn compile(path: PathBuf, main: String, engine: String, fast: b
     let keep = if single.is_some() { None } else { keep };
     let kept = keep.clone();
     let quick = single.is_some();
+    let _ = fs::remove_file(&stamp); // from here on the PDF in build/ is no longer the one it describes
     let mut b = tex_run(path.clone(), src, cache.join("build"), single, flag, keep, false).await?;
     b.quick = quick;
     under_main(&mut b.errors, &main);

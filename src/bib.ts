@@ -26,7 +26,7 @@ function field(text: string, name: string) {
     for (let i = start; i < text.length; i++) {
       if (text[i] === "{") depth++;
       else if (text[i] === "}") depth--;
-      if (depth === 0 && i > start && (text[i] === "}" || text[i] === '"')) return text.slice(start + 1, i);
+      if (depth === 0 && i > start && text[i] === (text[start] === "{" ? "}" : '"')) return text.slice(start + 1, i);
     }
   }
   return "";
