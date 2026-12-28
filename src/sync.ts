@@ -41,19 +41,23 @@ function paintGit(s: GitState) {
       : "Branch · ↑ your commits the server lacks · ↓ co-authors' commits you lack, as of the last check";
 }
 
+let gitRun = 0;
 export async function refreshGit(fetchFirst = false) {
   const p = project;
   if (!p) return;
+  let run = 0;
   try {
     if (fetchFirst && !syncing) {
       fetchedAt = Date.now();
       if (!git) gitChip.textContent = "checking…";
       await (fetching = invoke("git_run", { path: p.path, action: "fetch" }).catch(() => {})); // offline is fine
     }
+    if (!isOpen(p)) return; // left during the fetch: its number would drop the open project's answer
+    run = ++gitRun;
     const s = await invoke<GitState>("git_state", { path: p.path });
-    if (isOpen(p)) paintGit(s);
+    if (isOpen(p) && run === gitRun) paintGit(s); // answers may come out of order: only the last one asked for counts
   } catch (e) {
-    if (!isOpen(p)) return;
+    if (!isOpen(p) || run !== gitRun) return;
     git = null;
     gitChip.textContent = "not a git repo?";
     gitChip.title = String(e);
@@ -117,7 +121,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
   syncing = true;
   syncBtn.disabled = gitChip.disabled = true;
   status("Syncing…");
-  const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(setLocked(on))) });
+  const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(setLocked(on) || !file)) });
   const step = (action: string, done: string) => invoke<string>("git_run", { path: p.path, action, message, done });
   let said = ""; // what the sync did, shown again when the build after it has nothing to say
   let resume = ""; // set when a stopped merge was settled by merging words: sync again, which finishes it

@@ -5,7 +5,7 @@
 //! the page cannot be trusted with: it fetches and checks the files of the registry, keeps what the user has allowed,
 //! and checks every call that touches the project or starts a program against that, a second time after the page.
 use crate::programs::{agent_path, can_install_opencode, find, guard, home, install_opencode, on_nixos, run_lines, stop_run, OPENCODE_NIX};
-use crate::{cmd, config_path, inputs_hash, load_config, save_atomic, write_file};
+use crate::{cmd, config_path, inputs_hash, load_config, save_atomic, save_text};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -506,7 +506,7 @@ fn list_files(project: &Path) -> Vec<String> {
         for e in entries {
             let Ok(kind) = e.file_type() else { continue }; // links are not followed: no loops, no way out
             let rel = e.path().strip_prefix(root).unwrap().to_path_buf();
-            if out.len() >= MAX_LISTED || hidden(&rel) || e.file_name() == "node_modules" {
+            if out.len() >= MAX_LISTED || crate::skipped(&e.file_name().to_string_lossy(), dir == root) {
                 continue;
             }
             if kind.is_dir() {
@@ -534,11 +534,11 @@ fn write_text(project: &Path, rel: &str, text: String) -> Result<(), String> {
         return Err(format!("more than {} MB", MAX_TEXT >> 20));
     }
     resolve(project, rel, false)?;
-    write_file(project.to_path_buf(), rel.to_string(), text, None) // the same write as the editor's: atomic, git-aware
+    save_text(project.to_path_buf(), rel.to_string(), text, None) // the same write as the editor's: atomic, git-aware
 }
 
 /// Only a project the app knows: the page names the folder, and a plugin must not widen that.
-fn known_project(path: &Path) -> Result<(), String> {
+pub(crate) fn known_project(path: &Path) -> Result<(), String> {
     if load_config()?.projects.iter().any(|p| p.path == path) { Ok(()) } else { Err("unknown project".into()) }
 }
 
@@ -679,7 +679,7 @@ pub fn plugin_source(id: String) -> Result<Source, String> {
     source(&base()?, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plugin_files(id: String, path: PathBuf) -> Result<Vec<String>, String> {
     authorize(&base()?, &id, "project:read")?;
     known_project(&path)?;

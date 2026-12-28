@@ -15,7 +15,7 @@ import { $, dark, el, fail, oops, say, status } from "./util";
 import { home, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
 import { closeFinds, pdfDocs, renderPdf } from "./pdf";
-import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
+import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
 import { agentMarks, lastEdited } from "./edits";
@@ -360,7 +360,11 @@ export async function openFile(rel: string, line?: number, col?: number, len?: n
   if (reveal) editSplit.reveal($("editpane")); // a folded editor opens for the file the reader asked for
   if (rel !== file) {
     await save();
-    show(rel, await invoke<string>("read_file", { path: project!.path, rel }));
+    // the backend reads UTF-8 only; this one failure gets its own words, any other keeps its own
+    const text = await invoke<string>("read_file", { path: project!.path, rel }).catch((e) => {
+      throw String(e).includes("valid UTF-8") ? `${rel} is not saved as UTF-8, so it can't be edited here: convert it to UTF-8` : e;
+    });
+    show(rel, text);
   }
   showDiagnostics();
   jump(line, col, len);
@@ -423,8 +427,15 @@ export async function openProject(p: Project) {
   status("");
   $("app").hidden = true;
   $("work").hidden = false;
-  await openFile(root, undefined, undefined, undefined, false); // opening a project keeps the folded panes folded
-  compile().catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise
+  let why = "";
+  // opening a project keeps the folded panes folded
+  await openFile(root, undefined, undefined, undefined, false).catch((e) => {
+    // the editor holds no file now and must not keep, or save, the last project's text
+    why = String(e);
+    show("", "");
+    view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(true)) });
+  });
+  compile(false, why).catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise; the build's line comes after the reason
 }
 
 /** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle. */
@@ -525,6 +536,7 @@ $("back").onclick = async () => {
     if (!leave) return fail(`Could not save ${file}: ${err}`);
     dirty = false;
   }
+  await flushNotes(); // the note being typed, before the lists in memory are another project's
   showCompare(false);
   setCmpRun(cmpRun + 1); // a build still running has nowhere to show its result
   $("work").hidden = true;

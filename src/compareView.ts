@@ -67,12 +67,13 @@ export async function enterCompare(a?: string, b?: string) {
     const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     // one timeline: git commits and Overleaf versions interleaved, newest first, so days that
     // only exist in Overleaf's history (edited on the site, pulled later) sit where they belong
+    const olEntry = (v: OlVersion) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` });
     const timeline = [
       ...commits.map((c) => {
         const s = c.summary.length > 60 ? `${c.summary.slice(0, 60)}…` : c.summary; // keeps the menu a sane width
         return { time: c.time, label: `${when(c.time)} · ${c.author} · ${s} (${c.sha.slice(0, 7)})`, value: c.sha };
       }),
-      ...versions.map((v) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` })),
+      ...versions.map(olEntry),
     ].sort((x, y) => y.time - x.time);
     const menus = (timeline: { time: number; label: string; value: string }[]) => {
       const opts = () => timeline.map((t) => Object.assign(new Option(t.label, t.value), { title: String(t.time) })); // the time, for "Restore this version"
@@ -100,7 +101,7 @@ export async function enterCompare(a?: string, b?: string) {
         if (!vs.length || entry !== enterRun || p !== project) return; // another Compare or project came meanwhile
         olVersions = new Map(vs.map((v) => [`ol:${v.v}`, v]));
         const [x, y] = [va.value, vb.value]; // what is picked stays picked
-        const extra = vs.map((v) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` }));
+        const extra = vs.map(olEntry);
         menus([...timeline, ...extra].sort((m, n) => n.time - m.time));
         pick(va, x);
         pick(vb, y);

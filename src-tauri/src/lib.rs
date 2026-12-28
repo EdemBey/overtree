@@ -111,10 +111,7 @@ fn save_config(cfg: &Config) -> Result<(), String> {
     let path = config_path()?;
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let s = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    // write-then-rename so a crash never leaves a half-written config
-    let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, s).map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())
+    save_atomic(&path, &s) // write-then-rename, fsynced: a crash never leaves a half-written config
 }
 
 /// Held across every load_config → save_config, so two jobs (overview runs on a background thread) cannot
@@ -169,7 +166,7 @@ fn parse_url(raw: &str) -> Result<(String, String, String), String> {
 }
 
 /// Projects; one still named by its URL's id (Overleaf's hex) gets its document title instead.
-#[tauri::command]
+#[tauri::command(async)]
 fn list_projects() -> Result<Vec<Project>, String> {
     let _lock = config_lock();
     let mut cfg = load_config()?;
@@ -333,6 +330,8 @@ fn write_tokens(path: &Path, tokens: &std::collections::BTreeMap<String, String>
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
     std::io::Write::write_all(&mut f, toml::to_string(tokens).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
+    f.sync_all().map_err(|e| e.to_string())?; // else a power cut right after the rename can leave an empty file
+    drop(f); // Windows cannot rename an open file
     fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
@@ -1230,15 +1229,15 @@ struct TexFiles {
 }
 
 /// All .tex/.bib/.sty/.cls files plus a guess at the root document (main.tex wins, else first with \begin{document}).
-#[tauri::command]
+#[tauri::command(async)]
 fn list_tex(path: PathBuf) -> TexFiles {
     let mut files = vec![];
     walk_tex(&path, &path, &mut files);
     files.sort();
     let is_root = |f: &String| {
         f.ends_with(".tex")
-            && fs::read_to_string(path.join(f))
-            .is_ok_and(|s| s.lines().any(|l| l.trim_start().starts_with("\\begin{document}")))
+            && fs::read(path.join(f)) // bytes: an old file in Latin-1 is a document too
+            .is_ok_and(|s| String::from_utf8_lossy(&s).lines().any(|l| l.trim_start().starts_with("\\begin{document}")))
     };
     let main = files
         .iter()
@@ -1250,6 +1249,7 @@ fn list_tex(path: PathBuf) -> TexFiles {
 
 #[tauri::command]
 fn read_file(path: PathBuf, rel: String) -> Result<String, String> {
+    plugins::known_project(&path)?; // the page names the folder: only a project the app knows
     fs::read_to_string(inside(&path, &rel)?).map_err(|e| e.to_string())
 }
 
@@ -1293,6 +1293,17 @@ fn search_dir(root: &Path, needle: &str, cap: usize) -> Found {
     out
 }
 
+/// A folder (or file) of a project that no walk enters: git's, npm's, and at the project's top what the app makes.
+/// One list for the search, the build's fingerprint and what a plugin may list.
+pub(crate) fn skipped(name: &str, at_root: bool) -> bool {
+    name == ".git" || name == "node_modules" || (at_root && ["builds", ".cache", ".overtree"].contains(&name))
+}
+
+/// TeX's by-products and the app's save files: written by a build or a save, never read by TeX as input.
+fn tex_output(p: &Path) -> bool {
+    p.extension().is_some_and(|x| ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "synctex", "gz", "overtree-tmp"].iter().any(|a| x == *a))
+}
+
 fn search_in(dir: &Path, root: &Path, want: &[char], cap: usize, out: &mut Found) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut entries: Vec<_> = rd.flatten().collect();
@@ -1305,14 +1316,12 @@ fn search_in(dir: &Path, root: &Path, want: &[char], cap: usize, out: &mut Found
         let name = e.file_name().to_string_lossy().into_owned();
         let Ok(kind) = e.file_type() else { continue }; // not following links, so no loops
         if kind.is_dir() {
-            let ours = dir == root && ["builds", ".cache", ".overtree"].contains(&name.as_str());
-            if !ours && name != ".git" && name != "node_modules" {
+            if !skipped(&name, dir == root) {
                 search_in(&p, root, want, cap, out);
             }
             continue;
         }
-        let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "gz", "overtree-tmp"];
-        if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) || p.metadata().is_ok_and(|m| m.len() > SEARCH_MAX_FILE) {
+        if !p.is_file() || tex_output(&p) || p.metadata().is_ok_and(|m| m.len() > SEARCH_MAX_FILE) {
             continue;
         }
         let Ok(bytes) = fs::read(&p) else { continue };
@@ -1347,6 +1356,7 @@ fn search_in(dir: &Path, root: &Path, want: &[char], cap: usize, out: &mut Found
 /// ⇧⌘F: the lines of all the project's text files that contain `query`.
 #[tauri::command]
 async fn search_project(path: PathBuf, query: String) -> Result<Found, String> {
+    plugins::known_project(&path)?;
     tauri::async_runtime::spawn_blocking(move || search_dir(&path, &query, SEARCH_CAP)).await.map_err(|e| e.to_string())
 }
 
@@ -1355,6 +1365,12 @@ async fn search_project(path: PathBuf, query: String) -> Result<Found, String> {
 /// the error starts with `CHANGED_ON_DISK`.
 #[tauri::command]
 fn write_file(path: PathBuf, rel: String, content: String, base: Option<String>) -> Result<(), String> {
+    plugins::known_project(&path)?;
+    save_text(path, rel, content, base)
+}
+
+/// `write_file` without the check that the folder is a project of the config (tests; a plugin, which checks for itself).
+fn save_text(path: PathBuf, rel: String, content: String, base: Option<String>) -> Result<(), String> {
     let file = inside(&path, &rel)?;
     if base.is_some_and(|b| fs::read_to_string(&file).is_ok_and(|now| now != b)) {
         return Err(format!("CHANGED_ON_DISK: {rel} was changed by another program"));
@@ -1483,6 +1499,7 @@ fn git_exclude(path: &Path, pattern: &str) {
 
 #[tauri::command]
 fn load_notes(path: PathBuf) -> Result<serde_json::Value, String> {
+    plugins::known_project(&path)?;
     match fs::read_to_string(path.join(".overtree/notes.json")) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| format!("notes.json is broken: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!([])),
@@ -1492,12 +1509,11 @@ fn load_notes(path: PathBuf) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 fn save_notes(path: PathBuf, notes: serde_json::Value) -> Result<(), String> {
+    plugins::known_project(&path)?;
     let dir = path.join(".overtree");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     git_exclude(&path, "/.overtree/");
-    let tmp = dir.join("notes.json.tmp"); // write-then-rename: a crash never eats the notes
-    fs::write(&tmp, serde_json::to_string_pretty(&notes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    fs::rename(tmp, dir.join("notes.json")).map_err(|e| e.to_string())
+    save_atomic(&dir.join("notes.json"), &serde_json::to_string_pretty(&notes).map_err(|e| e.to_string())?) // a crash never eats the notes
 }
 
 /// Source file (relative to the project) and line under point `x,y` (PDF points from the
@@ -1574,7 +1590,7 @@ fn git(path: &Path) -> Command {
 }
 
 /// Branch, ahead/behind of upstream (as of the last fetch), number of changed files, and whether a merge waits.
-#[tauri::command]
+#[tauri::command(async)]
 fn git_state(path: PathBuf) -> Result<GitState, String> {
     let out = git(&path).args(["status", "--porcelain=v2", "--branch"]).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -1590,8 +1606,9 @@ fn merging(path: &Path) -> bool {
 
 fn run_git(c: &mut Command) -> Result<String, String> {
     let out = c.output().map_err(|e| format!("cannot run git: {e}"))?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    if out.status.success() { Ok(text.trim().to_string()) } else { Err(text.trim().to_string()) }
+    // success is stdout alone: git's warnings ("LF will be replaced by CRLF") are not part of the answer
+    let (o, e) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if out.status.success() { Ok(o.trim().to_string()) } else { Err(format!("{o}{e}").trim().to_string()) }
 }
 
 /// Git credential helper that answers only for `$OVERTREE_HOST` (git sends `host=name:port`, so the port is cut
@@ -1831,6 +1848,7 @@ fn push(path: &Path, done: &mut Vec<String>) -> Result<(), String> {
 #[tauri::command]
 async fn git_run(path: PathBuf, action: String, message: Option<String>, done: Option<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || match action.as_str() {
+        _ if plugins::known_project(&path).is_err() => Err("unknown project".into()),
         "fetch" => git_remote(&path, &["fetch", "--prune"]),
         "sync-fetch" | "sync-merge" | "sync-push" => {
             let before = done.unwrap_or_default().lines().map(String::from).collect();
@@ -1892,6 +1910,7 @@ fn restore(path: &Path, rev: &str, file: Option<&str>, before: &str) -> Result<(
 
 #[tauri::command]
 async fn restore_version(path: PathBuf, rev: String, file: Option<String>, before: String) -> Result<(), String> {
+    plugins::known_project(&path)?;
     tauri::async_runtime::spawn_blocking(move || restore(&path, &rev, file.as_deref(), &before)).await.map_err(|e| e.to_string())?
 }
 
@@ -1977,10 +1996,12 @@ fn update_how() -> (&'static str, &'static str) {
 #[tauri::command]
 async fn check_update() -> Result<UpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let out = cmd("curl")
-        .args(["-sS", "--fail", "--max-time", "15", "-H", "User-Agent: overtree", "-H", "Accept: application/vnd.github+json", RELEASES_API])
-        .output()
-        .map_err(|e| format!("cannot run curl: {e}"))?;
+    let out = tauri::async_runtime::spawn_blocking(|| {
+        cmd("curl").args(["-sS", "--fail", "--max-time", "15", "-H", "User-Agent: overtree", "-H", "Accept: application/vnd.github+json", RELEASES_API]).output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("cannot run curl: {e}"))?;
     let (how, command) = update_how();
     let none = || UpdateInfo { latest: current.clone(), current: current.clone(), newer: false, url: String::new(), how, command };
     if !out.status.success() {
@@ -2225,7 +2246,7 @@ fn commit_pdf(path: &Path, sha: &str, main: &str, engine: &str) -> PathBuf {
         })
         .unwrap_or_else(|| sha[..7].to_string());
     let main = main.strip_suffix(".tex").unwrap_or(main);
-    let name: String = format!("{} · {main}", label.trim()).chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
+    let name: String = format!("{} · {main}", label.trim()).chars().map(|c| if matches!(c, '/' | ':' | '\\' | '"' | '|' | '?' | '*' | '<' | '>') || c.is_control() { '-' } else { c }).collect();
     let target = builds.join(format!("{name} · {engine}.pdf"));
     prune_builds(path, &target, KEPT_PDFS);
     target
@@ -2439,8 +2460,7 @@ fn inputs_hash(root: &Path, seed: &str) -> u64 {
             let name = e.file_name().to_string_lossy().into_owned();
             let Ok(kind) = e.file_type() else { continue };
             if kind.is_dir() {
-                let ours = dir == root && ["builds", ".cache", ".overtree"].contains(&name.as_str());
-                if !ours && name != ".git" && name != "node_modules" {
+                if !skipped(&name, dir == root) {
                     walk(&p, root, h);
                 }
                 continue;
@@ -2448,8 +2468,7 @@ fn inputs_hash(root: &Path, seed: &str) -> u64 {
             if name == ".DS_Store" {
                 continue;
             }
-            let aux = ["aux", "log", "out", "toc", "fls", "fdb_latexmk", "blg", "lof", "lot", "synctex", "gz", "overtree-tmp"];
-            if !p.is_file() || p.extension().is_some_and(|x| aux.iter().any(|a| x == *a)) {
+            if !p.is_file() || tex_output(&p) {
                 continue;
             }
             p.strip_prefix(root).unwrap_or(&p).hash(h);
@@ -2536,7 +2555,7 @@ struct Commit {
     time: i64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_commits(path: PathBuf) -> Result<Vec<Commit>, String> {
     let repo = git2::Repository::open(&path).map_err(|e| e.to_string())?;
     let mut walk = repo.revwalk().map_err(|e| e.to_string())?;
@@ -2560,7 +2579,7 @@ struct FileDiff {
 /// Line diff of the .tex and .bib files between commit `a` (old) and `b` (new). `b` may be
 /// "work": the files on disk, with everything not committed yet. A file only one version has
 /// names no path on the other side. Other files that differ (figures, data) follow, without lines.
-#[tauri::command]
+#[tauri::command(async)]
 fn diff_tex(path: PathBuf, a: String, b: String) -> Result<Vec<FileDiff>, String> {
     let repo = git2::Repository::open(&path).map_err(|e| e.to_string())?;
     let tree = |s: &str| -> Result<git2::Tree, String> {
@@ -2619,7 +2638,7 @@ fn diff_tex(path: PathBuf, a: String, b: String) -> Result<Vec<FileDiff>, String
 }
 
 /// The commits `b` has and `a` lacks, newest first: who worked between two compared versions.
-#[tauri::command]
+#[tauri::command(async)]
 fn commits_between(path: PathBuf, a: String, b: String) -> Result<Vec<Commit>, String> {
     let repo = git2::Repository::open(&path).map_err(|e| e.to_string())?;
     let oid = |s: &str| git2::Oid::from_str(s).map_err(|e| e.to_string());
@@ -3024,8 +3043,9 @@ async fn outline(path: PathBuf, rev: String, main: String) -> Result<Vec<Heading
 }
 
 /// Raw PDF bytes for pdf.js (skips JSON encoding).
-#[tauri::command]
+#[tauri::command(async)]
 fn read_pdf(path: PathBuf, pdf: PathBuf) -> Result<tauri::ipc::Response, String> {
+    plugins::known_project(&path)?;
     own_pdf(&path, &pdf)?;
     fs::read(pdf).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
@@ -3784,6 +3804,13 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_pdf_name_has_no_character_windows_refuses() {
+        let d = Tmp::new("pdf-name");
+        let name = commit_pdf(&d.0, "0123456789abcdef", "a\"b|c?d*e<f>g.tex", "pdflatex").file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(name, "0123456 · a-b-c-d-e-f-g · pdflatex.pdf");
+    }
+
+    #[test]
     fn prune_keeps_the_newest_pdfs_and_their_files() {
         let d = scratch("prune");
         let (b, c) = (d.join("builds"), d.join(".cache/synctex"));
@@ -3852,7 +3879,7 @@ mod tests {
         let (me, them) = (d.0.join("me"), d.0.join("them"));
         g(&d.0, &["init", "-q", "--bare", "-b", "main", "server"]);
         for (who, at) in [("me", &me), ("them", &them)] {
-            g(&d.0, &["clone", "-q", "server", who]);
+            g(&d.0, &["clone", "-q", "-c", "core.autocrlf=false", "server", who]); // a global autocrlf=true would hand files back as CRLF
             for (key, value) in [("user.name", who), ("user.email", "x@example.org"), ("commit.gpgsign", "false")] {
                 g(at, &["config", key, value]);
             }
@@ -4018,6 +4045,19 @@ mod tests {
         assert_eq!(g(&me, &["rev-parse", "HEAD"]), server());
         assert_eq!(g(&me, &["log", "-1", "--format=%B"]), "Merge remote-tracking branch 'origin/main'");
         assert_eq!(g(&me, &["log", "-1", "--format=%s", "HEAD^1"]), "mine");
+    }
+
+    /// git's warnings (autocrlf: "LF will be replaced by CRLF") go to stderr: they must not become a file name.
+    #[test]
+    fn unmerged_names_only_the_conflicted_file_when_git_warns() {
+        let (_d, me, them) = server_and_clones("warn");
+        fs::write(them.join("main.tex"), "one\ntwo, theirs\nthree\n").unwrap();
+        sync(&them, "theirs").unwrap();
+        g(&me, &["config", "core.autocrlf", "true"]);
+        fs::write(me.join("main.tex"), "one\ntwo, mine\nthree\n").unwrap();
+        assert_eq!(sync(&me, "mine").unwrap_err(), "CONFLICT:main.tex");
+        fs::write(me.join("main.tex"), "one\ntwo, ours\nthree\n").unwrap(); // LF in the working copy: git warns when it looks
+        assert_eq!(unmerged(&me).unwrap(), vec!["main.tex".to_string()]);
     }
 
     /// The merge writes diff3 blocks: the original sits between `|||||||` and `=======`, which is what lets the app merge
@@ -4192,12 +4232,12 @@ mod tests {
         fs::create_dir_all(d.join("real")).unwrap();
         fs::write(d.join("real/refs.bib"), "old").unwrap();
         std::os::unix::fs::symlink(d.join("real/refs.bib"), d.join("refs.bib")).unwrap();
-        write_file(d.clone(), "refs.bib".into(), "new".into(), Some("old".into())).unwrap();
+        save_text(d.clone(), "refs.bib".into(), "new".into(), Some("old".into())).unwrap();
         assert!(fs::symlink_metadata(d.join("refs.bib")).unwrap().file_type().is_symlink());
         assert_eq!(fs::read_to_string(d.join("real/refs.bib")).unwrap(), "new");
         assert!(!d.join("real/.refs.bib.overtree-tmp").exists());
-        assert!(write_file(d.clone(), "refs.bib".into(), "x".into(), Some("stale".into())).unwrap_err().starts_with("CHANGED_ON_DISK"));
-        write_file(d.clone(), "fresh.tex".into(), "a".into(), None).unwrap(); // a file that does not exist yet
+        assert!(save_text(d.clone(), "refs.bib".into(), "x".into(), Some("stale".into())).unwrap_err().starts_with("CHANGED_ON_DISK"));
+        save_text(d.clone(), "fresh.tex".into(), "a".into(), None).unwrap(); // a file that does not exist yet
         assert_eq!(fs::read_to_string(d.join("fresh.tex")).unwrap(), "a");
         let _ = fs::remove_dir_all(&d);
     }
@@ -4315,7 +4355,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.tex");
-        let save = |text: &str, base: Option<&str>| write_file(dir.clone(), "a.tex".into(), text.into(), base.map(String::from));
+        let save = |text: &str, base: Option<&str>| save_text(dir.clone(), "a.tex".into(), text.into(), base.map(String::from));
         fs::write(&file, "one").unwrap();
         assert!(save("two", Some("one")).is_ok());
         fs::write(&file, "theirs").unwrap(); // a pull, another editor

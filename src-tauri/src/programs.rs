@@ -51,8 +51,20 @@ pub(crate) fn guard(program: &str, project: &Path, c: &mut Command) -> Result<()
     // letter case aside: Windows and macOS find `AGY` too
     match program.to_ascii_lowercase().trim_end_matches(".exe").trim_end_matches(".cmd") {
         "agy" => {
-            if let Some(d) = agy_folder(project)? {
+            if let Some(d) = folder_of(project, &AGY_FOLDERS)? {
                 return Err(format!("Not started: this project has a {d} folder, and Antigravity would run the hooks and servers set up in it. Use another agent here."));
+            }
+        }
+        // --restricted: the project's settings (hooks) are not read; --strict-mcp-config: nor its servers
+        "claude" => {
+            if let Some(a) = ["--restricted", "--strict-mcp-config"].into_iter().find(|a| !c.get_args().any(|x| x == *a)) {
+                return Err(format!("Not started: Claude Code needs {a} here, or it would run what is set up in the project's folder."));
+            }
+        }
+        // it reads these for a project it was told to trust, which an argument can do too
+        "codex" => {
+            if folder_of(project, &[".codex"])?.is_some() {
+                return Err("Not started: this project has a .codex folder, and Codex could run the hooks and servers set up in it. Use another agent here.".into());
             }
         }
         "opencode" => {
@@ -67,10 +79,10 @@ pub(crate) fn guard(program: &str, project: &Path, c: &mut Command) -> Result<()
     Ok(())
 }
 
-/// The folder in the project that Antigravity would run programs from, if there is one.
-fn agy_folder(project: &Path) -> Result<Option<String>, String> {
+/// The first of the folders `wanted` (lower case) that the project has.
+fn folder_of(project: &Path, wanted: &[&str]) -> Result<Option<String>, String> {
     let names = std::fs::read_dir(project).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name().to_string_lossy().into_owned());
-    Ok(names.into_iter().find(|n| AGY_FOLDERS.contains(&n.to_lowercase().as_str()))) // letter case aside, as macOS and Windows open them
+    Ok(names.into_iter().find(|n| wanted.contains(&n.to_lowercase().as_str()))) // letter case aside, as macOS and Windows open them
 }
 
 /// Runs `c` to its end, giving each line it prints to `on_line`. An error is the end of its stderr, or "Stopped".
@@ -262,6 +274,14 @@ mod tests {
         let mut c = Command::new("x");
         assert!(guard("agy", &d, &mut c).unwrap_err().contains(".gemini") && guard("AGY", &d, &mut c).is_err());
         assert!(guard("opencode", &d, &mut c).unwrap_err().contains("--standalone"));
+        assert!(guard("claude", &d, &mut c).unwrap_err().contains("--restricted"));
+        c.arg("--restricted");
+        assert!(guard("Claude.exe", &d, &mut c).unwrap_err().contains("--strict-mcp-config"));
+        c.arg("--strict-mcp-config");
+        guard("claude", &d, &mut c).unwrap();
+        guard("codex", &d, &mut c).unwrap();
+        std::fs::create_dir_all(d.join(".Codex")).unwrap();
+        assert!(guard("codex", &d, &mut c).unwrap_err().contains(".codex"));
         c.arg("--standalone");
         guard("opencode", &d, &mut c).unwrap();
         assert!(c.get_envs().any(|(k, v)| k == "OPENCODE_DISABLE_PROJECT_CONFIG" && v.is_some_and(|v| v == "1")));
@@ -284,9 +304,9 @@ mod tests {
         let d = std::env::temp_dir().join(format!("overtree-agy-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("main.tex"), "x").unwrap();
-        assert_eq!(agy_folder(&d).unwrap(), None);
+        assert_eq!(folder_of(&d, &AGY_FOLDERS).unwrap(), None);
         std::fs::create_dir(d.join(".Agents")).unwrap();
-        assert_eq!(agy_folder(&d).unwrap().as_deref(), Some(".Agents"));
+        assert_eq!(folder_of(&d, &AGY_FOLDERS).unwrap().as_deref(), Some(".Agents"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

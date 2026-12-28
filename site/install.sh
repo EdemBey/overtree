@@ -30,8 +30,12 @@ Darwin)
   say "Downloading $(basename "$url")"
   curl -fL --progress-bar "$url" -o "$tmp/app.tar.gz"
   tar -xzf "$tmp/app.tar.gz" -C "$tmp"
+  # beside the old one first: a full disk must not leave you with neither
+  new="$dest/.overtree.app.new"
+  rm -rf "$new"
+  mv "$tmp/overtree.app" "$new"
   rm -rf "$dest/overtree.app"
-  mv "$tmp/overtree.app" "$dest/"
+  mv "$new" "$dest/overtree.app"
   # the build is not notarized: without this Gatekeeper refuses the first open
   xattr -dr com.apple.quarantine "$dest/overtree.app" 2>/dev/null || true
   say "Installed $dest/overtree.app"

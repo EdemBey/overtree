@@ -175,7 +175,7 @@ test("a file settles the blocks that merge and strips the base of the others", (
 test("git merges two clones' edits of one paragraph into a conflict, and the word merge settles it", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "overtree-words-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const [server, me, them] = ["server.git", "me", "them"].map((n) => join(dir, n));
   mkdirSync(server);
   git(server, "init", "-q", "--bare", "-b", "main");

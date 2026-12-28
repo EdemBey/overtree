@@ -203,3 +203,21 @@ test("diff sees drop and outdate as moves, a checkbox as a change, and nothing f
   assert.deepEqual(diff("", ""), []);
   assert.deepEqual(diff("", print(add(emptyDoc(), "goals", "First"))), [{ kind: "added", section: "goals", text: "First" }]);
 });
+
+test("diff pairs two items as an edit only when their words overlap", () => {
+  let doc = add(emptyDoc(), "todo", "Fix table 2");
+  doc = toggleDone(doc, items(doc, "todo")[0].id);
+  let next = removeItem(doc, items(doc, "todo")[0].id);
+  next = add(next, "todo", "Write the abstract");
+  assert.deepEqual(diff(doc, next), [
+    { kind: "added", section: "todo", text: "Write the abstract" },
+    { kind: "removed", section: "todo", text: "Fix table 2" },
+  ]);
+  // a rewording keeps its pairing, the best match and not the first; also in Russian
+  const a = add(add(emptyDoc(), "todo", "Fix table 2 in the paper"), "todo", "Исправить таблицу два");
+  const b = add(add(emptyDoc(), "todo", "Исправить таблицу три"), "todo", "Fix table 3 in the paper");
+  assert.deepEqual(diff(a, b), [
+    { kind: "changed", section: "todo", text: "Исправить таблицу три", before: "Исправить таблицу два" },
+    { kind: "changed", section: "todo", text: "Fix table 3 in the paper", before: "Fix table 2 in the paper" },
+  ]);
+});

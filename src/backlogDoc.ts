@@ -1,5 +1,6 @@
 // The backlog file's pure half: parse and print strict Markdown without losing a line a person or an
 // agent wrote, edit it in a few named ways, and say what changed between two versions. No DOM, no IO.
+import { words } from "./find.ts";
 
 export const SECTIONS = [
   { key: "goals", title: "Goals" },
@@ -401,6 +402,12 @@ const edited = (section: SectionKey, o: Item, n: Item): DocChange => ({
   ...(!!o.done !== !!n.done && { done: !!n.done }),
 });
 
+/** How much two texts share: twice their common words over all their words (0 to 1; words as in the PDF search, so any script). */
+const likeness = (a: string, b: string) => {
+  const [x, y] = [new Set(words(a)), new Set(words(b))];
+  return (2 * [...x].filter((w) => y.has(w)).length) / (x.size + y.size || 1);
+};
+
 /**
  * Items added, removed, edited, checked off or moved between two texts (or Docs). Items are matched by
  * content, not by id, because the file may have been edited by hand or by an agent in between.
@@ -455,9 +462,10 @@ export function diff(oldDoc: Doc | string, newDoc: Doc | string): DocChange[] {
     }
     const olds = oldRefs.filter((o) => !o.used && o.section === key);
     const news = newRefs.map((n, j) => ({ n, j })).filter((x) => !x.n.used && x.n.section === key);
-    for (let k = 0; k < Math.min(olds.length, news.length); k++) {
-      const o = olds[k];
-      const { n, j } = news[k];
+    // an edit only where the two texts share words; the likeliest pairs first, the rest are removed and added
+    const pairs = olds.flatMap((o) => news.map((x) => ({ o, ...x, s: likeness(o.item.text, x.n.item.text) }))).filter((p) => p.s >= 0.4);
+    for (const { o, n, j } of pairs.sort((p, q) => q.s - p.s)) {
+      if (o.used || n.used) continue;
       o.used = true;
       n.used = true;
       entries[j] = edited(key, o.item, n.item);
