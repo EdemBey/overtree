@@ -1,6 +1,6 @@
 [package]
 name = "overtree"
-version = "0.1.5"
+version = "0.2.1"
 description = "Edit, build, compare and sync Overleaf and git LaTeX projects locally"
 authors = ["Edem Beytullaev"]
 edition = "2024"
@@ -28,6 +28,8 @@ directories = "6.0.0"
 toml = "1.2.3"
 url = "2.5.9"
 flate2 = "1"
+# for the plugins' checksums; already in the tree through git2 and tauri
+sha2 = "0.11"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # already in the tree through wry; turns on the system spell check of the webview

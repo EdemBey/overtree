@@ -8,15 +8,16 @@ import { commitMessage, type FileDiff, type Heading } from "./compare";
 import type { GitState, Project } from "./types";
 import { $, el, errorSeen, fail, setErrorSeen, status } from "./util";
 import { HALF_HOUR, checkAll, checkedAt } from "./home";
-import { buildTree, compile, file, fromDisk, isOpen, jump, lockSlot, mainKey, markActive, openFile, project, save, setDirty, setIndex, setLocked, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
+import { buildTree, compile, file, fromDisk, isOpen, jump, lockSlot, mainKey, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
 import { showCompare, toCommit } from "./compareView";
+import { agentBusy, unreviewedKey } from "./edits";
 
 // ---- git: one Sync commits what changed, merges the co-authors' commits and pushes ----
 const gitChip = $<HTMLButtonElement>("gitstate");
 const syncBtn = $<HTMLButtonElement>("gsync");
 export let git: GitState | null = null; // as last read; null until then, and where the folder is no repository
 export const setGit = (v: typeof git) => (git = v);
-let syncing = false;
+export let syncing = false;
 let fetching: Promise<unknown> = Promise.resolve(); // the fetch in the background; a sync waits for it, two would fight over the same refs
 let fetchedAt = 0;
 const FETCH_EVERY = 5 * 60_000; // back in the window after this long, the server is asked again: there is no Fetch button
@@ -40,19 +41,23 @@ function paintGit(s: GitState) {
       : "Branch · ↑ your commits the server lacks · ↓ co-authors' commits you lack, as of the last check";
 }
 
+let gitRun = 0;
 export async function refreshGit(fetchFirst = false) {
   const p = project;
   if (!p) return;
+  let run = 0;
   try {
     if (fetchFirst && !syncing) {
       fetchedAt = Date.now();
       if (!git) gitChip.textContent = "checking…";
       await (fetching = invoke("git_run", { path: p.path, action: "fetch" }).catch(() => {})); // offline is fine
     }
+    if (!isOpen(p)) return; // left during the fetch: its number would drop the open project's answer
+    run = ++gitRun;
     const s = await invoke<GitState>("git_state", { path: p.path });
-    if (isOpen(p)) paintGit(s);
+    if (isOpen(p) && run === gitRun) paintGit(s); // answers may come out of order: only the last one asked for counts
   } catch (e) {
-    if (!isOpen(p)) return;
+    if (!isOpen(p) || run !== gitRun) return;
     git = null;
     gitChip.textContent = "not a git repo?";
     gitChip.title = String(e);
@@ -60,7 +65,7 @@ export async function refreshGit(fetchFirst = false) {
   }
 }
 
-/** A sync can delete the open file. Left in the editor, the next keystroke would save it back: show the main file instead (or nothing).
+/** A sync or an agent can delete the open file. Left in the editor, the next keystroke would save it back: show the main file instead (or nothing).
  * Says what it did, or nothing. */
 async function closeIfGone(files: string[]) {
   const gone = file;
@@ -72,18 +77,19 @@ async function closeIfGone(files: string[]) {
   if (next !== null) show(main!, next);
   else show("", "");
   showDiagnostics();
-  return `The sync deleted ${gone}${next !== null ? `; showing ${main}` : ""}`;
+  return `${gone} was deleted${next !== null ? `; showing ${main}` : ""}`;
 }
 
-/** After git rewrote files (a merge, an undone one): the open file as it is on disk now, the files it brought or
+/** After git or an agent rewrote files (a merge, an undone one): the open file as it is on disk now, the files it brought or
  * took away, and what happens to an open file that is gone. If the user typed meanwhile, the next save asks which
  * version of the open file to keep. Says what it did to the open file, or nothing. */
-async function afterGit(p: Project) {
+export async function afterGit(p: Project) {
   await fromDisk();
   setIndex(null); // their labels and keys
   const now = await invoke<{ files: string[] }>("list_tex", { path: p.path }).catch(() => null);
   if (!now || !isOpen(p)) return "";
   if (String(now.files) !== String(texFiles)) (setTexFiles(now.files), buildTree(now.files), markActive());
+  else readOthers();
   return closeIfGone(now.files);
 }
 
@@ -112,10 +118,11 @@ async function autoMessage(p: Project, head: string) {
 async function sync(message?: string, settled = "") { // `settled`: the words of conflicting paragraphs were merged just now, and this is the sync that finishes the merge
   const p = project;
   if (!p || syncing) return;
+  if (agentBusy(p.path)) return status("The agent is still working: sync when it is done, or stop it", true);
   syncing = true;
   syncBtn.disabled = gitChip.disabled = true;
   status("Syncing…");
-  const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(setLocked(on))) });
+  const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(setLocked(on) || !file)) });
   const step = (action: string, done: string) => invoke<string>("git_run", { path: p.path, action, message, done });
   let said = ""; // what the sync did, shown again when the build after it has nothing to say
   let resume = ""; // set when a stopped merge was settled by merging words: sync again, which finishes it
@@ -127,6 +134,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
     let done = await step("sync-fetch", "");
     // the merge rewrites files, and typing then would be saved over their merged text: held until they are read back
     hold(true);
+    if (localStorage.getItem(unreviewedKey(p.path)) !== null) localStorage.setItem(unreviewedKey(p.path), "1"); // the merge brings co-authors' text, which must not be marked as the agent's
     const merged = await save()
       .then(() => step("sync-merge", done)) // commits first what was typed while the server answered
       .then((d) => ({ d }), (e) => ({ e }));
@@ -139,10 +147,12 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
     if ("e" in merged) throw merged.e;
     done = merged.d;
     said = await step("sync-push", done);
+    localStorage.removeItem(unreviewedKey(p.path)); // the user published the agent's edits themselves
     [syncFails, retryAt] = [0, 0]; // a sync that went through, by hand too, ends auto-sync's waiting after a failure
     if (note) said += `. ${note}`;
     if (settled) said = `${settled}. ${said}`;
     status(said, !!note);
+    paintAuto(); // no longer waiting for this sync
   } catch (e) {
     const err = String(e);
     if (err.startsWith("AUTH_REQUIRED:")) {
@@ -327,8 +337,9 @@ const autoState = (): AutoState => ({
   unsynced: !!git && (git.changed > 0 || git.ahead > 0),
   behind: git?.behind ?? 0,
   upstream: !!git?.upstream,
-  busy: syncing || $<HTMLButtonElement>("compile").disabled || $<HTMLButtonElement>("runcmp").disabled,
+  busy: syncing || (!!project && agentBusy(project.path)) || $<HTMLButtonElement>("compile").disabled || $<HTMLButtonElement>("runcmp").disabled,
   merging: !!git?.merging || conflictFiles.size > 0,
+  unreviewed: !!project && localStorage.getItem(unreviewedKey(project.path)) !== null,
   hidden: document.hidden,
   offline: !navigator.onLine,
   prompt: !$("gtokform").hidden || !$("commitform").hidden,
@@ -393,13 +404,14 @@ window.addEventListener("online", () => autoTick().catch(() => {}));
 export async function restoreVersion(value: string, name: string, file?: string) {
   const p = project;
   if (!p || syncing) return;
+  if (agentBusy(p.path)) return status("The agent is still working: restore when it is done, or stop it", true);
   if (git?.merging || conflictFiles.size) return status("Finish or undo the unfinished merge first", true);
   const ok = await confirm(
     `${file ? `${file} becomes as it was in the ${name}; your other files stay.` : `Your files become the ${name}.`} Your current text is kept in history (commit "Before restoring…"). Nothing is published until you Sync.${autoBox.checked ? " Auto-sync is on, so it is published when you next pause." : ""}`,
     { title: "Restore", kind: "warning", okLabel: "Restore", cancelLabel: "Cancel" },
   ).catch(() => false);
   // the dialog took time: a sync (auto-sync too) or a merge may have started meanwhile
-  if (!ok || !isOpen(p) || syncing) return;
+  if (!ok || !isOpen(p) || syncing || agentBusy(p.path)) return;
   if (git?.merging || conflictFiles.size) return status("Finish or undo the unfinished merge first", true);
   syncing = true; // no sync, and no auto-sync, while the files are being replaced
   syncBtn.disabled = gitChip.disabled = true;

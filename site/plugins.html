@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Writing a plugin for OverTree</title>
+<meta name="description" content="How to write, try and share a plugin for OverTree.">
+<script>
+  // before first paint, so a dark page never flashes light
+  // localStorage throws where storage is blocked (cookies off): then only the system's theme counts
+  window.saved = { get: () => { try { return localStorage.getItem('theme'); } catch { return null; } },
+    set: t => { try { t ? localStorage.setItem('theme', t) : localStorage.removeItem('theme'); } catch {} } };
+  document.documentElement.dataset.theme = saved.get() || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --primary: #4a55a2; --on-primary: #fff; --primary-container: #dfe0ff; --on-primary-container: #00105b;
+    --secondary-container: #e0e1f9; --on-secondary-container: #191a2c;
+    --surface: #fbf8ff; --surface-1: #f4f2fb; --surface-2: #efedf6; --surface-3: #e9e7f0;
+    --on-surface: #1b1b21; --on-surface-variant: #46464f; --outline: #767680; --outline-variant: #c7c5d0;
+    --code-bg: #1d1f33; --code-fg: #dfe0ff;
+    --shadow: 0 1px 3px rgb(0 0 0 / .12), 0 4px 12px rgb(0 0 0 / .06);
+    color-scheme: light;
+  }
+  /* data-theme is set before first paint by the script in <head>: the saved choice, else the system's */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --primary: #bac3ff; --on-primary: #1a2570; --primary-container: #323c88; --on-primary-container: #dfe0ff;
+    --secondary-container: #444559; --on-secondary-container: #e0e1f9;
+    --surface: #121318; --surface-1: #1b1b21; --surface-2: #1f1f25; --surface-3: #292930;
+    --on-surface: #e4e1e9; --on-surface-variant: #c7c5d0; --outline: #90909a; --outline-variant: #46464f;
+    --code-bg: #0c0d14; --shadow: 0 1px 3px rgb(0 0 0 / .5), 0 8px 24px rgb(0 0 0 / .35);
+  }
+  * { box-sizing: border-box; }
+  .theme { width: 40px; padding: 0; }
+  :root[data-theme="dark"] .theme .moon, :root:not([data-theme="dark"]) .theme .sun { display: none; }
+  body { margin: 0; background: var(--surface); color: var(--on-surface); font: 16px/1.6 "Google Sans Text", "Google Sans", Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--primary); }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 0 24px; }
+  h1, h2, h3 { font-family: "Google Sans Display", "Google Sans", Roboto, system-ui, sans-serif; font-weight: 500; letter-spacing: -.01em; }
+  header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--surface) 85%, transparent); backdrop-filter: blur(12px); }
+  header .wrap { display: flex; align-items: center; gap: 12px; height: 64px; max-width: 1120px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 500; color: var(--on-surface); text-decoration: none; }
+  .brand img { width: 32px; height: 32px; border-radius: 8px; }
+  header nav { margin-left: auto; display: flex; gap: 4px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 100px; border: 0; background: none; color: var(--primary); font: inherit; font-size: 14px; font-weight: 500; text-decoration: none; cursor: pointer; }
+  .btn:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+  .btn svg { width: 18px; height: 18px; fill: currentColor; }
+  main { padding: 32px 0 24px; }
+  h1 { font-size: clamp(32px, 6vw, 48px); line-height: 1.1; margin: 0 0 12px; }
+  h2 { font-size: 26px; margin: 48px 0 8px; }
+  h3 { font-size: 18px; margin: 28px 0 4px; }
+  .lead { font-size: 18px; color: var(--on-surface-variant); }
+  code, pre { font: 13.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  :not(pre) > code { background: var(--surface-3); padding: 1px 6px; border-radius: 6px; overflow-wrap: anywhere; }
+  pre { background: var(--code-bg); color: var(--code-fg); border-radius: 16px; padding: 16px 20px; overflow-x: auto; color-scheme: dark; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--outline-variant); text-align: left; vertical-align: top; }
+  th { color: var(--on-surface-variant); font-weight: 500; }
+  td:first-child { white-space: nowrap; }
+  .note { background: var(--surface-1); border-radius: 16px; padding: 12px 18px; }
+  footer { padding: 40px 0 56px; color: var(--on-surface-variant); font-size: 14px; }
+  footer .wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--outline-variant); padding-top: 24px; }
+  footer nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px; }
+  footer nav a { padding: 10px 8px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 21q-3.75 0-6.37-2.63T3 12t2.63-6.37T12 3q.35 0 .69.03t.66.07q-1.02.73-1.63 1.89T11.1 7.5q0 2.25 1.58 3.82t3.82 1.58q1.38 0 2.53-.61t1.87-1.64q.05.33.07.66T21 12q0 3.75-2.63 6.38T12 21z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 17q-2.08 0-3.54-1.46T7 12t1.46-3.54T12 7t3.54 1.46T17 12t-1.46 3.54T12 17zM11 5V1h2v4zm0 18v-4h2v4zm8-10v-2h4v2zM1 13v-2h4v2zm16.66-5.24-1.42-1.42 2.83-2.83 1.42 1.42zM4.93 20.49l-1.42-1.42 2.83-2.83 1.42 1.42zm14.14 0-2.83-2.83 1.42-1.42 2.83 2.83zM6.34 7.76 3.51 4.93l1.42-1.42 2.83 2.83z"/></symbol>
+</svg>
+<header>
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="">OverTree</a>
+    <nav>
+      <button class="btn theme" aria-label="Switch light or dark theme" title="Light or dark theme"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
+      <a class="btn" href="https://github.com/EdemBey/overtree/tree/master/plugins">Plugins on GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Writing a plugin</h1>
+  <p class="lead">A plugin adds a pane and a button to the editor. It is a folder with a few files, written in plain JavaScript. Users install it from the Plugins window, without installing OverTree again.</p>
+
+  <h2>The smallest plugin</h2>
+  <p>Make a folder <code>hello</code> with two files.</p>
+  <pre>// plugin.json
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "0.1.0",
+  "api": 1,
+  "description": "Says which project is open.",
+  "author": "Your name",
+  "main": "main.js",
+  "permissions": []
+}
+
+// main.js
+overtree.project().then((p) =&gt; {
+  document.body.textContent = p ? "Open project: " + p.name : "No project is open.";
+});</pre>
+  <p>To see it: open OverTree, choose <b>Plugins…</b> in the <b>Tools</b> menu, <b>Load from a folder…</b>, and choose the folder. Open a project: a <b>Hello</b> button is in the toolbar. Press it and the pane opens. After you change a file, press <b>Reload</b> in the pane's header or on the plugin's row in the Plugins window.</p>
+  <p>A plugin loaded this way is marked <i>not reviewed</i>: nobody has looked at it, and OverTree says so wherever it is shown. A real example with comments is <a href="https://github.com/EdemBey/overtree/tree/master/plugins/word-count">plugins/word-count</a>; a large one, which runs programs and edits files, is <a href="https://github.com/EdemBey/overtree/tree/master/plugins/assistant">plugins/assistant</a>.</p>
+
+  <h2>plugin.json</h2>
+  <table>
+    <tr><th>Field</th><th></th></tr>
+    <tr><td><code>id</code></td><td>Lower-case letters, digits and dashes, 2 to 41 characters, starting with a letter or digit. It must be the name of the folder. It never changes.</td></tr>
+    <tr><td><code>name</code>, <code>author</code>, <code>description</code></td><td>Shown to the user. At most 60, 80 and 400 characters, no control characters.</td></tr>
+    <tr><td><code>version</code></td><td>Like <code>1.2.3</code>. Raise it with every change: users are offered an update only when the number is higher.</td></tr>
+    <tr><td><code>api</code></td><td>Always <code>1</code> for now. A plugin with another number is not accepted.</td></tr>
+    <tr><td><code>main</code></td><td>The script, for example <code>main.js</code>. It runs as a normal script in the plugin's page (not as a module, so no <code>import</code>): put your code in this one file.</td></tr>
+    <tr><td><code>style</code></td><td>Optional: a style sheet, for example <code>style.css</code>. Only <code>main</code> and <code>style</code> are loaded; other files in the folder are installed but your code cannot reach them.</td></tr>
+    <tr><td><code>permissions</code></td><td>The list below. An empty list is fine.</td></tr>
+    <tr><td><code>env</code></td><td>Optional: names of environment variables that <code>overtree.run</code> may set (see Running programs).</td></tr>
+    <tr><td><code>homepage</code></td><td>Optional: an <code>https://</code> link.</td></tr>
+  </table>
+
+  <h2>Permissions</h2>
+  <p>The user is told what a plugin asks for, in words, before it is installed. When an update asks for more than the version before, the user is asked again, and the update waits for the answer. A call that needs a permission the plugin does not have fails.</p>
+  <table>
+    <tr><th>Permission</th><th></th></tr>
+    <tr><td><code>project:read</code></td><td>List and read the files of the project that is open, and open one in the editor.</td></tr>
+    <tr><td><code>project:write</code></td><td>Write files of the project that is open.</td></tr>
+    <tr><td><code>run:latexmk</code></td><td>Start that program, in the project's folder. Write the program's bare name, without a path. Ask for each program you start.</td></tr>
+  </table>
+  <p>There is no permission for the network in this version. Without a permission a plugin can still draw in its pane, write in the status bar and keep up to 1 MB of its own settings.</p>
+
+  <h2>The <code>overtree</code> object</h2>
+  <p>Your script finds a global <code>overtree</code>. Its calls return promises; a call that fails rejects with an error whose message says why.</p>
+  <table>
+    <tr><th>Call</th><th></th></tr>
+    <tr><td><code>overtree.project()</code></td><td><code>{ name, folder, main, file, fromLine, toLine }</code> for the open project, or <code>null</code> on the home screen. <code>folder</code> is its full path if your plugin may start programs, else <code>null</code>. <code>main</code> is the main file, <code>file</code> the file in the editor, and the lines are the selection there.</td></tr>
+    <tr><td><code>overtree.on("project", f)</code></td><td>Calls <code>f</code> with the same data when the project, its main file, the open file or the selection changes. It looks about every 0.4 seconds. Returns a function that stops it.</td></tr>
+    <tr><td><code>overtree.on("theme", f)</code></td><td>Calls <code>f</code> with the new colours when the system changes between light and dark. The colours are also CSS variables in your page (below), which change by themselves.</td></tr>
+    <tr><td><code>overtree.files.list()</code></td><td>The paths of the project's files, with <code>/</code>, at most 5000. Not listed: <code>.git</code>, <code>.overtree</code>, <code>.cache</code>, <code>builds</code>, <code>node_modules</code>, and linked folders.</td></tr>
+    <tr><td><code>overtree.files.read(path)</code></td><td>The text of a file, at most 4 MB. Text typed in the editor and not yet saved is saved first.</td></tr>
+    <tr><td><code>overtree.files.picture(path)</code></td><td>The bytes of a picture (<code>.png</code>, <code>.jpg</code>, <code>.gif</code>, <code>.webp</code>, <code>.svg</code>), at most 20 MB, as an <code>ArrayBuffer</code>. To show it, make a <code>blob:</code> address of it for an <code>&lt;img&gt;</code>. Needs <code>project:read</code>.</td></tr>
+    <tr><td><code>overtree.files.write(path, text)</code></td><td>Writes a file, at most 4 MB. The folder must exist. The editor shows the new text. The paths above are refused, and so is anything that leads out of the project.</td></tr>
+    <tr><td><code>overtree.editor.open(path, line)</code></td><td>Shows a file in the editor, at that line (the line is optional).</td></tr>
+    <tr><td><code>overtree.link(url)</code></td><td>Opens a web page (<code>http</code> or <code>https</code>) in the user's browser. The user sees the address and is asked each time.</td></tr>
+    <tr><td><code>overtree.status(text, isError)</code></td><td>Writes in the status bar, after the plugin's name.</td></tr>
+    <tr><td><code>overtree.storage.get(key)</code>, <code>.set(key, value)</code></td><td>Settings that stay between runs, for this plugin, as JSON; <code>get</code> gives <code>null</code> when there is none, and <code>set</code> with <code>undefined</code> removes one. 1 MB in all. They are deleted when the plugin is removed.</td></tr>
+    <tr><td><code>overtree.compare()</code></td><td>Opens Compare: everything not committed yet, against the last commit. Needs <code>project:read</code>.</td></tr>
+    <tr><td><code>overtree.backlog()</code></td><td>The text of the project notes (<code>.overtree/backlog.md</code>), empty if there is none. Needs <code>project:read</code>.</td></tr>
+    <tr><td><code>overtree.ui.pane.close()</code></td><td>Closes the plugin's pane. The plugin keeps running until it is switched off, removed or reloaded.</td></tr>
+  </table>
+
+  <h3>Running programs</h3>
+  <pre>const r = await overtree.run("latexmk", ["-pdf", "main.tex"], { stdin: "", env: { MY_KEY: "…" } }, (line) =&gt; log(line));
+// r = { code, stderr, stopped, changed }</pre>
+  <p>The program starts in the project's folder, with the usual places for TeX and command line tools on its search path. Every line it prints is given to the last argument as it comes. <code>code</code> is 0 when the program ended well and 1 when it failed (its exact exit code is not passed on); when it failed, <code>stderr</code> holds the last lines of its error output. <code>stopped</code> is true if <code>overtree.stop()</code> ended it. When the program has ended, the editor shows whatever it changed in the files.</p>
+  <ul>
+    <li>Only one program runs at a time in all of OverTree, whichever plugin started it. A second call fails until the first has ended.</li>
+    <li><code>overtree.stop()</code> ends the program that this plugin started.</li>
+    <li>Add <code>edits: true</code> beside <code>stdin</code> when the program is there to change the project's text (it needs <code>project:write</code>). OverTree then holds Sync until the program is done, and Auto-sync until the user has pressed Sync; marks in the PDF what changed; and rebuilds the PDF as the files change, unless you pass <code>rebuild: false</code>. <code>changed</code> says whether any file did change; without <code>edits</code> it is always false.</li>
+    <li>Add <code>backlog: true</code> when the program keeps the project notes (it needs <code>project:write</code>). OverTree makes empty notes if the project has none, and records in their history what the program changed there.</li>
+    <li><code>overtree.programs()</code> lists the programs your plugin may start: <code>{ name, path, installable, command }</code>. <code>path</code> is <code>null</code> when the program is not installed. OpenCode is the one program OverTree can install: where <code>installable</code> is true, <code>overtree.install("opencode")</code> asks the user, installs it and gives its path, or <code>null</code> if the user said no. On NixOS <code>command</code> is what the user can type instead.</li>
+    <li>Two programs are kept from settings in the project's own folder that would start other programs: OpenCode does not read them, and Antigravity (<code>agy</code>) is not started in a project that has them. Neither is started in a project whose git holds a link that leads out of it.</li>
+    <li><code>env</code> may name only variables listed in your <code>plugin.json</code> under <code>env</code> (upper-case names, at most 16, never <code>PATH</code>, <code>LD_*</code> or <code>DYLD_*</code>), and the user is told about them like any permission.</li>
+  </ul>
+
+  <h3>Looking like OverTree</h3>
+  <p>Your page has the app's colours as CSS variables, and they follow light and dark: <code>--bg --surface --well --border --fg --muted --tint --accent --accent-fg --accent-soft --danger --ok --add --del</code>, the fonts <code>--font --mono</code>, and the sizes <code>--radius --radius-lg --control --s1 --s2 --s3 --s4</code>. The page starts with the app's text colour, font and button look; your <code>style</code> comes after it and wins.</p>
+
+  <h2>What the page can and cannot do</h2>
+  <p>Your script runs in a frame of its own that the browser engine treats as a separate site, so it cannot see OverTree's own page. The only way out of it is the <code>overtree</code> object, and each call is checked against the permissions the user gave before it does anything. The frame's content policy allows your <code>main</code> script (not a script or an <code>onclick</code> written into the page later: set <code>element.onclick</code>), inline style, and images from <code>data:</code> and <code>blob:</code> addresses; it allows nothing else: no requests to servers, no going to another address, no fonts or media from elsewhere, and no <code>eval</code>. Forms do not submit in it either: use a button's <code>click</code>.</p>
+  <p>Take care that a plugin you write does only what its description says. Being in the list means a pull request was merged: it does not mean that OverTree's maintainers audited the code.</p>
+
+  <h2>Sharing it</h2>
+  <ol>
+    <li>Fork <a href="https://github.com/EdemBey/overtree">the repository</a> and put your folder in <code>plugins/</code>, as <code>plugins/your-id/</code>.</li>
+    <li>Run <code>node plugins/build-index.mjs</code>. It checks your <code>plugin.json</code> and your files, and writes <code>plugins/index.json</code>, which lists every file with its size and checksum. Commit that too.</li>
+    <li>Open a pull request. The tests run the same check (<code>node plugins/build-index.mjs --check</code>) and fail if the list is not up to date or a file is not allowed.</li>
+  </ol>
+  <p>Once the pull request is merged, the plugin shows in the list when someone opens Plugins or presses <b>Refresh list</b>. GitHub may serve the old list for a few minutes. To publish a new version, raise <code>version</code>, run the script again and send another pull request. OverTree looks for updates of installed plugins at most once a day and only tells the user; nothing is updated without a click.</p>
+  <h3>Rules for the files</h3>
+  <ul>
+    <li>At most 40 files and 5 MB in a folder.</li>
+    <li>File names use only letters, digits, <code>.</code>, <code>_</code> and <code>-</code>; they do not start with a dot, and are not names Windows reserves (<code>CON</code>, <code>NUL</code>, <code>COM1</code>…). Two names may not differ only by letter case.</li>
+    <li>Text files use LF line ends. The checksums are of the exact bytes GitHub serves, so a file with CRLF ends on your computer would not match. The repository's <code>.gitattributes</code> sees to this for Git on most setups, and the script refuses a file that still has CR characters.</li>
+    <li>OverTree checks every downloaded file against the list's size and checksum, and an update that fails any check leaves the version that was installed in place.</li>
+  </ul>
+  <p class="note">Plugins are installed in OverTree's settings folder, one folder per plugin, not inside the app. They are the same for every way of installing OverTree.</p>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>OverTree · built with Tauri</span>
+    <nav>
+      <a href="./">Home</a>
+      <a href="docs.html">Docs</a>
+      <a href="https://github.com/EdemBey/overtree/issues">Issues</a>
+    </nav>
+  </div>
+</footer>
+<script>
+  document.querySelector('.theme').onclick = () => {
+    const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    // back to the system's own theme: forget the choice, so the page follows the system again
+    saved.set(t === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') ? null : t);
+  };
+</script>
+</body>
+</html>

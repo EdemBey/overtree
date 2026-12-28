@@ -12,6 +12,7 @@ export type AutoState = {
   upstream: boolean; // a repository with a server to sync with
   busy: boolean; // a sync or a build is running
   merging: boolean; // a merge with marks is waiting for the user
+  unreviewed: boolean; // an agent changed files since the last sync
   hidden: boolean; // window not visible
   offline: boolean;
   prompt: boolean; // the token or the commit message is being asked for
@@ -25,6 +26,7 @@ export const backoff = (failures: number) => BACKOFF_MS[Math.min(failures, BACKO
 export function pausedReason(s: AutoState) {
   if (!s.on) return "";
   if (s.merging) return "a conflict is waiting for you";
+  if (s.unreviewed) return "an agent changed files. Look them over, then press Sync to publish them";
   if (s.offline) return "offline";
   if (s.failures && s.now < s.retryAt) return `the last sync failed, trying again in ${Math.ceil((s.retryAt - s.now) / 60_000)} min`;
   return "";

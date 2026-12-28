@@ -4,6 +4,7 @@ import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { foldQuery, indexPage, search, type Hit as PdfHit, type PageText } from "./find";
 import type { Box } from "./compare";
+import { keys } from "./keys";
 import { $, el, status } from "./util";
 import { openSearch, project } from "./editor";
 import { highlightSelection, pdfSelection } from "./preview";
@@ -21,9 +22,32 @@ export function glyph(family: string, ch: string) {
   }
   return w;
 }
+/** Draws the pages of a PDF of the project's own, a figure say, one under another in `box`, while `current()`; at most 30. Returns how many it has. */
+export async function drawPages(box: HTMLElement, data: ArrayBuffer, current: () => boolean) {
+  const task = pdfjs.getDocument({ data: new Uint8Array(data) });
+  try {
+    const doc = await task.promise;
+    const count = doc.numPages;
+    const width = Math.max(box.clientWidth - 32, 200);
+    for (let i = 1; i <= Math.min(count, 30); i++) {
+      const page = await doc.getPage(i);
+      if (!current()) break;
+      const one = page.getViewport({ scale: 1 });
+      const shown = Math.min(width / one.width, 3);
+      const vp = page.getViewport({ scale: shown * devicePixelRatio });
+      const canvas = Object.assign(document.createElement("canvas"), { width: vp.width, height: vp.height });
+      canvas.style.width = `${one.width * shown}px`;
+      box.append(canvas);
+      await page.render({ canvas, viewport: vp }).promise;
+    }
+    return count;
+  } finally {
+    task.destroy();
+  }
+}
 /** One page of a drawn PDF: `w`×`h` points at scale 1, `scale` pixels per point now, `shown` the scale its canvas was drawn at. */
 type PageRec = { div: HTMLElement; page: pdfjs.PDFPageProxy; w: number; h: number; scale: number; shown: number; ver: number; task?: ReturnType<pdfjs.PDFPageProxy["render"]>; later?: ReturnType<NonNullable<Deco>>; first: boolean };
-export const pdfDocs = new Map<HTMLElement, { task: ReturnType<typeof pdfjs.getDocument>; doc: pdfjs.PDFDocumentProxy; io: IntersectionObserver; zoom: number; recs: PageRec[] }>();
+export const pdfDocs = new Map<HTMLElement, { tasks: ReturnType<typeof pdfjs.getDocument>[]; doc: pdfjs.PDFDocumentProxy; io: IntersectionObserver; zoom: number; recs: PageRec[] }>();
 const zooms = new Map<HTMLElement, number>(); // per PDF column, 1 = fit the column's width
 /** Adds to a page (number, its element) what is known before it is drawn; may return what to add once it is
  * drawn. Positions are in points times the page's `--s` (see `at`), so a zoom moves them with no redrawing. */
@@ -42,15 +66,17 @@ function fitPage(r: PageRec, scale: number) {
 
 /** Lays out every page of `pdf` in `col` at once as sized placeholders, with `deco`'s marks on
  * them, and draws a page only when it scrolls near the view: a 175-page thesis shows up as fast
- * as a 2-page note. */
-export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: string, deco?: Deco) {
+ * as a 2-page note. With `first`, only that many pages come from `pdf`, and the pages after them stay the ones on
+ * screen. */
+// shortcut: until the whole document is drawn again, a find in such a PDF looks only at `pdf`
+export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: string, deco?: Deco, first = Infinity) {
   const data = await invoke<ArrayBuffer>("read_pdf", { path: project!.path, pdf });
   const task = pdfjs.getDocument({ data: new Uint8Array(data) });
   const doc = await task.promise;
   const recs: PageRec[] = [];
   const zoom = zooms.get(col) ?? 1;
   const width = Math.max(col.clientWidth - 16, 300) * zoom; // a hidden column has no width yet
-  for (let i = 1; i <= doc.numPages; i++) {
+  for (let i = 1; i <= Math.min(doc.numPages, first); i++) {
     const page = await doc.getPage(i);
     const vp = page.getViewport({ scale: 1 });
     const div = document.createElement("div");
@@ -63,6 +89,9 @@ export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: s
   }
   if (!current()) return void (zoomAnchor.delete(col), task.destroy()); // the place kept for this drawing is not the next one's
   const old = pdfDocs.get(col);
+  const rest = recs.length === first ? (old?.recs.slice(first) ?? []) : []; // a document that ended before that is all there
+  rest.forEach((r) => fitPage(r, width / r.w));
+  recs.push(...rest);
   const [top, left] = [col.scrollTop, col.scrollLeft];
   const wrap = document.createElement("div");
   wrap.className = "pages"; // one box to scale during a zoom gesture
@@ -70,7 +99,8 @@ export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: s
   col.replaceChildren(wrap);
   // keep the reader's place: where the anchor says, after a recompile the same scroll offset
   if (!keepAnchor(col)) [col.scrollTop, col.scrollLeft] = [top, left];
-  if (old) (old.io.disconnect(), old.task.destroy()); // its drawn canvases are gone with the old pages
+  if (old) old.io.disconnect();
+  if (!rest.length) old?.tasks.forEach((t) => t.destroy()); // its drawn canvases are gone with the old pages
   const byDiv = new Map(recs.map((r) => [r.div as Element, r]));
   const io = new IntersectionObserver(
     (entries) => {
@@ -85,7 +115,7 @@ export async function renderPdf(current: () => boolean, col: HTMLElement, pdf: s
     { root: col, rootMargin: "1500px 0px" },
   );
   recs.forEach((r) => io.observe(r.div));
-  pdfDocs.set(col, { task, doc, io, zoom, recs });
+  pdfDocs.set(col, { tasks: [task, ...(rest.length ? old!.tasks : [])], doc, io, zoom, recs });
   findRefresh(col);
 }
 
@@ -248,7 +278,7 @@ function openFind(col: HTMLElement) {
       return b;
     };
     const [wrap, bar] = [el("div", "pfindwrap"), el("div", "pfind")];
-    bar.append(input, count, btn("↑", "Previous match (⇧↵)", () => stepFind(col, -1)), btn("↓", "Next match (↵)", () => stepFind(col, 1)), btn("×", "Close (Esc)", () => closeFind(col)));
+    bar.append(input, count, btn("↑", keys("Previous match (⇧↵)"), () => stepFind(col, -1)), btn("↓", keys("Next match (↵)"), () => stepFind(col, 1)), btn("×", "Close (Esc)", () => closeFind(col)));
     wrap.append(bar);
     const mine: Find = { wrap, input, count, hits: [], capped: false, cur: -1, lit: -1, els: [], run: 0, timer: 0 };
     finds.set(col, (f = mine));

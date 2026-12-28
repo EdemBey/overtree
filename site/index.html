@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>overtree — your Overleaf projects, on your desktop</title>
+<title>OverTree — your Overleaf projects, on your desktop</title>
 <meta name="description" content="A desktop app for Overleaf and git LaTeX projects: edit, build, compare versions and sync with co-authors, locally.">
 <script>
   // before first paint, so a dark page never flashes light
@@ -232,10 +232,10 @@
 
 <header>
   <div class="wrap">
-    <a class="brand" href="#"><img src="icon.svg" alt="">overtree</a>
+    <a class="brand" href="#"><img src="icon.svg" alt="">OverTree</a>
     <nav>
       <a class="btn text" href="#features">Features</a>
-      <a class="btn text" href="#download">Download</a>
+      <a class="btn text" href="#download">Download</a><a class="btn text" href="docs.html">Docs</a>
       <button class="btn text theme" aria-label="Switch light or dark theme" title="Light or dark theme"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
       <a class="btn text gh" href="https://github.com/EdemBey/overtree" aria-label="GitHub"><svg><use href="#i-gh"/></svg>GitHub</a>
     </nav>
@@ -252,7 +252,7 @@
       <a class="btn outlined big" href="https://github.com/EdemBey/overtree"><svg><use href="#i-gh"/></svg>Source</a>
     </div>
     <div class="hint" id="hero-hint">&nbsp;</div>
-    <div class="shot"><img loading="lazy" class="shot-light" src="shots/light/editor.png" alt="overtree: the LaTeX source on the left, the PDF it builds on the right" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/editor.png" alt="overtree: the LaTeX source on the left, the PDF it builds on the right" width="2880" height="1800"></div>
+    <div class="shot"><img loading="lazy" class="shot-light" src="shots/light/editor.png" alt="OverTree: the LaTeX source on the left, the PDF it builds on the right" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/editor.png" alt="OverTree: the LaTeX source on the left, the PDF it builds on the right" width="2880" height="1800"></div>
   </div>
 
   <section id="download">
@@ -269,13 +269,13 @@
         <div class="panel" data-panel="mac">
           <div class="pane">
             <h3><svg><use href="#i-down"/></svg>Download</h3>
-            <p>Open the .dmg and drag overtree to Applications.</p>
+            <p>Open the .dmg and drag OverTree to Applications.</p>
             <div class="files">
               <a class="btn filled file" data-asset="aarch64\.dmg$"><svg><use href="#i-apple"/></svg><span>Apple silicon<small>M-series chips · .dmg</small></span><span class="size"></span></a>
               <a class="btn tonal file" data-asset="x64\.dmg$"><svg><use href="#i-apple"/></svg><span>Intel<small>.dmg</small></span><span class="size"></span></a>
             </div>
             <ul class="notes">
-              <li><svg><use href="#i-info"/></svg><span>The app is not notarized. The first time, open it, then System Settings → Privacy &amp; Security → <b>Open Anyway</b>. Or run <code>xattr -dr com.apple.quarantine /Applications/overtree.app</code>.</span></li>
+              <li><svg><use href="#i-info"/></svg><span>The app is not notarized. The first time, open it, then System Settings → Privacy &amp; Security → <b>Open Anyway</b>. Or run <code>xattr -dr com.apple.quarantine /Applications/OverTree.app</code>.</span></li>
             </ul>
           </div>
           <div class="pane">
@@ -338,7 +338,7 @@
           </div>
         </div>
       </div>
-      <p class="coffee">overtree is free and open source. If it saves you time:
+      <p class="coffee">OverTree is free and open source. If it saves you time:
         <a class="btn tonal" href="https://revolut.me/banan" target="_blank" rel="noopener"><svg><use href="#i-coffee"/></svg>Buy me a coffee</a></p>
     </div>
   </section>
@@ -361,7 +361,7 @@
         </div>
         <div class="stage">
           <div class="window">
-            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+            <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
               <div class="slide" data-spots='[[22, 10, 48, 9.5, "New since you last looked", "up"], [38.5, 21, 19.5, 4, "Unseen commits, and by whom"]]' data-caption="Co-authors whose commits you haven’t seen yet"><img loading="lazy" class="shot-light" src="shots/light/news.png" alt="Co-authors whose commits you haven’t seen yet" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/news.png" alt="Co-authors whose commits you haven’t seen yet" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[4.3, 1, 11, 7.5, "Your own groups"], [4.3, 39.5, 11, 8, "Fold one, or drag a card past a header"]]' data-caption="The list in your own groups" hidden><img loading="lazy" class="shot-light" src="shots/light/groups.png" alt="The list in your own groups" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/groups.png" alt="The list in your own groups" width="2880" height="1800"></div>
               <div class="slide" data-caption="Projects (squares) and their co-authors (circles)" hidden><img loading="lazy" class="shot-light" src="shots/light/graph.png" alt="Projects (squares) and their co-authors (circles)" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/graph.png" alt="Projects (squares) and their co-authors (circles)" width="2880" height="1800"></div>
@@ -383,7 +383,7 @@
         </div>
         <div class="stage">
           <div class="window">
-            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+            <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
               <div class="slide" data-spots='[[18.3, 33.8, 39.2, 6.3, "Selected in the source"], [62.8, 53.6, 32, 3.8, "…marked in the PDF"]]' data-caption="A sentence selected in the source, marked in the PDF"><img loading="lazy" class="shot-light" src="shots/light/selection.png" alt="A sentence selected in the source, marked in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/selection.png" alt="A sentence selected in the source, marked in the PDF" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[15, 9, 42.8, 28.6, "9 lines in 5 files, matches lit"]]' data-caption="Every match across the project’s files" hidden><img loading="lazy" class="shot-light" src="shots/light/search.png" alt="Every match across the project’s files" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/search.png" alt="Every match across the project’s files" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[78.3, 8.7, 20.8, 4.2, "Find in the PDF"], [69.4, 38.4, 4.8, 3, "Current match"]]' data-caption="Every match marked, the current one in orange" hidden><img loading="lazy" class="shot-light" src="shots/light/find-pdf.png" alt="Every match marked, the current one in orange" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/find-pdf.png" alt="Every match marked, the current one in orange" width="2880" height="1800"></div>
@@ -405,7 +405,7 @@
         </div>
         <div class="stage">
           <div class="window">
-            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+            <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
               <div class="slide" data-spots='[[20.8, 0.4, 46.8, 4, "Any two versions"], [0.3, 32.3, 49.5, 8.6, "Each change, word by word"], [55.8, 70.2, 38.5, 4.8, "Marked in the new PDF"]]' data-caption="A co-author’s changes, word by word, marked in the new PDF"><img loading="lazy" class="shot-light" src="shots/light/compare-fetch.png" alt="A co-author’s changes, word by word, marked in the new PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/compare-fetch.png" alt="A co-author’s changes, word by word, marked in the new PDF" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[33.6, 5, 32.6, 70, "Old PDF"], [67, 5, 32.6, 70, "New PDF"]]' data-caption="Your edits against the last commit, old PDF beside the new" hidden><img loading="lazy" class="shot-light" src="shots/light/compare.png" alt="Your edits against the last commit, old PDF beside the new" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/compare.png" alt="Your edits against the last commit, old PDF beside the new" width="2880" height="1800"></div>
           </div>
@@ -426,7 +426,7 @@
         </div>
         <div class="stage">
           <div class="window">
-            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+            <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
               <div class="slide" data-spots='[[36, 0.8, 7.6, 4.4, "Sync, auto-sync on"], [0.4, 97, 48.8, 3, "Committed · got 2 commits · pushed"]]' data-caption="Committed, got 2 commits from the server, pushed"><img loading="lazy" class="shot-light" src="shots/light/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[18, 13.8, 39.4, 40.5, "Keep mine, keep theirs, or keep both"]]' data-caption="Only the words that differ are lit" hidden><img loading="lazy" class="shot-light" src="shots/light/conflict.png" alt="Only the words that differ are lit" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/conflict.png" alt="Only the words that differ are lit" width="2880" height="1800"></div>
           </div>
@@ -447,7 +447,7 @@
         </div>
         <div class="stage">
           <div class="window">
-            <div class="chrome"><i></i><i></i><i></i><span>overtree</span></div>
+            <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
               <div class="slide" data-spots='[[57.4, 8.4, 42.2, 34.8, "Every highlight and note"], [62.8, 75.6, 32, 18, "On the PDF"]]' data-caption="Highlights with their notes, listed over the PDF"><img loading="lazy" class="shot-light" src="shots/light/highlights.png" alt="Highlights with their notes, listed over the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/highlights.png" alt="Highlights with their notes, listed over the PDF" width="2880" height="1800"></div>
           </div>
           <div class="caption">Highlights with their notes, listed over the PDF</div>
@@ -460,9 +460,9 @@
 
 <footer>
   <div class="wrap">
-    <span>overtree · built with Tauri</span>
+    <span>OverTree · built with Tauri</span>
     <nav>
-      <a href="https://github.com/EdemBey/overtree#readme">Docs</a>
+      <a href="docs.html">Docs</a>
       <a href="https://github.com/EdemBey/overtree/releases">Releases</a>
       <a href="https://github.com/EdemBey/overtree/issues">Issues</a>
       <a href="https://revolut.me/banan" target="_blank" rel="noopener">☕ Buy me a coffee</a>

@@ -1,4 +1,4 @@
-// A stand-in for overtree's Rust backend (src-tauri/src/lib.rs), for the screenshot script only.
+// A stand-in for overtree's Rust backend (src-tauri/src/), for the screenshot script only.
 // It answers the commands the UI invokes, with real git, real latexmk and real SyncTeX on a demo
 // project, plus fictional records for the other projects on the home screen. Nothing here touches
 // the owner's projects: every path lives under the scratch folder `world.root`.
@@ -113,13 +113,13 @@ function buildTeX(src, out, main, cache) {
   return { cached: false, errors, log: pdf || errors.length ? "" : r.stdout.split("\n").slice(-12).join("\n") };
 }
 
-/** `spans_in` and the types it needs, cut out of src-tauri/src/lib.rs and compiled on their own, so the
+/** `spans_in` and the types it needs, cut out of src-tauri/src/synctex.rs and compiled on their own, so the
  * marks in Compare are exactly what the app computes from SyncTeX. */
 export function buildSpansTool(repo, scratch) {
-  const lib = readFileSync(join(repo, "src-tauri/src/lib.rs"), "utf8");
-  const from = lib.indexOf("#[derive(Serialize, Debug, PartialEq, Clone)]\nstruct Span {");
+  const lib = readFileSync(join(repo, "src-tauri/src/synctex.rs"), "utf8").replaceAll("\r\n", "\n");
+  const from = lib.indexOf("#[derive(Serialize, Debug, PartialEq, Clone)]\npub(crate) struct Span {");
   const to = lib.indexOf("/// Where the given source lines are printed in `pdf`");
-  if (from < 0 || to < 0) throw new Error("lib.rs no longer has the spans code where docs/screenshots/make/backend.mjs looks for it");
+  if (from < 0 || to < 0) throw new Error("synctex.rs no longer has the spans code where docs/screenshots/make/backend.mjs looks for it");
   const body = lib.slice(from, to).replace(/#\[derive\(Serialize, /g, "#[derive(").replace(/#\[derive\(Serialize\)\]\n?/g, "");
   const main = `
 use std::collections::{BTreeMap, HashMap};
@@ -283,6 +283,7 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
   const handlers = {
     list_projects: () => cfg.projects.map(({ authors, last, tip, news, extraAuthors, ...p }) => p),
     list_groups: () => cfg.groups,
+    menu_project: () => null,
     overview: () => Object.fromEntries(cfg.projects.map((p) => [p.path, overviewAny(p)])),
     check_project: ({ path }) => {
       const p = byPath(path) ?? fail("unknown project");
@@ -328,6 +329,8 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
       if (base != null && existsSync(f) && readFileSync(f, "utf8") !== base) fail(`CHANGED_ON_DISK: ${rel} was changed by another program`);
       writeFileSync(f, content);
     },
+    plugins_installed: () => [],
+    plugins_registry: () => [],
     load_notes: ({ path }) => (existsSync(stateFile(path)) ? JSON.parse(readFileSync(stateFile(path), "utf8")) : []),
     save_notes: ({ path, notes }) => {
       mkdirSync(dirname(stateFile(path)), { recursive: true });

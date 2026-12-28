@@ -59,7 +59,79 @@ export async function chooseSource(ranked: [string, number][], word: string, lin
   return ranked[0] ?? null;
 }
 
-const NOTE = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/y;
+/** Whether `line` holds enough of the words printed around a place to be its source, though the word itself is not in it
+ * (a macro printed it: `\\gls{av}`). */
+export function holdsContext(line: string, ctx: [string[], string[]]) {
+  const near = [...ctx[0], ...ctx[1]];
+  const has = new Set(words(sourceText(line)));
+  return near.length > 0 && near.filter((w) => has.has(w)).length >= Math.min(5, Math.ceil(near.length / 2));
+}
+
+/** The files `main` is made of, itself first: what it inputs, and what those do. */
+export function reached(main: string, files: Map<string, string>) {
+  const dir = main.slice(0, main.lastIndexOf("/") + 1);
+  const out = new Set([main]);
+  for (const f of out) // grows while it is walked
+    for (const m of (files.get(f) ?? "").replace(/(^|[^\\])%.*$/gm, "$1").matchAll(/\\(?:input|include|subfile)[ \t]{0,20}\{([^{}]{1,500})\}/g)) {
+      const name = dir + m[1].trim().replace(/^\.\//, "");
+      for (const n of [name, `${name}.tex`]) if (files.has(n)) out.add(n);
+    }
+  return [...out].filter((f) => files.has(f));
+}
+
+/** Where in the project's files `word` stands between the words printed around it (`ctx`): the file and line whose
+ * neighbours agree best, for a place SyncTeX names wrongly or not at all (LuaLaTeX's title pages). Null when too few
+ * agree to tell. */
+export function findPrinted(files: [string, string][], word: string, ctx: [string[], string[]]): [string, number] | null {
+  const w = word.normalize("NFKC");
+  if (!w) return null;
+  const need = Math.min(3, nearScore(ctx[0], ctx[0], true) + nearScore(ctx[1], ctx[1], false));
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu");
+  let best: { file: string; text: string; at: number; score: number } | null = null;
+  let ties = 0;
+  const until = performance.now() + 500; // a common word in a file of one long line
+  for (const [file, text] of files)
+    for (const { index: at } of text.matchAll(re)) {
+      if (performance.now() > until) return null; // the best is not known
+      if (/(^|[^\\])%/.test(text.slice(text.lastIndexOf("\n", at - 1) + 1, at))) continue; // in a comment
+      const near = (t: string) => words(sourceText(dropNotes(t)));
+      const score = nearScore(near(text.slice(Math.max(0, at - 300), at)), ctx[0], true) + nearScore(near(text.slice(at + w.length, at + w.length + 300)), ctx[1], false);
+      if (score < need || (best && score < best.score)) continue;
+      ties = best?.score === score ? ties + 1 : 0;
+      if (!ties) best = { file, text, at, score };
+    }
+  return best && (need || !ties) ? [best.file, best.text.slice(0, best.at).split("\n").length] : null;
+}
+
+/** The engines that can build a document whose preamble (its files one after another, the main one first) is `texts`,
+ * the best first; none when any will do. A `% !TEX program = lualatex` line decides, as in TeXShop and VS Code, else the
+ * packages that stop pdfLaTeX. A preamble that asks which engine runs (`\ifluatex`) is made for more than one. */
+export function neededEngines(texts: string[]): string[] {
+  for (const t of texts) {
+    const m = /^[ \t]*%[ \t]*![ \t]*TEX[ \t]+(?:TS-)?program[ \t]*=[ \t]*(\w+)/im.exec(t.split("\n", 20).join("\n"))?.[1].toLowerCase();
+    if (m && ["pdflatex", "xelatex", "lualatex"].includes(m)) return [m];
+  }
+  const code = texts.map(preamble).join("\n");
+  if (/\\if(?:pdf|xe|lua)(?:la)?tex|\\iftutex|\\if(?:x|defined)[ \t]*\\(?:XeTeX|directlua|luatex|pdftex)|\{(?:xe|lua|pdf)tex\}|sys_if_engine_/i.test(code)) return [];
+  const used = new Set([...code.matchAll(LOADS)].filter((m) => /package/i.test(m[1])).flatMap((m) => m[2].split(",").map((x) => x.trim())));
+  const has = (...names: string[]) => names.some((n) => used.has(n));
+  if (has("luacode", "luatexja", "luatexja-fontspec")) return ["lualatex"];
+  if (has("xeCJK", "xltxtra", "mathspec")) return ["xelatex"];
+  return has("fontspec", "unicode-math", "polyglossia") ? ["lualatex", "xelatex"] : [];
+}
+// every part is bounded: a project's file must not hold up the window
+const LOADS = /\\(input|include|documentclass|usepackage|RequirePackage)[ \t]{0,20}(?:\[[^\][]{0,2000}\])?[ \t]{0,20}\{([^{}]{0,500})\}/g;
+/** What stands before the text, without the comments. */
+const preamble = (t: string) => t.split(/^[ \t]*\\begin\{document\}/m, 1)[0].replace(/(^|[^\\])%.*$/gm, "$1");
+
+/** The files a document reads before its text begins, as it names them: inputs, and a class or packages of its own. */
+export const preambleFiles = (text: string) =>
+  [...preamble(text).matchAll(LOADS)].flatMap(([, how, names]) => {
+    const ext = how.endsWith("package") || how === "RequirePackage" ? ".sty" : how === "documentclass" ? ".cls" : ".tex";
+    return names.split(",").map((n) => n.trim().replace(/^\.\//, "")).filter(Boolean).map((f) => (/\.\w+$/.test(f) ? f : f + ext));
+  });
+
+const NOTE = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]{0,500}\])?\{/y;
 /** Splits `sel` into the stretches that print together: the running text, and each footnote's words (a selection may
  * start inside one, which `before`, the source just before it, tells). A comment is skipped, braces and all. */
 export function printedParts(before: string, sel: string): string[] {
@@ -92,22 +164,127 @@ export function printedParts(before: string, sel: string): string[] {
   return [main.join(""), ...notes];
 }
 
-/** Drops whole \footnote{…} (and \marginpar, \thanks) groups: they print elsewhere, not beside the words around them. */
-export function dropNotes(t: string) {
-  const re = /\\(?:footnote|marginpar|thanks)\*?(?:\[[^\]]*\])?\{/g;
-  let out = "";
-  let last = 0;
+/** Where the whole \footnote{…} (and \marginpar, \thanks) groups of `t` are. */
+function noteSpans(t: string) {
+  const re = new RegExp(NOTE.source, "g");
+  const out: [number, number][] = [];
   for (let m = re.exec(t); m; m = re.exec(t)) {
     let [i, depth] = [m.index + m[0].length, 1];
     for (; i < t.length && depth; i++) if (t[i] === "{" && t[i - 1] !== "\\") depth++; else if (t[i] === "}" && t[i - 1] !== "\\") depth--;
     if (depth) break; // not closed in this stretch: keep it, it may be the one the selection is in
-    out += t.slice(last, m.index);
-    last = re.lastIndex = i;
+    out.push([m.index, (re.lastIndex = i)]);
   }
+  return out;
+}
+
+/** Drops those groups: they print elsewhere, not beside the words around them. */
+export function dropNotes(t: string) {
+  let out = "";
+  let last = 0;
+  for (const [from, to] of noteSpans(t)) (out += t.slice(last, from)), (last = to);
   return out + t.slice(last);
 }
 
+const COMMENT = /(^|[^\\])(%.*)$/gm;
+// these print as something else; bounded like `LOADS`
+const REFERS = /\\(?:[a-zA-Z]{0,20}cite|(?:eq|auto|page|name|[cCvV])?ref|label)\w*\*?(?:\[[^\]]{0,500}\]){0,3}\{[^}]{0,2000}\}/g;
+/** What prints nothing where it stands: a macro's definition, a part that is switched off. */
+const UNPRINTED = /\\(?:(?:new|renew|provide)command|[gex]?def|DeclareMathOperator)(?![a-zA-Z]).*$|\\iffalse(?![a-zA-Z])[^]{0,5000}?\\fi(?![a-zA-Z])/gm;
+
 /** What a stretch of LaTeX prints, roughly: no comments, command names, braces or math dollars. */
 export function sourceText(t: string) {
-  return t.replace(/(^|[^\\])%.*$/gm, "$1").replace(/\\(?:cite|ref|eqref|label)\w*\*?(?:\[[^\]]*\])*\{[^}]*\}/g, " ").replace(/\\([%&$#_{}])|\\[a-zA-Z@]+\*?|[{}$~&]/g, (_, c) => c ?? " "); // \cite and \ref print as something else; \% prints %
+  return t.replace(COMMENT, "$1").replace(REFERS, " ").replace(/\\([%&$#_{}])|\\[a-zA-Z@]+\*?|[{}$~&]/g, (_, c) => c ?? " "); // \% prints %
+}
+
+type Word = { w: string; from: number; to: number };
+const wordsAt = (t: string): Word[] => [...t.matchAll(/\p{N}+(?:\.\p{N}+)+|[\p{L}\p{N}]+/gu)].map((m) => ({ w: m[0].normalize("NFKC").toLowerCase(), from: m.index, to: m.index + m[0].length }));
+
+/** The words `text` prints and where they are in it, in runs that print together: the running text first, then each
+ * footnote. */
+function printedRuns(text: string): Word[][] {
+  const blank = (s: string) => " ".repeat(s.length); // what does not print keeps its length, and the places stay right
+  const code = text.replace(COMMENT, (_, a: string, c: string) => a + blank(c)).replace(UNPRINTED, blank);
+  const notes = noteSpans(code);
+  const runs: Word[][] = [[], ...notes.map(() => [])];
+  let n = 0;
+  for (const w of wordsAt(code.replace(REFERS, blank).replace(/\\\\|\\[a-zA-Z@]+/g, blank))) {
+    while (n < notes.length && notes[n][1] <= w.from) n++;
+    runs[n < notes.length && notes[n][0] <= w.from ? n + 1 : 0].push(w);
+  }
+  return runs;
+}
+
+const NEAR_LINES = 30; // SyncTeX may name another line of the paragraph
+/** The stretch of `text` that prints what is selected in the PDF: chars `from` to `to` of the printed text `printed`.
+ * SyncTeX says that it begins about line `a` and ends about line `b`. Whole words are taken. A word at either end that
+ * has no certain place in the source (a citation, a symbol, a page's head) is left out. Null when the ends are not
+ * certain, or when what lies between them is mostly not what is selected. */
+export function findPassage(text: string, a: number, b: number, printed: string, from: number, to: number): [number, number] | null {
+  const runs = printedRuns(text);
+  const known = new Set(runs.flatMap((r) => r.map((x) => x.w)));
+  const all: Word[] = [];
+  for (const x of wordsAt(printed)) {
+    const p = all[all.length - 1];
+    // the hyphen of a line break: "detec- tor" is "detector", if the source has that word
+    if (p && /^[-\u00ad\u2010]\s+$/.test(printed.slice(p.to, x.from)) && known.has(p.w + x.w)) (p.w += x.w), (p.to = x.to);
+    else all.push(x);
+  }
+  for (const x of all) if (!known.has(x.w)) x.w = bareWord(x.w);
+  const picked = all.filter((x) => x.to > from && x.from < to);
+  if (!picked.length) return null;
+  const lo = all.indexOf(picked[0]);
+  const hi = lo + picked.length - 1;
+
+  const starts = [0, ...[...text.matchAll(/\n/g)].map((m) => m.index + 1)];
+  const around = (line: number) => {
+    const [first, last] = [starts[Math.max(0, line - 1 - NEAR_LINES)] ?? text.length, starts[line + NEAR_LINES] ?? text.length];
+    return runs.flatMap((run, r) => run.flatMap((x, i) => (x.from >= first && x.from < last ? [{ ...x, r, i }] : [])));
+  };
+  const side = (ws: Word[], k: number): [string[], string[]] => [ws.slice(Math.max(0, k - 10), k).map((x) => x.w), ws.slice(k + 1, k + 11).map((x) => x.w)];
+  const alike = (x: [string[], string[]], y: [string[], string[]]) => nearScore(x[0], y[0], true) + nearScore(x[1], y[1], false);
+  const until = performance.now() + 500; // a file of one long line, as in `findPrinted`
+  /** The one place where printed word `k` stands among the words printed around it. */
+  const place = (k: number, among: ReturnType<typeof around>) => {
+    if (performance.now() > until) return null;
+    const ctx = side(all, k);
+    let score = Math.min(4, Math.ceil(alike(ctx, ctx) / 2));
+    let best: (typeof among)[number] | null = null;
+    for (const c of among) {
+      if (c.w !== all[k].w) continue;
+      const s = alike(side(runs[c.r], c.i), ctx);
+      if (s > score || (s === score && !best)) [best, score] = [c, s];
+      else if (s === score) best = { ...c, r: -1 }; // two places alike
+    }
+    return best && best.r >= 0 ? best : null;
+  };
+
+  const half = (hi - lo) / 2; // with more than that left out, the rest is not the passage
+  let first: ReturnType<typeof place> = null;
+  let last: ReturnType<typeof place> = null;
+  let k = lo;
+  for (const near = around(a); !first && k <= lo + half; k++) first = place(k, near);
+  if (!first) return null;
+  // both ends in the running text, or both in one footnote
+  const near = around(b).filter((x) => x.r === first.r && x.i >= first.i);
+  let j = hi;
+  for (; !last && j >= k - 1 && j >= hi - half; j--) last = place(j, near);
+  if (!last) return null;
+  // words were left out at an end: the source goes on there as the print does, or it is another sentence much like it
+  const [before, after] = [runs[first.r][first.i - 1], runs[last.r][last.i + 1]];
+  if (k - 1 > lo && before && !side(all, k - 1)[0].includes(before.w)) return null;
+  if (j + 1 < hi && after && !side(all, j + 1)[1].includes(after.w)) return null;
+
+  // most of what is selected is in the stretch, and most of the stretch is selected: a table of contents names every
+  // chapter, and does not stand for their text
+  const wordy = (ws: Word[]) => ws.map((x) => x.w).filter((w) => !/^\d+$/.test(w));
+  const share = (ws: string[], of: string[]) => {
+    const left = new Map<string, number>();
+    for (const w of of) left.set(w, (left.get(w) ?? 0) + 1);
+    const n = ws.filter((w) => (left.get(w) ?? 0) > 0 && left.set(w, left.get(w)! - 1)).length;
+    return ws.length ? n / ws.length : 0;
+  };
+  const chosen = wordy(picked);
+  const inside = runs.flatMap((r) => r.filter((x) => x.from >= first.from && x.to <= last.to));
+  if (share(chosen, wordy(inside)) < 0.5 || share(wordy(runs[first.r].slice(first.i, last.i + 1)), chosen) < 0.5) return null;
+  return [first.from, last.to];
 }

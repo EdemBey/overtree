@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDLE_MS, POLL_MS, autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync.ts";
 
-const base: AutoState = { on: true, now: 1_000_000, typedAt: 0, unsynced: false, behind: 0, upstream: true, busy: false, merging: false, hidden: false, offline: false, prompt: false, failures: 0, retryAt: 0 };
+const base: AutoState = { on: true, now: 1_000_000, typedAt: 0, unsynced: false, behind: 0, upstream: true, busy: false, merging: false, unreviewed: false, hidden: false, offline: false, prompt: false, failures: 0, retryAt: 0 };
 const due = (o: Partial<AutoState>) => autoSyncDue({ ...base, ...o });
 
 test("off by default state: never due", () => assert.equal(due({ on: false, unsynced: true, behind: 3 }), null));
@@ -16,6 +16,10 @@ test("never while syncing or building", () => assert.equal(due({ unsynced: true,
 test("never while hidden", () => assert.equal(due({ unsynced: true, hidden: true }), null));
 test("never with the token or message prompt open", () => assert.equal(due({ unsynced: true, prompt: true }), null));
 test("never in a merge with marks", () => assert.equal(due({ unsynced: true, merging: true }), null));
+test("an agent's edits wait for the user's own Sync", () => {
+  assert.equal(due({ unsynced: true, behind: 1, unreviewed: true }), null);
+  assert.match(pausedReason({ ...base, unreviewed: true }), /agent/);
+});
 test("never offline", () => assert.equal(due({ behind: 1, offline: true }), null));
 test("never without a server", () => assert.equal(due({ unsynced: true, upstream: false }), null));
 test("backoff 2, 5, 15 min, then stays 15", () => assert.deepEqual([0, 1, 2, 3, 4, 9].map(backoff), [0, 120_000, 300_000, 900_000, 900_000, 900_000]));

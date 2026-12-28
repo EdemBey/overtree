@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { basicSetup } from "codemirror";
 import { Decoration, type DecorationSet, EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
-import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, type Completion, type CompletionContext, type CompletionResult, pickedCompletion, snippet } from "@codemirror/autocomplete";
+import { toggleComment } from "@codemirror/commands";
 import { StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
@@ -12,12 +13,19 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { conflictCount, conflictField } from "./conflictView";
 import type { Build, Highlight, Note, Project, TexError } from "./types";
 import { $, dark, el, fail, oops, say, status } from "./util";
-import { home, refresh } from "./home";
+import { home, popup, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
-import { closeFinds, renderPdf } from "./pdf";
-import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf } from "./preview";
-import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
+import { closeFinds, pdfDocs, renderPdf } from "./pdf";
+import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
+import { afterGit, armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
+import { agentMarks, lastEdited } from "./edits";
+import { dropAsset, openAsset, SHOWN } from "./viewer";
+import { neededEngines, preambleFiles } from "./source";
+import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
+import { besideMain, columnName, parseCsv, unreadable } from "./csv";
+import dataSty from "./overtree-data.sty?raw";
+import { Menu } from "@tauri-apps/api/menu";
 import { getCM, vim, Vim } from "@replit/codemirror-vim";
 
 // ---- editor + compile ----
@@ -44,6 +52,35 @@ export const engineSel = $<HTMLSelectElement>("engine");
 const mainSel = $<HTMLSelectElement>("mainsel");
 export const mainKey = () => `main:${project!.path}`;
 const engineKey = () => `engine:${project!.path}`;
+/** Whether the project can be built with the engine it is set to. If not, and the user never chose one for it, asks in a
+ * bar over the PDF; either answer is kept as the choice, so it is asked once. */
+async function engineFits(): Promise<boolean> {
+  const p = project!;
+  const main = mainSel.value;
+  const bar = $("enginebar");
+  bar.hidden = true;
+  if (localStorage.getItem(engineKey())) return true;
+  const read = (rel: string) => invoke<string>("read_file", { path: p.path, rel }).catch(() => "");
+  const text = await read(main);
+  const dir = main.slice(0, main.lastIndexOf("/") + 1);
+  const own = preambleFiles(text).map((f) => dir + f).filter((f) => texFiles.includes(f));
+  const can = neededEngines([text, ...(await Promise.all(own.map(read)))]);
+  if (p !== project) return true;
+  if (main !== mainSel.value) return engineFits(); // another main file was picked meanwhile
+  if (localStorage.getItem(engineKey()) || !can.length || can.includes(engineSel.value)) return true;
+  const name = (v: string) => [...engineSel.options].find((o) => o.value === v)!.text;
+  const answer = (v: string) => () => {
+    engineSel.value = v;
+    engineSel.dispatchEvent(new Event("change"));
+    compile();
+  };
+  $("enginemsg").textContent = `This project seems to need ${name(can[0])}, and it is set to ${name(engineSel.value)}.`;
+  [$("engineyes").textContent, $("engineno").textContent] = [`Switch to ${name(can[0])}`, `Keep ${name(engineSel.value)}`];
+  [$("engineyes").onclick, $("engineno").onclick] = [answer(can[0]), answer(engineSel.value)];
+  bar.hidden = false;
+  editSplit.reveal($("pdfpane"));
+  return false;
+}
 export const plural = (n: number) => `${n} error${n === 1 ? "" : "s"}`;
 const NO_PDF = $("pdf").dataset.empty!; // what the empty PDF pane says before the first build
 
@@ -61,10 +98,77 @@ function setMain(rel: string) {
 
 type Dir = { dirs: Map<string, Dir>; files: string[] };
 
+let part: string | null = null; // the one file the PDF pane is to show, or none: the whole document
+let partShown: string | null = null; // the same of the pages that are there
+export function setPart(rel: string | null) {
+  part = rel;
+  $("pdftitle").textContent = rel ? `PDF · only ${rel.slice(rel.lastIndexOf("/") + 1)}` : "PDF";
+  offerPart();
+}
+const isPart = (rel: string) => rel.endsWith(".tex") && rel !== mainSel.value;
+/** The switch beside Compile. It names the file shown alone, which stays when another one is opened; a click then takes that one. */
+function offerPart() {
+  const other = !asset && isPart(file) && file !== part;
+  const b = $<HTMLButtonElement>("partbtn");
+  b.textContent = part ? `Only ${part.slice(part.lastIndexOf("/") + 1)}` : "This file only";
+  b.disabled = !part && !other;
+  b.title = other
+    ? `Build and show only ${file}, with the project's preamble. References take their numbers from the last build of the whole document; chapters and pages count from 1 here.`
+    : part
+      ? `Compile builds and shows only ${part}`
+      : "Open a .tex file other than the main one, to build and show it alone";
+  b.setAttribute("aria-pressed", String(!!part));
+  $("wholebtn").setAttribute("aria-pressed", String(!part));
+}
+const showOnly = (rel: string | null) => {
+  if (rel !== part) (setPart(rel), compile());
+};
+$("partbtn").onclick = () => !asset && isPart(file) && showOnly(file);
+$("wholebtn").onclick = () => showOnly(null);
+$("tree").addEventListener("contextmenu", (e) => {
+  const rel = (e.target as HTMLElement).closest<HTMLElement>(".tfile")?.dataset.file;
+  if (!rel?.endsWith(".tex")) return;
+  e.preventDefault();
+  popup(e.clientX, e.clientY, [
+    isPart(rel)
+      ? { label: "Show only this file in the PDF", disabled: rel === part, run: () => showOnly(rel) }
+      : { label: "Show the whole document in the PDF", disabled: !part, run: () => showOnly(null) },
+  ]);
+});
+
 /** Folder tree on the left: folders collapse, the open file is highlighted, ★ marks main. */
 export function buildTree(files: string[]) {
+  drawTree(files);
+  // the menu in the status bar offers the same files as roots; after a sync changed the list, it keeps its choice
+  const main = localStorage.getItem(mainKey());
+  mainSel.replaceChildren(...files.filter((f) => f.endsWith(".tex") || f === main).map((f) => new Option(f)));
+  if (main) mainSel.value = main;
+  readOthers();
+}
+
+let others: string[] = []; // the project's files that are not TeX's: pictures, data, scripts, notes
+export async function readOthers() {
+  const p = project;
+  const now = await invoke<string[] | null>("list_others", { path: p!.path }).catch(() => null);
+  if (p !== project || !now || String(now) === String(others)) return;
+  others = now;
+  drawTree(texFiles);
+  markActive();
+}
+let asset: string | null = null; // the picture, PDF or table on screen in the editor's place
+export function setAsset(rel: string | null) {
+  asset = rel;
+  $("viewer").hidden = !rel;
+  $("editpane").classList.toggle("viewing", !!rel);
+  if (!rel) $("viewer").replaceChildren();
+  nameFile();
+  markActive();
+}
+
+function drawTree(files: string[]) {
+  const open = new Set([...$("tree").querySelectorAll<HTMLElement>("details[open]")].map((d) => d.dataset.dir));
   const root: Dir = { dirs: new Map(), files: [] };
-  for (const f of files) {
+  for (const f of [...files, ...others].sort()) {
     let d = root;
     for (const part of f.split("/").slice(0, -1)) {
       if (!d.dirs.has(part)) d.dirs.set(part, { dirs: new Map(), files: [] });
@@ -72,30 +176,30 @@ export function buildTree(files: string[]) {
     }
     d.files.push(f);
   }
-  const render = (d: Dir): HTMLElement[] => [
+  const render = (d: Dir, at = ""): HTMLElement[] => [
     ...[...d.dirs].sort(([a], [b]) => a.localeCompare(b)).map(([name, sub]) => {
       const det = document.createElement("details");
-      det.append(Object.assign(document.createElement("summary"), { textContent: name }), ...render(sub));
+      det.dataset.dir = `${at}${name}/`;
+      det.open = open.has(det.dataset.dir);
+      det.append(Object.assign(document.createElement("summary"), { textContent: name }), ...render(sub, det.dataset.dir));
       return det;
     }),
     ...d.files.map((f) => {
       const b = Object.assign(document.createElement("button"), { className: "tfile", textContent: f.split("/").pop()!, title: f });
       b.dataset.file = f;
-      b.onclick = () => openFile(f).catch(fail);
+      b.classList.toggle("other", !files.includes(f));
+      b.onclick = () => (SHOWN.test(f) ? openAsset(f) : openFile(f)).catch(fail);
       return b;
     }),
   ];
   $("tree").replaceChildren(...render(root));
-  // the menu in the status bar offers the same files as roots; after a sync changed the list, it keeps its choice
-  const main = localStorage.getItem(mainKey());
-  mainSel.replaceChildren(...files.filter((f) => f.endsWith(".tex") || f === main).map((f) => new Option(f)));
-  if (main) mainSel.value = main;
 }
 
 export function markActive() {
   const main = project ? localStorage.getItem(mainKey()) : null;
+  offerPart();
   for (const b of $("tree").querySelectorAll<HTMLElement>(".tfile")) {
-    const on = b.dataset.file === file;
+    const on = b.dataset.file === (asset ?? file);
     b.classList.toggle("active", on);
     b.classList.toggle("main", b.dataset.file === main);
     if (on) {
@@ -220,13 +324,14 @@ const wrap = (cmd: string) => (v: EditorView) => {
   );
   return true;
 };
-// before CodeMirror's own keys: its ⌘I selects the enclosing syntax node. ⌘/ (comment the lines out) is its own.
+// before CodeMirror's own keys: its ⌘I selects the enclosing syntax node.
 const keys = Prec.high(
   keymap.of([
     { key: "Mod-b", run: wrap("textbf") },
     { key: "Mod-i", run: wrap("textit") },
     { key: "Shift-Mod-c", run: () => addComment() },
     { key: "Alt-Mod-j", run: () => (findInPdf().catch(fail), true) },
+    { any: (v, e) => (e.key === "/" || (e.code === "Slash" && !e.shiftKey && !/^[ -~]$/.test(e.key))) && (e.metaKey || e.ctrlKey) && !e.altKey && toggleComment(v) }, // a Russian layout has another sign there; a German one has - in its place, and / elsewhere
   ]),
 );
 
@@ -243,7 +348,31 @@ export function addComment(text = "") {
   view.focus();
   return true;
 }
-$("addcomment").onclick = () => addComment();
+
+// A right click in the editor. ⇧ keeps the system's menu, with its spelling suggestions; so does Linux, where Tauri's
+// Paste does nothing, and Vim mode on Windows, where Tauri's Cut and Paste are the keys Ctrl+X and Ctrl+V: Vim has its own use for those.
+view.contentDOM.addEventListener("contextmenu", (e) => {
+  if (e.shiftKey || !/Mac|Win/.test(navigator.platform) || (vimOn && navigator.platform.startsWith("Win"))) return;
+  e.preventDefault();
+  const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+  const { from, to } = view.state.selection.main;
+  if (pos !== null && (pos < from || pos > to)) view.dispatch({ selection: { anchor: pos } });
+  view.focus();
+  const does = (text: string, accelerator: string, run: () => unknown) => ({ text, accelerator, action: () => void run() });
+  Menu.new({
+    items: [
+      does("Comment for co-authors", "CmdOrCtrl+Shift+C", () => addComment()),
+      does("Comment out", "CmdOrCtrl+/", () => toggleComment(view)),
+      does("Show in PDF", "CmdOrCtrl+Alt+J", () => findInPdf().catch(fail)),
+      { item: "Separator" },
+      { item: "Cut" },
+      { item: "Copy" },
+      { item: "Paste" },
+    ],
+  })
+    .then((m) => m.popup().finally(() => m.close()))
+    .catch(fail);
+});
 
 // Vim mode button handler
 const vimMode = $("vimmode");
@@ -291,38 +420,217 @@ function recordBrackets(u: ViewUpdate) {
   }, true);
 }
 
-// ---- \ref{…} offers the project's labels, \cite{…} the keys of its .bib files ----
-export let index: Promise<{ labels: Completion[]; cites: Completion[] }> | null = null; // read when first asked for, dropped by every save
+// ---- what the editor offers while typing: commands after \, and what goes inside their braces ----
+export let index: Promise<Index> | null = null; // read when first asked for, dropped by every save
 export const setIndex = (v: typeof index) => (index = v);
+type Index = { labels: Completion[]; cites: Completion[]; commands: Completion[]; envs: Completion[] };
 
 // shortcut: every .tex and .bib file is read again after each save; keep an index per file once a project has hundreds
-async function readIndex() {
+async function readIndex(): Promise<Index> {
   const path = project!.path;
-  const read = async (f: string) => (f === file ? view.state.doc.toString() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
-  const texts = await Promise.all(texFiles.filter((f) => /\.(tex|bib)$/.test(f)).map(async (f) => [f, await read(f)] as const));
+  // without the name being typed: it is no command or environment of the project yet
+  const [doc, head] = [view.state.doc.toString(), view.state.selection.main.head];
+  const open = doc.slice(0, head).replace(/\\?[a-zA-Z*]*$/, "") + doc.slice(head).replace(/^[a-zA-Z*]*/, "");
+  const read = async (f: string) => (f === file ? open : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
+  const texts = await Promise.all(texFiles.map(async (f) => [f, await read(f)] as const));
   const labels: Completion[] = [];
   const cites: Completion[] = [];
+  const [own, envs] = [new Set<string>(), new Set(ENVIRONMENTS)];
   for (const [f, text] of texts) {
     if (f.endsWith(".bib")) {
       // @article{key, … title = {…}: the key, with the title to tell it by
       for (const m of text.matchAll(/@(?!comment|string|preamble)\w+\s*\{\s*([^,\s{}]+)\s*,([^@]*)/gi))
         cites.push({ label: m[1], detail: /\btitle\s*=\s*[{"]+([^}"]+)/i.exec(m[2])?.[1].replace(/\s+/g, " ").slice(0, 70) ?? f });
-    } else {
-      for (const m of text.matchAll(/\\label\{([^{}]+)\}/g)) labels.push({ label: m[1], detail: f });
-      for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^{}]+)\}/g)) cites.push({ label: m[1], detail: f });
+      continue;
     }
+    if (f.endsWith("overtree-data.sty")) continue; // its commands are in the list, its insides are no one's
+    const names = ownNames(text);
+    for (const c of names.used) if (!commands.has(c)) own.add(c);
+    names.envs.forEach((n) => envs.add(n));
+    if (!f.endsWith(".tex")) continue;
+    for (const m of text.matchAll(/\\label\{([^{}]+)\}/g)) labels.push({ label: m[1], detail: f });
+    for (const m of text.matchAll(/\\(?:plot|dataplot|datatable)\[(?:[^\]{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\blabel\s*=\s*\{?([^{}\],\s]+)/g)) labels.push({ label: m[1], detail: f });
+    for (const m of text.matchAll(/\\bibitem(?:\[[^\]]{0,300}\])?\{([^{}]+)\}/g)) cites.push({ label: m[1], detail: f });
   }
-  return { labels, cites };
+  return {
+    labels,
+    cites,
+    commands: [...[...commands].map(([label, text]) => ({ label, apply: insertCommand(text), boost: COMMON.includes(label) ? 60 - COMMON.indexOf(label) : 0 })), ...[...own].map((label) => ({ label, detail: "in this project" }))],
+    envs: [...envs].map((label) => ({ label, apply: insertEnvironment })),
+  };
 }
 
-async function complete(ctx: CompletionContext): Promise<CompletionResult | null> {
-  // \ref{…}, \eqref{…}, \cref{a,b…}; \cite{…}, \citep[p. 3]{a,b…}
-  const m = ctx.matchBefore(/\\(?:(?:eq|auto|page|name|[cCvV])?ref|[a-zA-Z]*cite[a-zA-Z]*)\*?(?:\[[^\]]*\])*\{[^{}]*$/);
-  if (!m) return null;
-  const { labels, cites } = await (index ??= readIndex());
-  const key = /[^{},\s]*$/.exec(m.text)![0]; // what is typed of this key so far
-  return { from: m.to - key.length, options: /^\\[a-zA-Z]*cite/.test(m.text) ? cites : labels, validFor: /^[^{},\s]*$/ };
+const insertCommand = (template: string) => (v: EditorView, c: Completion, from: number, to: number) => {
+  // a command that has its arguments already keeps them
+  if (v.state.sliceDoc(to, to + 1) === "{") return v.dispatch({ changes: { from, to, insert: c.label }, selection: { anchor: from + c.label.length }, userEvent: "input.complete", annotations: pickedCompletion.of(c) });
+  snippet(template)(v, c, from, to);
+};
+
+let dataFor = ""; // the main file this was looked after for: once, so that a line the user takes out stays out
+const OWN_PLOT = /^[^%\n]*\\(?:(?:(?:re)?new|provide)command|(?:New|Renew|Provide|Declare)\w*DocumentCommand|def|let)\s{0,20}\*?\s{0,20}\{?\\plot(?![a-zA-Z])/m;
+/** After a \plot{runs.csv} is written the project gets what it needs, if it has it not: overtree-data.sty beside the main
+ * file, and the line that loads it. */
+async function useData(command: string) {
+  const [p, main] = [project!, mainSel.value];
+  const key = `${p.path}/${main}`;
+  if (!main || dataFor === key) return;
+  dataFor = key;
+  // what could not be done now is done at the next one
+  if (!(await addData(p, main, command).catch((e) => fail(e))) && dataFor === key) dataFor = "";
 }
+/** The main file, and what is read before its text begins. */
+async function preambles(p: Project, main: string) {
+  const read = (f: string) => (f === file ? Promise.resolve(view.state.doc.toString()) : invoke<string>("read_file", { path: p.path, rel: f }));
+  const text = await read(main);
+  const own = preambleFiles(text).map((f) => besideRoot(f, main)).filter((f) => texFiles.includes(f) && !f.endsWith("overtree-data.sty"));
+  return [text, ...(await Promise.all(own.map((f) => read(f).catch(() => ""))))];
+}
+async function addData(p: Project, main: string, command: string) {
+  const rel = main.slice(0, main.lastIndexOf("/") + 1) + "overtree-data.sty";
+  const added: string[] = [];
+  let note = "";
+  const all = await preambles(p, main);
+  const text = all[0];
+  if (!isOpen(p) || view.state.readOnly) return false;
+  const loaded = all.some((t) => /^[^%\n]*\\(?:usepackage|RequirePackage)[^%\n]*\bovertree-data\b/m.test(t));
+  if (!loaded && command === "plot" && all.some((t) => OWN_PLOT.test(t))) return false; // the project's own \\plot, which is none of ours
+  // shortcut: a file that is there stays as it is; compare versions once the package has a second one
+  if (!texFiles.includes(rel) && (await invoke("read_file", { path: p.path, rel }).catch(() => null)) === null) {
+    await invoke("write_file", { path: p.path, rel, content: dataSty });
+    added.push(rel);
+    if (!isOpen(p)) return false;
+  }
+  if (!loaded) {
+    const at = /^[ \t]*\\begin\{document\}/m.exec(text)?.index;
+    if (at === undefined) note = `Add \\usepackage{overtree-data} before \\begin{document} by hand: ${main} has no such line`;
+    else {
+      const line = "\\usepackage{overtree-data} % tables and plots from CSV files\n";
+      if (main === file) {
+        const now = /^[ \t]*\\begin\{document\}/m.exec(view.state.doc.toString())?.index;
+        if (now === undefined || view.state.readOnly) return false;
+        view.dispatch({ changes: { from: now, insert: line }, userEvent: "input" });
+      } else await invoke("write_file", { path: p.path, rel: main, content: text.slice(0, at) + (text.includes("\r\n") ? line.replace("\n", "\r\n") : line) + text.slice(at), base: text });
+      added.push(`\\usepackage in ${main}`);
+    }
+  }
+  if (added.length) {
+    await afterGit(p);
+    refreshGit();
+  }
+  if (isOpen(p) && (note || added.length)) status(note || `Added ${added.join(" and ")}`, !!note);
+  return true;
+}
+const wroteData = (u: ViewUpdate) => {
+  if (!file.endsWith(".tex") || !u.transactions.some((t) => t.isUserEvent("input"))) return;
+  const head = u.state.selection.main.head;
+  // not inside the update: this may write into the editor
+  const command = READS_DATA.exec(u.state.sliceDoc(Math.max(0, head - 1000), u.state.doc.lineAt(head).to).replace(/(^|[^\\])%.*/gm, "$1"))?.[1];
+  if (command) setTimeout(() => useData(command));
+};
+const besideRoot = (f: string, main: string) => main.slice(0, main.lastIndexOf("/") + 1) + f;
+export const mainFile = () => mainSel.value;
+
+/** Writes `code` on a line of its own where the cursor stands in the .tex file. */
+export async function insertData(code: string) {
+  const [p, f] = [project!, file];
+  const taken = (await readIndex()).labels.map((l) => l.label);
+  if (mainSel.value && (await preambles(p, mainSel.value)).some((t) => OWN_PLOT.test(t))) code = code.replace("\\plot", "\\dataplot");
+  if (!isOpen(p) || f !== file) return;
+  // a second plot of the same file has a label of its own
+  code = code.replace(/(\blabel=)((?:fig|tab):[^,\]]+)/, (_, key, label) => {
+    let [free, n] = [label, 2];
+    while (taken.includes(free)) free = `${label}-${n++}`;
+    return key + free;
+  });
+  if (!file.endsWith(".tex")) return status("Open the .tex file it belongs in, and put the cursor there", true);
+  if (view.state.readOnly) return status("A sync is merging this file: insert in a moment", true);
+  const text = view.state.doc.toString();
+  const [start, end] = [/^[ \t]*\\begin\{document\}.*$/m.exec(text), /^[ \t]*\\end\{document\}/m.exec(text)];
+  const head = view.state.selection.main.head;
+  if (/^[ \t]*\\documentclass/m.test(text) && start && (head <= start.index + start[0].length || (end && head > end.index))) {
+    dropAsset();
+    setAsset(null);
+    view.focus();
+    return status("Put the cursor in the text, after \\begin{document}, and insert again", true);
+  }
+  dropAsset();
+  setAsset(null);
+  status("");
+  const line = view.state.doc.lineAt(head);
+  const [from, insert] = line.text.trim() ? [line.to, `\n${code}`] : [line.from, code];
+  view.dispatch({ changes: { from, to: line.text.trim() ? from : line.to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input" });
+  view.focus();
+  useData("dataplot");
+}
+
+/** The columns of a data file, by the name that TeX has for it. */
+async function columnsOf(name: string | null) {
+  const rel = name && others.find((f) => besideMain(f, mainSel.value) === name.trim());
+  if (!rel) return [];
+  const data = await invoke<ArrayBuffer>("read_asset", { path: project!.path, rel });
+  const names = parseCsv(new TextDecoder().decode(data.slice(0, 1e5)), 1, /\.tsv$/i.test(rel) ? "\t" : "").rows[0] ?? [];
+  return names.map((n, i) => ({ label: columnName(names, i), detail: columnName(names, i) === n.trim() ? undefined : n.slice(0, 40) }));
+}
+
+const ARGS: Record<string, string> = { tabular: "{${}}", "tabular*": "{\\textwidth}{${}}", tabularx: "{\\textwidth}{${}}", array: "{${}}", minipage: "{${}\\textwidth}", column: "{${}\\textwidth}", thebibliography: "{99}" };
+/** Writes \begin{name}'s \end with it, unless this is the name of an environment that has one. */
+function insertEnvironment(v: EditorView, c: Completion, from: number, to: number) {
+  const line = v.state.doc.lineAt(from);
+  const end = v.state.sliceDoc(to, to + 1) === "}" ? to + 1 : to;
+  const around = openEnvironment(v.state.sliceDoc(0, line.from + line.text.lastIndexOf("\\begin", from - line.from)));
+  const next = closingEnvironment(v.state.sliceDoc(end));
+  if ((next && next !== around) || v.state.sliceDoc(end, line.to).trim()) return v.dispatch({ changes: { from, to, insert: c.label }, selection: { anchor: from + c.label.length }, userEvent: "input.complete" });
+  const body = ["itemize", "enumerate"].includes(c.label) ? "\\item ${}" : c.label === "description" ? "\\item[${}] ${}" : "${}";
+  snippet(`${c.label}}${ARGS[c.label] ?? ""}\n\t${body}\n\\end{${c.label}}`.replace("}", "\\}").replace(`\\end{${c.label}}`, `\\end\\{${c.label}\\}`))(v, c, from, end); // the first brace closes \begin{
+}
+
+const plain = (names: string[]): Completion[] => names.map((label) => ({ label }));
+async function complete(ctx: CompletionContext): Promise<CompletionResult | null> {
+  const line = ctx.state.doc.lineAt(ctx.pos);
+  const d = dataPlace(ctx.state.sliceDoc(Math.max(0, ctx.pos - 1000), ctx.pos), ctx.state.sliceDoc(ctx.pos, line.to));
+  if (d) {
+    const options =
+      d.at === "option" ? plain(DATA_OPTIONS[d.command])
+      : d.at === "file" ? plain(others.filter((f) => /\.[ct]sv$/i.test(f) && !unreadable(f)).map((f) => besideMain(f, mainSel.value)))
+      : d.at === "stat" ? plain(d.command === "datastat" ? STATS : [])
+      : [...plain(DATA_VALUES[d.option] ?? []), ...(d.at === "column" || DATA_COLUMNS.test(d.option) ? await columnsOf(d.file).catch(() => []) : [])];
+    return options.length ? { from: ctx.pos - d.typed.length, options, validFor: /^[^{},=\[\]]*$/ } : null;
+  }
+  // inside a command's braces: \ref{…}, \cref{a,b…}, \citep[p. 3]{a,b…}, \begin{…}
+  const m = ctx.matchBefore(/\\[a-zA-Z]+\*?(?:\[[^\][]{0,200}\]){0,3}\{[^{}\\]*$/);
+  if (m) {
+    const name = /^\\([a-zA-Z]+)/.exec(m.text)![1];
+    const key = /[^{},\s]*$/.exec(m.text)![0]; // what is typed of this one so far
+    const files = (ext: string, keep: boolean) => {
+      const dir = mainSel.value.slice(0, mainSel.value.lastIndexOf("/") + 1); // TeX names files from the main file's folder
+      return texFiles.filter((f) => f.endsWith(ext) && f.startsWith(dir) && f !== mainSel.value).map((f) => f.slice(dir.length, keep ? undefined : -ext.length));
+    };
+    const all = () => (index ??= readIndex());
+    let options: Completion[];
+    if (/cite/i.test(name)) options = (await all()).cites;
+    else if (/^(?:(?:eq|auto|page|name|[cCvV])?ref|[cC]refrange)$/.test(name)) options = (await all()).labels;
+    else if (name === "begin") options = (await all()).envs;
+    else if (name === "end") {
+      const open = openEnvironment(ctx.state.sliceDoc(0, m.from));
+      options = open ? plain([open]) : [];
+    } else if (name === "input" || name === "include" || name === "subfile") options = plain(files(".tex", false));
+    else if (name === "includegraphics" || name === "includepdf") {
+      const dir = mainSel.value.slice(0, mainSel.value.lastIndexOf("/") + 1);
+      options = plain(others.filter((f) => f.startsWith(dir) && /\.(png|jpe?g|pdf)$/i.test(f)).map((f) => f.slice(dir.length)));
+    } else if (name === "bibliography") options = plain(files(".bib", false));
+    else if (name === "addbibresource") options = plain(files(".bib", true));
+    else if (name === "usepackage" || name === "RequirePackage") options = plain([...PACKAGES, ...files(".sty", false)]);
+    else if (name === "documentclass") options = plain([...CLASSES, ...files(".cls", false)]);
+    else return null;
+    return { from: m.to - key.length, options, validFor: /^[^{},\s]*$/ };
+  }
+  const c = ctx.matchBefore(/\\+[a-zA-Z]*\*?$/);
+  if (!c || /^\\+/.exec(c.text)![0].length % 2 === 0) return null; // \\ ends a line
+  const from = c.from + c.text.lastIndexOf("\\");
+  return { from, options: (await (index ??= readIndex())).commands, validFor: /^\\[a-zA-Z]*\*?$/ };
+}
+/** After these a list of what goes inside opens at once. */
+const FILLED = /^\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|begin|end|input|include|includegraphics|usepackage|documentclass|bibliography|addbibresource|plot|data(?:table|stat|cell))\*?$/;
 
 // the line a double-click in the PDF lands on lights up for a moment
 const flashLine = StateEffect.define<number | null>();
@@ -340,14 +648,19 @@ export function flash(from: number) {
 }
 
 /** Puts `text`, which is what the file `rel` holds on disk, in the editor. */
+/** The editor's header names the file: its folders quietly, its name in full weight. */
+function nameFile() {
+  const rel = asset ?? file;
+  const cut = rel.lastIndexOf("/") + 1;
+  $("fname").replaceChildren(el("span", "dir", rel.slice(0, cut)), rel.slice(cut) || "Editor");
+  $("fname").title = rel;
+}
+
 export function show(rel: string, text: string) {
   file = rel;
   base = text;
   dirty = false;
-  // the editor's header names the file: its folders quietly, its name in full weight
-  const cut = rel.lastIndexOf("/") + 1;
-  $("fname").replaceChildren(el("span", "dir", rel.slice(0, cut)), rel.slice(cut) || "Editor");
-  $("fname").title = rel;
+  nameFile();
   $("tree").classList.remove("dirty");
   markActive();
   // a file with Windows line ends keeps them: the editor works in \n (so pasted text and line numbers stay right)
@@ -364,6 +677,7 @@ export function show(rel: string, text: string) {
         basicSetup,
         StreamLanguage.define(stex),
         EditorState.languageData.of(() => [{ autocomplete: complete }]),
+        autocompletion({ activateOnCompletion: (c) => FILLED.test(c.label) }),
         syntaxHighlighting(classHighlighter), // tok-* classes, coloured in styles.css
         darkSlot.of(EditorView.darkTheme.of(dark.matches)),
         lockSlot.of(EditorState.readOnly.of(locked)),
@@ -373,7 +687,7 @@ export function show(rel: string, text: string) {
         // the system's spell check underlines typos (right-click for suggestions); autocorrect stays off, it would rewrite LaTeX
         EditorView.contentAttributes.of({ spellcheck: "true", autocorrect: "off", autocapitalize: "off" }),
         EditorView.updateListener.of(recordBrackets),
-        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved())),
+        EditorView.updateListener.of((u) => (u.docChanged && typed(), u.docChanged && wroteData(u), u.docChanged && conflictCount(u.startState) > 0 && conflictCount(u.state) === 0 && settled(), u.selectionSet && selectionMoved(u.transactions.some((t) => t.isUserEvent("select.pdf"))))),
       ],
     }),
   );
@@ -387,12 +701,25 @@ export function jump(line?: number, col = 0, len = 0) {
   view.dispatch({ selection: { anchor: pos, head: Math.min(pos + len, l.to) }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
 }
 
+/** Selects a stretch of the open file and shows it. `fromPdf`: it is what the reader is selecting in the PDF, where the
+ * selection and the focus stay, and which needs no mark of it. */
+export function selectPassage(from: number, to: number, fromPdf: boolean) {
+  if (fromPdf) view.contentDOM.blur(); // an editor with the focus would take the page's selection to itself
+  view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }), userEvent: fromPdf ? "select.pdf" : "select" });
+}
+
 export async function openFile(rel: string, line?: number, col?: number, len?: number, reveal = true) {
+  dropAsset();
   if (reveal) editSplit.reveal($("editpane")); // a folded editor opens for the file the reader asked for
   if (rel !== file) {
     await save();
-    show(rel, await invoke<string>("read_file", { path: project!.path, rel }));
+    // the backend reads UTF-8 only; this one failure gets its own words, any other keeps its own
+    const text = await invoke<string>("read_file", { path: project!.path, rel }).catch((e) => {
+      throw String(e).includes("valid UTF-8") ? `${rel} is not text in UTF-8, so it can't be edited here${texFiles.includes(rel) ? ": convert it to UTF-8" : ""}` : e;
+    });
+    show(rel, text);
   }
+  if (asset) setAsset(null);
   showDiagnostics();
   jump(line, col, len);
   view.focus();
@@ -403,6 +730,8 @@ export async function openProject(p: Project) {
   if (!files.length) return say("No .tex files in this project", true);
   project = p;
   file = "";
+  others = [];
+  setAsset(null);
   setCmpRun(cmpRun + 1);
   setShown(null);
   for (const id of ["diff", "pa", "pb", "la", "lb", "dstat", "cpos"]) $(id).replaceChildren();
@@ -412,6 +741,8 @@ export async function openProject(p: Project) {
   pdfRun++;
   $("pdf").replaceChildren();
   $("pdf").dataset.empty = NO_PDF;
+  setPart((partShown = null));
+  $("agentmarks").hidden = $("enginebar").hidden = true;
   setPreviewPdf(null);
   setPreviewMain(null);
   setNotesBroken(false);
@@ -420,15 +751,18 @@ export async function openProject(p: Project) {
     say(String(e), true);
     return [];
   });
+  // Windows versions up to 0.1.5 stored `sub\main.tex`; a name the project really has is left alone
+  const slashed = (f: string) => (files.includes(f) ? f : f.replace(/\\/g, "/"));
+  for (const n of saved) if (n.main) n.main = slashed(n.main);
   const isHighlight = (n: Note | Highlight) => "kind" in n && n.kind === "highlight"; // an older notes.json has none
   setHighlights(saved.filter(isHighlight) as Highlight[]);
   setNotes(saved.filter((n) => !isHighlight(n)) as Note[]);
   closeFinds();
   renderMenu();
-  $("psearch").hidden = true;
+  $("psearch").hidden = $("zpanel").hidden = true;
   $("psl").replaceChildren();
   psRun++;
-  $("commitform").hidden = $("gtokform").hidden = true; // neither a message nor a token asked for in the last project
+  $("commitform").hidden = $("gtokform").hidden = $("ztokform").hidden = true; // neither a message nor a token asked for in the last project
   $("gitgroup").hidden = false;
   setGit(null);
   refreshGit(true);
@@ -443,42 +777,89 @@ export async function openProject(p: Project) {
   index = null;
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
   buildTree(files);
-  engineSel.value = localStorage.getItem(engineKey()) ?? "pdflatex";
-  const m = localStorage.getItem(mainKey());
-  const root = m && files.includes(m) ? m : (main ?? files.find((f) => f.endsWith(".tex")) ?? files[0]);
+  const m = slashed(localStorage.getItem(mainKey()) ?? "");
+  const root = files.includes(m) ? m : (main ?? files.find((f) => f.endsWith(".tex")) ?? files[0]);
   setMain(root);
+  engineSel.value = localStorage.getItem(engineKey()) ?? "pdflatex";
   status("");
   $("app").hidden = true;
   $("work").hidden = false;
-  await openFile(root, undefined, undefined, undefined, false); // opening a project keeps the folded panes folded
-  compile().catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise
+  let why = "";
+  // opening a project keeps the folded panes folded
+  await openFile(root, undefined, undefined, undefined, false).catch((e) => {
+    // the editor holds no file now and must not keep, or save, the last project's text
+    why = String(e);
+    show("", "");
+    view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(true)) });
+  });
+  // a build with the wrong engine fails, and the last PDF loses its links to the source: ask first
+  await engineFits();
+  if (p !== project) return;
+  compile(false, why).catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise, waits for the answer if there is a question; the build's line comes after the reason
 }
 
-/** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle. */
+/** Whether a build must wait: the question about the engine is not answered yet. */
+export const engineAsked = () => !$("enginebar").hidden;
+export const PICK_ENGINE = "Not built yet: choose the TeX engine over the PDF";
 let workBuilt: Promise<unknown> = Promise.resolve();
 /** Builds the working tree. One build at a time: the editor's and Compare's share a folder. */
 export function buildWork(args: { path: string; main: string | null; engine: string; fast: boolean }) {
+  if (engineAsked()) return Promise.reject(PICK_ENGINE);
   const b = workBuilt.then(() => invoke<Build>("compile", args));
   workBuilt = b.catch(() => {});
   return b;
 }
 
-/** `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
+function buildPart(args: { path: string; main: string; engine: string; part: string }) {
+  const b = workBuilt.then(() => invoke<Build>("compile_part", args)); // in turn with the builds: it copies their files
+  workBuilt = b.catch(() => {});
+  return b;
+}
+
+/** Shows the agent's edits without waiting for the whole document: TeX stops after the last page that has one, and the
+ * pages after it stay as they were, until `compile` builds them all. False where that does not pay or work. */
+export async function compileEdited(p: Project) {
+  const main = localStorage.getItem(mainKey())!;
+  const pages = pdfDocs.get($("pdf"))?.recs.length ?? 0;
+  if (!previewPdf || previewMain !== main) return false;
+  const last = (await lastEdited(p, previewPdf)) + 1; // one more: the edit may have pushed its text over a page's end
+  if (last === 1 || last > pages * 0.7) return false;
+  const t = performance.now();
+  const b = workBuilt.then(() => invoke<string | null>("compile_pages", { path: p.path, main, engine: engineSel.value, pages: last })); // in turn with the builds: it reads their files
+  workBuilt = b.catch(() => {});
+  const pdf = await b;
+  if (!pdf || !isOpen(p)) return !isOpen(p);
+  if (part || previewMain !== main) return false; // one file was asked for meanwhile
+  const r = ++pdfRun;
+  const marks = await agentMarks(p, pdf);
+  await renderPdf(() => r === pdfRun, $("pdf"), pdf, marks.deco, last);
+  if (r !== pdfRun) return true;
+  marks.shown();
+  drawNotes();
+  status(`The agent is working · pages 1 to ${last} are new (${((performance.now() - t) / 1000).toFixed(1)}s), the rest follow when it is done`);
+  return true;
+}
+
+/** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle.
+ * `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
 export async function compile(full = false, after = "") {
   const p = project;
   if (!p) return;
   const say = (text: string, error = false) => status(after ? `${after} · ${text}` : text, error);
+  if (engineAsked()) return say(PICK_ENGINE);
+  if (full) setPart(null);
+  const only = part;
   const main = localStorage.getItem(mainKey())!;
   const btns = [$<HTMLButtonElement>("compile"), $<HTMLButtonElement>("fullbuild")];
   btns.forEach((x) => (x.disabled = true));
-  say(full ? `Full build of ${main}…` : `Compiling ${main}…`);
+  say(full ? `Full build of ${main}…` : `Compiling ${only ?? main}…`);
   const t = performance.now();
   let texSecs = "";
   try {
     await save();
-    const b = await buildWork({ path: p.path, main, engine: engineSel.value, fast: !full });
+    const b = only ? await buildPart({ path: p.path, main, engine: engineSel.value, part: only }) : await buildWork({ path: p.path, main, engine: engineSel.value, fast: !full });
     texSecs = ((performance.now() - t) / 1000).toFixed(1);
-    if (p !== project) return; // the user left for another project during the build
+    if (p !== project || only !== part) return; // the user left for another project during the build, or asked for another file
     errors = b.errors;
     showErrors(b.log);
     showDiagnostics();
@@ -487,29 +868,44 @@ export async function compile(full = false, after = "") {
     // WebKit won't draw a PDF inside a frame, so the preview uses pdf.js like Compare
     const r = ++pdfRun;
     if (b.pdf) {
-      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf);
+      const marks = await agentMarks(p, b.pdf);
+      if (r !== pdfRun) return;
+      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf, marks.deco);
       if (r === pdfRun) {
+        marks.shown();
         setPreviewPdf(b.pdf);
-        setPreviewMain(main);
+        partShown = only;
+        setPreviewMain(only ?? main); // notes made on a file shown alone are that file's: its pages are not the document's
         drawNotes();
-        reanchor(p, r, b.pdf); // in the background: it reads the whole PDF, and the build is already done
+        if (!only) reanchor(p, r, b.pdf); // in the background: it reads the whole PDF, and the build is already done
       }
+    } else if (previewMain !== (only ?? main)) {
+      $("pdf").replaceChildren(); // the pages there are another document's
+      setPreviewPdf(null);
+      setPreviewMain(null);
+      partShown = only;
     }
     const shown = ((performance.now() - t) / 1000 - Number(texSecs)).toFixed(1);
     const failed = errors.length > 0 || !b.pdf || !!b.log; // a failed build can still leave an older PDF behind
-    const what = errors.length ? plural(errors.length) : failed ? "Build failed" : b.quick ? "Quick pass (refs may lag — Full for final)" : "Compiled";
+    const what = errors.length ? plural(errors.length) : failed ? "Build failed" : only ? `${only} alone` : b.quick ? "Quick pass (refs may lag — Full for final)" : "Compiled";
     say(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
   } catch (e) {
     const err = String(e);
-    say(err.startsWith("cannot run") ? `${err} — is TeX (MacTeX) installed?` : err, true);
+    if (only === part && p === project) setPart(partShown); // the pane still shows what it did
+    say(err.startsWith("cannot run") ? `${err} — is TeX installed (MacTeX, TeX Live or MiKTeX)?` : err, true);
   } finally {
     btns.forEach((x) => (x.disabled = false));
   }
 }
 
-engineSel.onchange = () => localStorage.setItem(engineKey(), engineSel.value);
+engineSel.onchange = () => {
+  localStorage.setItem(engineKey(), engineSel.value);
+  $("enginebar").hidden = true;
+};
 mainSel.onchange = () => {
   setMain(mainSel.value);
+  if (part === mainSel.value) setPart(null);
+  engineFits();
   status(`${mainSel.value} is now the main file`);
 };
 $("compile").onclick = () => compile();
@@ -527,6 +923,7 @@ $("back").onclick = async () => {
     if (!leave) return fail(`Could not save ${file}: ${err}`);
     dirty = false;
   }
+  await flushNotes(); // the note being typed, before the lists in memory are another project's
   showCompare(false);
   setCmpRun(cmpRun + 1); // a build still running has nowhere to show its result
   $("work").hidden = true;
