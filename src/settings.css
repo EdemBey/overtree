@@ -9,7 +9,7 @@
 .settings form { margin-top: var(--s1); }
 .settings form input { flex: 1; min-width: 0; }
 .st-on { color: var(--ok); }
-.st-limit { display: grid; grid-template-columns: 11em 1fr 5.5em 9.5em; align-items: center; gap: var(--s2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.st-limit { display: grid; grid-template-columns: 16em 1fr 5.5em 9.5em; align-items: center; gap: var(--s2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .st-limit progress { width: 100%; height: 6px; -webkit-appearance: none; appearance: none; border-radius: 3px; overflow: hidden; }
 .st-limit progress::-webkit-progress-bar { background: var(--border); }
 .st-limit progress::-webkit-progress-value { background: var(--accent); }

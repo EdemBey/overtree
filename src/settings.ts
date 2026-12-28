@@ -10,7 +10,7 @@ import { el } from "./util";
 
 type Limits = { name: string; windows: { label: string; percent: number; resets: string | number | null }[]; note: string };
 type Agent = { name: string; path: string | null; signed_in: boolean | null; detail: string };
-const AGENTS: Record<string, [string, string]> = { claude: ["Claude Code", "claude auth login"], codex: ["Codex", "codex login"], agy: ["Antigravity", "agy"], opencode: ["OpenCode", "opencode auth login"] };
+const AGENTS: Record<string, [string, string]> = { claude: ["Claude Code", "claude auth login"], codex: ["Codex", "codex login"], agy: ["Antigravity", "agy login"], opencode: ["OpenCode", "opencode auth login"] };
 
 let dlg: HTMLDialogElement | null = null;
 let round = 0; // an answer to an older look is dropped

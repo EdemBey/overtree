@@ -158,7 +158,10 @@ pub struct Account {
 }
 
 /// The agents and how each is asked whether it is signed in. None of these runs a model.
-const AGENTS: [(&str, &[&str]); 4] = [("claude", &["auth", "status"]), ("codex", &["login", "status"]), ("agy", &[]), ("opencode", &["auth", "list"])];
+const AGENTS: [(&str, &[&str]); 4] = [("claude", &["auth", "status"]), ("codex", &["login", "status"]), ("agy", &["usage", "--json"]), ("opencode", &["auth", "list"])];
+
+/// For Antigravity: no update, and (as over SSH) no browser opened to sign in.
+const AGY_QUIET: [(&str, &str); 2] = [("AGY_CLI_DISABLE_AUTO_UPDATE", "true"), ("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0")];
 
 /// What an agent's answer says: signed in, and who or with what.
 fn signed_in(name: &str, ok: bool, out: &str) -> (Option<bool>, String) {
@@ -168,6 +171,7 @@ fn signed_in(name: &str, ok: bool, out: &str) -> (Option<bool>, String) {
             Err(_) => (None, String::new()),
         },
         "codex" => (Some(ok), String::new()), // its words hold a piece of the key
+        "agy" => (if ok { Some(true) } else { out.contains("sign in").then_some(false) }, String::new()), // else offline, or too old to know the command
         "opencode" if ok => {
             // "OpenCode  Personal    stored": the provider is before the first gap
             let who: Vec<_> = out.lines().filter_map(|l| l.trim().split("  ").next()).filter(|l| !l.is_empty()).collect();
@@ -187,7 +191,13 @@ pub async fn agent_accounts() -> Result<Vec<Account>, String> {
             let answer = exe.as_ref().filter(|_| !args.is_empty()).and_then(|exe| {
                 let mut c = cmd(exe.to_str()?);
                 c.args(args).current_dir(home()?).env("PATH", &path);
-                let (out, late) = crate::run_limited(c, std::time::Duration::from_secs(15)).ok()?;
+                if name == "agy" {
+                    c.envs(AGY_QUIET);
+                }
+                let (mut out, late) = crate::run_limited(c, std::time::Duration::from_secs(15)).ok()?;
+                if name == "agy" {
+                    out.stdout.append(&mut out.stderr); // where it asks to sign in
+                }
                 (!late).then(|| signed_in(name, out.status.success(), &String::from_utf8_lossy(&out.stdout)))
             });
             let (signed_in, detail) = answer.unwrap_or_default();
@@ -259,7 +269,7 @@ fn windows(name: &str, v: &serde_json::Value) -> Vec<Window> {
         "agy" => each(&v["command"]["data"]["groups"])
             .iter()
             .flat_map(|g| {
-                each(&g["buckets"]).into_iter().filter_map(|b| {
+                each(&g["buckets"]).into_iter().filter(|b| b["disabled"] != true).filter_map(|b| {
                     let span = match b["window"].as_str() {
                         Some("5h") => "Session",
                         Some("weekly") => "Weekly",
@@ -321,8 +331,7 @@ fn ask_limits(name: &str, exe: &str, path: &std::ffi::OsStr) -> Option<Vec<Windo
         }
         _ => {
             if name == "agy" {
-                // SSH_CONNECTION: it opens no browser to sign in
-                c.args(["usage", "--json"]).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true").env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0");
+                c.args(["usage", "--json"]).envs(AGY_QUIET);
             } else {
                 c.args(["api", "--standalone", "GET", "/api/experimental/usage/limits"]);
             }
@@ -493,8 +502,9 @@ mod tests {
         assert!(failed(r#"{"id":2,"error":{"message":"authentication required"}}"#));
         assert!(failed(r#"{"response":{"subtype":"error"}}"#) && failed(r#"{"response":{"response":{"rate_limits_available":true,"rate_limits":null}}}"#));
         assert!(!failed(claude) && !failed(go) && !failed(r#"{"response":{"response":{"rate_limits_available":false,"rate_limits":null}}}"#));
-        let agy = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.25,"reset_time":"2026-12-28T12:00:00Z"}]}]}}}"#;
-        assert_eq!(read("agy", agy), [w("Session · Gemini", 75.0, "\"2026-12-28T12:00:00Z\"")]);
+        // as Antigravity 1.6.4 answered: the week is used up, so its 5 hours do not count
+        let agy = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-30T02:36:13Z"},{"id":"gemini-5h","window":"5h","disabled":true,"remaining_fraction":1}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-5h","window":"5h","remaining_fraction":0.25}]}]}}}"#;
+        assert_eq!(read("agy", agy), [w("Weekly · Gemini Models", 100.0, "\"2026-12-30T02:36:13Z\""), w("Session · Claude and GPT models", 75.0, "null")]);
     }
 
     #[test]
@@ -503,6 +513,9 @@ mod tests {
         assert_eq!(signed_in("claude", false, r#"{"loggedIn": false}"#), (Some(false), String::new()));
         assert_eq!(signed_in("claude", false, "unknown command"), (None, String::new()));
         assert_eq!(signed_in("codex", false, ""), (Some(false), String::new()));
+        assert_eq!(signed_in("agy", true, r#"{"status":"SUCCESS"}"#), (Some(true), String::new()));
+        assert_eq!(signed_in("agy", false, "Error: Please sign in to view account usage."), (Some(false), String::new()));
+        assert_eq!(signed_in("agy", false, "Error: no network"), (None, String::new()));
         assert_eq!(signed_in("opencode", true, "OpenCode  Personal      stored\nAnthropic  Key   stored\n"), (Some(true), "OpenCode, Anthropic".into()));
         assert_eq!(signed_in("opencode", true, "\n"), (None, String::new()));
     }
