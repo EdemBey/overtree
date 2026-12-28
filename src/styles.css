@@ -168,7 +168,7 @@ input.addtag:focus { border-style: solid; }
 .bar > .group.end { margin-left: auto; border-left: 0; }
 .bar label { display: flex; gap: 6px; align-items: center; min-width: 0; color: var(--muted); }
 .bar > #pname { flex: 0 100 auto; min-width: 8ch; overflow: hidden; text-overflow: ellipsis; } /* 100: it gives way long before a form or a menu does */
-#gtok { flex: 1; min-width: 12ch; }
+#gtok, #ztok { flex: 1; min-width: 12ch; }
 #va, #vb { max-width: 22vw; }
 /* compare is a mode: the toolbar is tinted and trades its file and Compile controls for the two versions */
 #work.comparing .bar { background: linear-gradient(var(--accent-soft), var(--accent-soft)); }
@@ -237,6 +237,7 @@ input.addtag:focus { border-style: solid; }
 .statusbar select { flex: none; max-width: 30ch; height: 20px; padding: 0 18px 0 var(--s1); border-color: transparent; background-color: transparent; background-position: right 5px center; }
 .statusbar select:hover { border-color: var(--border); }
 .statusbar label input { margin: 0 4px 0 0; }
+.statusbar button { flex: none; height: 20px; padding: 0 var(--s1); color: inherit; font-size: inherit; }
 .autobadge { align-self: center; padding: 0 var(--s1); color: var(--muted); font-size: 11px; }
 .autobadge.paused { color: var(--accent-fg); }
 #status { flex: 1; overflow: hidden; text-overflow: ellipsis; -webkit-user-select: text; user-select: text; cursor: auto; } /* errors land here: let them be copied */
@@ -312,7 +313,7 @@ input.addtag:focus { border-style: solid; }
 .gmore { height: 24px; padding: 0 var(--s2); color: var(--muted); }
 .grouphead .renamebox { font-weight: 600; min-width: 16em; }
 /* a small menu at the pointer */
-.menu { position: fixed; z-index: 30; display: grid; min-width: 170px; padding: var(--s1); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 10px 28px #0004; }
+.menu { position: fixed; z-index: 30; display: grid; min-width: 170px; max-height: calc(100vh - 8px); overflow-y: auto; padding: var(--s1); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 10px 28px #0004; }
 .menu button { justify-content: flex-start; gap: var(--s1); height: 26px; padding: 0 var(--s2) 0 0; }
 .menu .tick { width: 22px; color: var(--accent-fg); text-align: center; }
 .menu hr { height: 1px; margin: var(--s1) 0; border: 0; background: var(--border); }
@@ -429,6 +430,20 @@ input.addtag:focus { border-style: solid; }
 
 /* ---- the highlights menu: a list at the top of the PDF pane ---- */
 #hlmenu b { min-width: 1.5em; padding: 0 5px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-fg); font-size: 11px; font-weight: 600; text-align: center; }
+#zpanel { flex: none; border-bottom: 1px solid var(--border); background: var(--surface); }
+#zpanel .row { display: flex; gap: var(--s2); align-items: center; padding: var(--s2) var(--s3); }
+#zq { flex: 1; }
+#zl { max-height: 38vh; overflow: auto; border-top: 1px solid var(--border); }
+#zl:empty { display: none; }
+#zl li { display: flex; align-items: center; padding-right: var(--s2); }
+#zl .none { padding: var(--s1) var(--s3); color: var(--muted); font-size: 12px; }
+#zl button { height: 26px; font-size: 12px; }
+#zl .src { flex: 1; gap: var(--s3); justify-content: flex-start; min-width: 0; padding: 0 var(--s3); border: 0; border-radius: 0; background: none; }
+#zl .src span { overflow: hidden; text-overflow: ellipsis; }
+#zl .src .where { flex: none; max-width: 40%; color: var(--accent-fg); }
+#zform { display: grid; grid-template-columns: auto 1fr; gap: var(--s1) var(--s2); align-items: center; max-height: 55vh; overflow: auto; padding: var(--s2) var(--s3); border-top: 1px solid var(--border); font-size: 12px; }
+#zform textarea { min-width: 0; padding: var(--s1) var(--s2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: inherit; font: inherit; resize: vertical; }
+#zform .row { grid-column: 1 / -1; padding: var(--s1) 0 0; }
 #hlpanel { flex: none; display: flex; flex-direction: column; max-height: 45%; border-bottom: 1px solid var(--border); background: var(--surface); }
 #hlpanel .row { display: flex; flex: none; gap: var(--s2); align-items: center; padding: var(--s2) var(--s3); }
 #hllist { min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
@@ -464,3 +479,9 @@ input.addtag:focus { border-style: solid; }
 #editor .cm-cf-end .cm-cf-label, #editor .cm-cf-base .cm-cf-label { color: var(--muted); font-weight: 400; }
 #editor .cm-cf-mine .cm-cf-diff { background: color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 2px; }
 #editor .cm-cf-theirs .cm-cf-diff { background: color-mix(in srgb, var(--ok) 38%, transparent); border-radius: 2px; }
+
+/* ---- an agent's edits, marked in the PDF ----
+   The tint lets the pointer through, so the text under it can still be selected and double-clicked */
+#pdf .marks .tint { pointer-events: none; }
+#agentmarks { display: inline-flex; align-items: center; }
+#agentnext { color: var(--ok); }

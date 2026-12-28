@@ -30,6 +30,8 @@ let headSha = ""; // the checked-out commit, as of entering Compare
 /** The comparison on screen: the changes in reading order, each with its card in the list; `cur`
  * is the change being read (-1: none yet), `built` says which PDFs (old, new) are shown. */
 type Shown = { run: number; path: string; a: string; oldName: string; b: string; changes: Change[]; cards: HTMLElement[]; cur: number; built: [boolean, boolean] };
+/** What drawing the marks needs of it. */
+type Marked = Pick<Shown, "path" | "changes" | "cards" | "cur">;
 export let shown: Shown | null = null;
 export const setShown = (v: typeof shown) => (shown = v);
 
@@ -65,12 +67,13 @@ export async function enterCompare(a?: string, b?: string) {
     const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     // one timeline: git commits and Overleaf versions interleaved, newest first, so days that
     // only exist in Overleaf's history (edited on the site, pulled later) sit where they belong
+    const olEntry = (v: OlVersion) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` });
     const timeline = [
       ...commits.map((c) => {
         const s = c.summary.length > 60 ? `${c.summary.slice(0, 60)}…` : c.summary; // keeps the menu a sane width
         return { time: c.time, label: `${when(c.time)} · ${c.author} · ${s} (${c.sha.slice(0, 7)})`, value: c.sha };
       }),
-      ...versions.map((v) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` })),
+      ...versions.map(olEntry),
     ].sort((x, y) => y.time - x.time);
     const menus = (timeline: { time: number; label: string; value: string }[]) => {
       const opts = () => timeline.map((t) => Object.assign(new Option(t.label, t.value), { title: String(t.time) })); // the time, for "Restore this version"
@@ -98,7 +101,7 @@ export async function enterCompare(a?: string, b?: string) {
         if (!vs.length || entry !== enterRun || p !== project) return; // another Compare or project came meanwhile
         olVersions = new Map(vs.map((v) => [`ol:${v.v}`, v]));
         const [x, y] = [va.value, vb.value]; // what is picked stays picked
-        const extra = vs.map((v) => ({ time: v.time, label: `${when(v.time)} · ${v.authors.join(", ") || "?"} · Overleaf v${v.v}`, value: `ol:${v.v}` }));
+        const extra = vs.map(olEntry);
         menus([...timeline, ...extra].sort((m, n) => n.time - m.time));
         pick(va, x);
         pick(vb, y);
@@ -311,7 +314,7 @@ function listChanges(s: Shown, others: FileDiff[], reflowed: number, who: string
 }
 
 /** Lights change `n`'s marks in a PDF column and, with `scroll`, shows the first of them. */
-function reveal(col: HTMLElement, n: number, scroll = true) {
+export function reveal(col: HTMLElement, n: number, scroll = true) {
   const marks = col.querySelectorAll<HTMLElement>(`[data-c="${n}"]`);
   marks.forEach((m) => {
     m.classList.remove("flash");
@@ -384,7 +387,7 @@ $("oldbtn").onclick = () => {
  * changed stretch at once, and, when a page comes on screen and its text is read, a tint on the
  * changed words and a caret where the other version has words this one lacks. `owner` says which
  * changes a looked-up line belongs to. */
-function marker(s: Shown, side: 0 | 1, spans: Span[], owner: Map<string, number[]>): Deco {
+function marker(s: Marked, side: 0 | 1, spans: Span[], owner: Map<string, number[]>): Deco {
   const pages = new Map<number, Map<number, Span[]>>(); // page → change → where it is printed
   const real = new Set<number>(); // changes with a line that prints something
   const first = new Map<number, Span>();
@@ -450,6 +453,32 @@ function marker(s: Shown, side: 0 | 1, spans: Span[], owner: Map<string, number[
     };
   };
 }
+/** Finds the changes in `pdf`, a build of the old (`side` 0) or the new version, for `renderPdf` to mark. */
+export async function marksIn(s: Marked, side: 0 | 1, pdf: string): Promise<Deco> {
+  const { spans, owner } = await placesIn(s, side, pdf);
+  return marker(s, side, spans, owner);
+}
+/** Where the changes are printed in `pdf`, and which changes each place belongs to. */
+export async function placesIn(s: Pick<Marked, "path" | "changes">, side: 0 | 1, pdf: string) {
+  // the lines to find: those the change has in this version, or the line next to it when it
+  // has none here; and which changes each line is looked up for
+  const want: [string, number[]][] = [];
+  const owner = new Map<string, number[]>();
+  s.changes.forEach((c, n) => {
+    const file = side ? c.newFile : c.oldFile;
+    if (!file) return;
+    let f = want.findIndex((w) => w[0] === file);
+    if (f < 0) f = want.push([file, []]) - 1;
+    const lines = side ? c.add : c.del;
+    for (const l of lines.length ? lines : [c.at[side]]) {
+      const k = `${f}:${l}`;
+      if (!owner.has(k)) (owner.set(k, []), want[f][1].push(l));
+      owner.get(k)!.push(n);
+    }
+  });
+  return { spans: await invoke<Span[]>("synctex_spans", { path: s.path, pdf, want }), owner };
+}
+
 /** Builds one version (or takes its PDF from the cache), finds the changes in it and shows it;
  * returns how long each step took, for the status line. */
 async function showSide(s: Shown, side: 0 | 1): Promise<string> {
@@ -471,33 +500,18 @@ async function showSide(s: Shown, side: 0 | 1): Promise<string> {
   }
   note(`${b.cached ? "Cached PDF" : "Built"} · finding the changes in it…`, true);
   t = performance.now();
-  // the lines to find: those the change has in this version, or the line next to it when it
-  // has none here; and which changes each line is looked up for
-  const want: [string, number[]][] = [];
-  const owner = new Map<string, number[]>();
-  s.changes.forEach((c, n) => {
-    const file = side ? c.newFile : c.oldFile;
-    if (!file) return;
-    let f = want.findIndex((w) => w[0] === file);
-    if (f < 0) f = want.push([file, []]) - 1;
-    const lines = side ? c.add : c.del;
-    for (const l of lines.length ? lines : [c.at[side]]) {
-      const k = `${f}:${l}`;
-      if (!owner.has(k)) (owner.set(k, []), want[f][1].push(l));
-      owner.get(k)!.push(n);
-    }
-  });
-  let spans: Span[] = [];
+  let deco: Deco;
   let found = "";
   try {
-    spans = await invoke<Span[]>("synctex_spans", { path: s.path, pdf: b.pdf, want });
+    deco = await marksIn(s, side, b.pdf);
     found = `marks ${secs(t)}`;
   } catch (e) {
+    deco = marker(s, side, [], new Map());
     found = `no marks (${e})`; // the PDF is still worth showing
   }
   if (s.run !== cmpRun) return "";
   t = performance.now();
-  await renderPdf(() => s.run === cmpRun, col, b.pdf, marker(s, side, spans, owner));
+  await renderPdf(() => s.run === cmpRun, col, b.pdf, deco);
   if (s.run !== cmpRun) return "";
   s.built[side] = true;
   if (s.cur < 0) select(0);

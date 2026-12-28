@@ -14,10 +14,11 @@ import type { Build, Highlight, Note, Project, TexError } from "./types";
 import { $, dark, el, fail, oops, say, status } from "./util";
 import { home, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
-import { closeFinds, renderPdf } from "./pdf";
-import { drawNotes, findInPdf, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, setPreviewMain, setPreviewPdf } from "./preview";
+import { closeFinds, pdfDocs, renderPdf } from "./pdf";
+import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, setPreviewMain, setPreviewPdf } from "./preview";
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
+import { agentMarks, lastEdited } from "./edits";
 import { vim, Vim } from "@replit/codemirror-vim";
 
 // ---- editor + compile ----
@@ -359,7 +360,11 @@ export async function openFile(rel: string, line?: number, col?: number, len?: n
   if (reveal) editSplit.reveal($("editpane")); // a folded editor opens for the file the reader asked for
   if (rel !== file) {
     await save();
-    show(rel, await invoke<string>("read_file", { path: project!.path, rel }));
+    // the backend reads UTF-8 only; this one failure gets its own words, any other keeps its own
+    const text = await invoke<string>("read_file", { path: project!.path, rel }).catch((e) => {
+      throw String(e).includes("valid UTF-8") ? `${rel} is not saved as UTF-8, so it can't be edited here: convert it to UTF-8` : e;
+    });
+    show(rel, text);
   }
   showDiagnostics();
   jump(line, col, len);
@@ -380,6 +385,7 @@ export async function openProject(p: Project) {
   pdfRun++;
   $("pdf").replaceChildren();
   $("pdf").dataset.empty = NO_PDF;
+  $("agentmarks").hidden = true;
   setPreviewPdf(null);
   setPreviewMain(null);
   setNotesBroken(false);
@@ -388,15 +394,18 @@ export async function openProject(p: Project) {
     say(String(e), true);
     return [];
   });
+  // Windows versions up to 0.1.5 stored `sub\main.tex`; a name the project really has is left alone
+  const slashed = (f: string) => (files.includes(f) ? f : f.replace(/\\/g, "/"));
+  for (const n of saved) if (n.main) n.main = slashed(n.main);
   const isHighlight = (n: Note | Highlight) => "kind" in n && n.kind === "highlight"; // an older notes.json has none
   setHighlights(saved.filter(isHighlight) as Highlight[]);
   setNotes(saved.filter((n) => !isHighlight(n)) as Note[]);
   closeFinds();
   renderMenu();
-  $("psearch").hidden = true;
+  $("psearch").hidden = $("zpanel").hidden = true;
   $("psl").replaceChildren();
   psRun++;
-  $("commitform").hidden = $("gtokform").hidden = true; // neither a message nor a token asked for in the last project
+  $("commitform").hidden = $("gtokform").hidden = $("ztokform").hidden = true; // neither a message nor a token asked for in the last project
   $("gitgroup").hidden = false;
   setGit(null);
   refreshGit(true);
@@ -412,14 +421,21 @@ export async function openProject(p: Project) {
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
   buildTree(files);
   engineSel.value = localStorage.getItem(engineKey()) ?? "pdflatex";
-  const m = localStorage.getItem(mainKey());
-  const root = m && files.includes(m) ? m : (main ?? files.find((f) => f.endsWith(".tex")) ?? files[0]);
+  const m = slashed(localStorage.getItem(mainKey()) ?? "");
+  const root = files.includes(m) ? m : (main ?? files.find((f) => f.endsWith(".tex")) ?? files[0]);
   setMain(root);
   status("");
   $("app").hidden = true;
   $("work").hidden = false;
-  await openFile(root, undefined, undefined, undefined, false); // opening a project keeps the folded panes folded
-  compile().catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise
+  let why = "";
+  // opening a project keeps the folded panes folded
+  await openFile(root, undefined, undefined, undefined, false).catch((e) => {
+    // the editor holds no file now and must not keep, or save, the last project's text
+    why = String(e);
+    show("", "");
+    view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(true)) });
+  });
+  compile(false, why).catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise; the build's line comes after the reason
 }
 
 /** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle. */
@@ -429,6 +445,29 @@ export function buildWork(args: { path: string; main: string | null; engine: str
   const b = workBuilt.then(() => invoke<Build>("compile", args));
   workBuilt = b.catch(() => {});
   return b;
+}
+
+/** Shows the agent's edits without waiting for the whole document: TeX stops after the last page that has one, and the
+ * pages after it stay as they were, until `compile` builds them all. False where that does not pay or work. */
+export async function compileEdited(p: Project) {
+  const main = localStorage.getItem(mainKey())!;
+  const pages = pdfDocs.get($("pdf"))?.recs.length ?? 0;
+  if (!previewPdf || previewMain !== main) return false;
+  const last = (await lastEdited(p, previewPdf)) + 1; // one more: the edit may have pushed its text over a page's end
+  if (last === 1 || last > pages * 0.7) return false;
+  const t = performance.now();
+  const b = workBuilt.then(() => invoke<string | null>("compile_pages", { path: p.path, main, engine: engineSel.value, pages: last })); // in turn with the builds: it reads their files
+  workBuilt = b.catch(() => {});
+  const pdf = await b;
+  if (!pdf || !isOpen(p)) return !isOpen(p);
+  const r = ++pdfRun;
+  const marks = await agentMarks(p, pdf);
+  await renderPdf(() => r === pdfRun, $("pdf"), pdf, marks.deco, last);
+  if (r !== pdfRun) return true;
+  marks.shown();
+  drawNotes();
+  status(`The agent is working · pages 1 to ${last} are new (${((performance.now() - t) / 1000).toFixed(1)}s), the rest follow when it is done`);
+  return true;
 }
 
 /** `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
@@ -455,8 +494,10 @@ export async function compile(full = false, after = "") {
     // WebKit won't draw a PDF inside a frame, so the preview uses pdf.js like Compare
     const r = ++pdfRun;
     if (b.pdf) {
-      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf);
+      const marks = await agentMarks(p, b.pdf);
+      await renderPdf(() => r === pdfRun, $("pdf"), b.pdf, marks.deco);
       if (r === pdfRun) {
+        marks.shown();
         setPreviewPdf(b.pdf);
         setPreviewMain(main);
         drawNotes();
@@ -469,7 +510,7 @@ export async function compile(full = false, after = "") {
     say(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
   } catch (e) {
     const err = String(e);
-    say(err.startsWith("cannot run") ? `${err} — is TeX (MacTeX) installed?` : err, true);
+    say(err.startsWith("cannot run") ? `${err} — is TeX installed (MacTeX, TeX Live or MiKTeX)?` : err, true);
   } finally {
     btns.forEach((x) => (x.disabled = false));
   }
@@ -495,6 +536,7 @@ $("back").onclick = async () => {
     if (!leave) return fail(`Could not save ${file}: ${err}`);
     dirty = false;
   }
+  await flushNotes(); // the note being typed, before the lists in memory are another project's
   showCompare(false);
   setCmpRun(cmpRun + 1); // a build still running has nowhere to show its result
   $("work").hidden = true;

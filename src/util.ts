@@ -1,4 +1,13 @@
 // Small helpers every screen uses: DOM lookups, the two status lines, the system theme.
+import { keys } from "./keys";
+
+// index.html names the Mac's keys. Here, before any other module reads those texts.
+for (const e of document.querySelectorAll<HTMLElement>("kbd, [title], [data-empty]")) {
+  if (e.tagName === "KBD") e.textContent = keys(e.textContent!);
+  if (e.title) e.title = keys(e.title);
+  if (e.dataset.empty) e.dataset.empty = keys(e.dataset.empty);
+}
+
 export const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", textContent = "") => Object.assign(document.createElement(tag), { className, textContent });
 export const dark = matchMedia("(prefers-color-scheme: dark)");

@@ -4,6 +4,7 @@ import { lines, locate, safeColor, words } from "./find";
 import { bareWord, chooseSource, dropNotes, pickInLine, printedParts, rankSources, sourceText } from "./source";
 import type { Box } from "./compare";
 import type { Highlight, Note, Project, Rect } from "./types";
+import { keys } from "./keys";
 import { $, el, fail, status } from "./util";
 import { addComment, file, flash, jump, openFile, pdfRun, project, texFiles, view } from "./editor";
 import { at, glyph, pageTexts, pdfDocs, refitPdfs } from "./pdf";
@@ -29,10 +30,28 @@ export const setNotesBroken = (v: typeof notesBroken) => (notesBroken = v);
 async function saveNotes(p = project) {
   if (!p || p !== project) return;
   if (notesBroken) throw new Error("notes.json could not be read, so new notes are not saved");
-  await invoke("save_notes", { path: p.path, notes: [...notes, ...highlights] });
+  await invoke("save_notes", { path: p.path, notes: [...notes.filter((n) => n.text.trim()), ...highlights] }); // an empty pin is not kept
+}
+
+// What is typed in a popover goes into its note at once and to the file a moment after the last key; `flushNotes` does it now.
+let editing: { id: string; ta: HTMLTextAreaElement } | null = null; // the open popover, to open it again when the pages are drawn anew
+let pending: { timer: number; p: Project } | null = null;
+function saveSoon() {
+  if (pending) clearTimeout(pending.timer);
+  pending = { p: project!, timer: window.setTimeout(flushNotes, 400) };
+}
+/** Writes a save that is waiting (the project must still be the open one: call it before leaving). */
+export async function flushNotes() {
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  const { p } = pending;
+  pending = null;
+  await saveNotes(p).catch(fail);
 }
 
 export function drawNotes() {
+  const ed = editing;
+  const [focused, top] = [document.activeElement as HTMLElement | null, $("pdf").scrollTop];
   document.querySelector(".notepop")?.remove();
   drawHighlights();
   for (const page of $("pdf").querySelectorAll<HTMLElement>(".page")) {
@@ -49,6 +68,15 @@ export function drawNotes() {
       page.append(b);
     }
   }
+  // a build draws the pages anew and the popover with them: the one being typed in opens again, with its text and cursor
+  const [h, n] = [highlights.find((x) => x.id === ed?.id), notes.find((x) => x.id === ed?.id)];
+  const page = (h ?? n) && $("pdf").querySelector<HTMLElement>(`.page[data-page="${(h ?? n)!.page}"]`);
+  if (!ed) return;
+  if (!page) return void (editing = null);
+  h ? openHighlight(h, page) : openNote(n!, page);
+  document.querySelector<HTMLTextAreaElement>(".notepop textarea:not([hidden])")?.setSelectionRange(ed.ta.selectionStart, ed.ta.selectionEnd);
+  $("pdf").scrollTop = top; // opening it scrolled to it
+  if (focused?.isConnected && focused !== document.body) focused.focus({ preventScroll: true }); // the user is typing elsewhere, in the source: the keys stay there
 }
 
 /** Popover editor for one note, inside its page. Empty text on Done deletes the note. */
@@ -62,12 +90,15 @@ function openNote(n: Note, page: HTMLElement) {
     <div class="row"><button class="src quiet"></button><span class="sp"></span><button class="send quiet" title="Put this note in the source as a comment above that line, for your co-authors: they get it when you push. The note itself goes.">To source</button><button class="del quiet">Delete</button><button class="ok primary">Done</button></div>`;
   const ta = pop.querySelector("textarea")!;
   ta.value = n.text;
+  editing = { id: n.id, ta };
+  ta.oninput = () => ((n.text = ta.value), saveSoon());
   const src = pop.querySelector<HTMLButtonElement>(".src")!;
   src.hidden = !n.file;
   src.textContent = n.file ? `${n.file}:${n.line}` : "";
   src.title = "Show this place in the source";
   src.onclick = () => openFile(n.file!, n.line).catch(fail);
   const close = async (keep: boolean) => {
+    editing = null;
     n.text = ta.value.trim();
     if (!keep || !n.text) notes = notes.filter((x) => x !== n);
     drawNotes();
@@ -308,10 +339,13 @@ function openHighlight(h: Highlight, page: HTMLElement) {
   const ta = pop.querySelector("textarea")!;
   const add = pop.querySelector<HTMLButtonElement>(".add")!;
   ta.value = h.note ?? "";
+  editing = { id: h.id, ta };
+  ta.oninput = () => ((h.note = ta.value || undefined), saveSoon());
   ta.hidden = add.hidden = !!h.note;
   ta.hidden = !h.note;
   add.onclick = () => ((ta.hidden = false), (add.hidden = true), ta.focus());
   const close = async (remove: boolean) => {
+    editing = null;
     if (remove) highlights = highlights.filter((x) => x !== h);
     else h.note = ta.value.trim() || undefined;
     pop.remove();
@@ -365,7 +399,7 @@ export function renderMenu() {
           li.onclick = () => goTo(x);
           return li;
         })
-      : [el("li", "none", all.length ? "Nothing of this kind." : "Nothing yet. Select text in the PDF, then choose Highlight (⇧⌘H) or Note.")]),
+      : [el("li", "none", all.length ? "Nothing of this kind." : keys("Nothing yet. Select text in the PDF, then choose Highlight (⇧⌘H) or Note."))]),
   );
 }
 
@@ -564,6 +598,6 @@ export async function reanchor(p: Project, run: number, pdf: string) {
   const live = () => p === project && run === pdfRun;
   await reanchorNotes(pdf, live).catch(() => {}); // keep notes where they were if SyncTeX fails
   await reanchorHighlights(live).catch(() => {});
-  if (live() && !document.querySelector(".notepop")) drawNotes(); // a note being typed would be closed unsaved
+  if (live()) drawNotes(); // a note being typed opens again with its text
 }
 

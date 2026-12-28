@@ -5,7 +5,7 @@
 # No code signing, on purpose:
 #  - macOS: the app is only ad-hoc signed (signingIdentity "-") and not notarized; without even that,
 #    Apple silicon calls a downloaded app "damaged". Gatekeeper still refuses the first open:
-#    System Settings -> Privacy & Security -> Open Anyway, or `xattr -dr com.apple.quarantine /Applications/overtree.app`.
+#    System Settings -> Privacy & Security -> Open Anyway, or `xattr -dr com.apple.quarantine /Applications/OverTree.app`.
 #  - Windows: SmartScreen warns about an unknown publisher ("More info" -> "Run anyway").
 name: build
 
@@ -19,7 +19,7 @@ on:
     paths-ignore: *no-app
 
 permissions:
-  contents: write # the draft release on a tag
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -87,20 +87,20 @@ jobs:
 
           | System | File |
           |---|---|
-          | macOS, Apple silicon (M-series) | `overtree_@V@_aarch64.dmg` |
-          | macOS, Intel | `overtree_@V@_x64.dmg` |
-          | Windows 10 or later | `overtree_@V@_x64-setup.exe` (for your user, no admin), or `overtree_@V@_x64_en-US.msi` |
+          | macOS, Apple silicon (M-series) | `OverTree_@V@_aarch64.dmg` |
+          | macOS, Intel | `OverTree_@V@_x64.dmg` |
+          | Windows 10 or later | `OverTree_@V@_x64-setup.exe` (for your user, no admin), or `OverTree_@V@_x64_en-US.msi` |
           | Debian, Ubuntu | `overtree_@V@_amd64.deb` |
           | Fedora, openSUSE | `overtree-@V@-1.x86_64.rpm` |
           | Any Linux (Arch too) | `overtree_@V@_amd64.AppImage` |
 
-          overtree needs git and a TeX distribution with `latexmk` (MacTeX, TeX Live or MiKTeX). See [Requirements](https://github.com/EdemBey/overtree#requirements).
+          OverTree needs git and a TeX distribution with `latexmk` (MacTeX, TeX Live or MiKTeX). See [Requirements](https://github.com/EdemBey/overtree#requirements).
 
           ## Opening it the first time
 
           Not notarized or signed with a paid certificate.
 
-          - **macOS:** open the app once, then System Settings → Privacy & Security → *Open Anyway*. Or run `xattr -dr com.apple.quarantine /Applications/overtree.app`. The terminal install needs neither.
+          - **macOS:** open the app once, then System Settings → Privacy & Security → *Open Anyway*. Or run `xattr -dr com.apple.quarantine /Applications/OverTree.app`. The terminal install needs neither.
           - **Windows:** SmartScreen → *More info* → *Run anyway*.
           - **Linux AppImage:** it needs FUSE 2 (Arch: `sudo pacman -S fuse2`), or start it with `APPIMAGE_EXTRACT_AND_RUN=1`.
           TEXT
@@ -115,6 +115,8 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # the draft release on a tag; the actions that see it are pinned to a commit
     steps:
       - uses: actions/checkout@v7
         with:
@@ -131,11 +133,11 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.rust-target }}
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.name }}
@@ -143,13 +145,13 @@ jobs:
 
       - run: npm ci
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           # an empty tagName means: build only, no release
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: overtree ${{ github.ref_name }}
+          releaseName: OverTree ${{ github.ref_name }}
           releaseBody: ${{ needs.plan.outputs.notes }}
           releaseDraft: true
           args: ${{ matrix.args }}
@@ -178,8 +180,6 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.smoke) }}
     name: smoke ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -192,12 +192,12 @@ jobs:
           set -x
           dmg=$(find dist -name '*.dmg' | head -1)
           hdiutil attach -nobrowse -mountpoint /tmp/ot "$dmg"
-          cp -R /tmp/ot/overtree.app /Applications/
+          cp -R /tmp/ot/OverTree.app /Applications/
           hdiutil detach /tmp/ot
           # an app whose bundle carries no signature is "damaged" on Apple silicon
-          codesign --verify --deep --strict --verbose=2 /Applications/overtree.app
-          codesign -dv /Applications/overtree.app 2>&1 | grep -E 'Signature|Identifier|Format'
-          open /Applications/overtree.app
+          codesign --verify --deep --strict --verbose=2 /Applications/OverTree.app
+          codesign -dv /Applications/OverTree.app 2>&1 | grep -E 'Signature|Identifier|Format'
+          open /Applications/OverTree.app
           sleep 20
           pgrep -x overtree
           screencapture -x shot.png || true # may hold only the wallpaper (screen-recording permission)
@@ -223,7 +223,7 @@ jobs:
             sleep 20
             import -window root "$1" # first, so a failed check still leaves its picture
             pgrep -x overtree
-            xdotool search --onlyvisible --name '^overtree$' | head -1 | xargs xwininfo -id | grep -E 'Width|Height|Map State'
+            xdotool search --onlyvisible --name '^OverTree$' | head -1 | xargs xwininfo -id | grep -E 'Width|Height|Map State'
             pkill -x overtree; sleep 2
           }
           overtree & check shot.png
@@ -250,7 +250,7 @@ jobs:
           GDK_BACKEND=wayland overtree & sleep 20
           grim shot-wayland.png || true # the picture is a bonus; the check is the window below
           pgrep -x overtree
-          swaymsg -t get_tree | jq -e '[.. | objects | select(.name? == "overtree" and .shell? == "xdg_shell" and .visible? == true)] | length > 0'
+          swaymsg -t get_tree | jq -e '[.. | objects | select(.name? == "OverTree" and .shell? == "xdg_shell" and .visible? == true)] | length > 0'
           SH
           env -u DISPLAY dbus-run-session -- sh wayland.sh
 
@@ -272,7 +272,7 @@ jobs:
             APPIMAGE_EXTRACT_AND_RUN=1 /w/overtree.AppImage & sleep 25
             import -window root /w/shot-arch.png
             pgrep -x overtree
-            xdotool search --onlyvisible --name "^overtree$" | head -1 | xargs xwininfo -id | grep -E "Width|Height|Map State: IsViewable"
+            xdotool search --onlyvisible --name "^OverTree$" | head -1 | xargs xwininfo -id | grep -E "Width|Height|Map State: IsViewable"
           '
           SH
           docker run --rm -v "$PWD:/w" archlinux:latest sh /w/arch.sh
@@ -296,7 +296,7 @@ jobs:
             overtree & sleep 25
             import -window root /w/shot-fedora.png
             pgrep -x overtree
-            xdotool search --onlyvisible --name "^overtree$" | head -1 | xargs xwininfo -id | grep -E "Width|Height|Map State: IsViewable"
+            xdotool search --onlyvisible --name "^OverTree$" | head -1 | xargs xwininfo -id | grep -E "Width|Height|Map State: IsViewable"
           '
           SH
           docker run --rm -v "$PWD:/w" fedora:latest sh /w/fedora.sh

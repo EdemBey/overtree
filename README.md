@@ -2,7 +2,7 @@
   <img src="src-tauri/icons/icon.png" width="112" alt="">
 </p>
 
-<h1 align="center">overtree</h1>
+<h1 align="center">OverTree</h1>
 
 <p align="center">
   <b>Your Overleaf projects, on your desktop.</b><br>
@@ -28,7 +28,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/editor.png">
-  <img alt="overtree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note" src="site/shots/light/editor.png">
+  <img alt="OverTree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note" src="site/shots/light/editor.png">
 </picture>
 
 A desktop app (macOS, Linux, Windows) for working on Overleaf (and any git-hosted) LaTeX projects locally: edit, build and read the PDF side by side, compare versions, and sync with co-authors — without opening Overleaf.
@@ -41,6 +41,7 @@ Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`)
 - **Edits and builds them locally,** with the PDF beside the source; each one points to the other.
 - **Compares any two versions** word by word, and restores a whole version or a single file.
 - **Syncs with co-authors in one button.** Edits to different words of one paragraph merge by themselves.
+- **Keeps the `.bib` up to date from Zotero,** and finds, cites, adds and edits sources without leaving the editor.
 - **Highlights and notes on the PDF,** and search across the project and in the PDF.
 - **Runs TeX in a sandbox** on macOS.
 
@@ -87,6 +88,16 @@ Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵, Ct
 Select text in the PDF to highlight it or leave a note; the Highlights menu lists them all.
 
 ![The Highlights menu open over the PDF, listing highlights with their notes, and a note of its own](docs/screenshots/highlights.png)
+
+### Zotero
+
+Link a project to a Zotero collection with the *Zotero* button in the status bar; *Update* there brings its papers into the project's `.bib`, and the next Sync publishes them. It works with any git project and needs no Zotero link on Overleaf.
+
+- **Every co-author links their own Zotero.** Entries that are not from your collection are never changed or removed. A paper that is already in the `.bib` (same DOI, or same title, year and first author) keeps its key, so no `\cite` breaks, and its text, until its details change in your Zotero.
+- ***Sources*** above the editor searches the collection and the rest of its library. A click cites a source at the cursor; *Edit* changes it in Zotero. Paste a DOI or an arXiv link to add a paper with its details from doi.org.
+- **For coding agents,** `.overtree/sources.json` lists each key with its title, authors, DOI, abstract and the path of its PDF, when Zotero's default data folder on this computer has it. It is not committed, so point your agent to it.
+
+Good to know: subcollections are not included; a paper removed from Zotero stays in the `.bib`. If Overleaf itself made the `.bib` from Zotero, expect that link to be lost when OverTree publishes the file: from then on, update it here.
 
 ### Compare
 
@@ -139,7 +150,7 @@ Installers (.dmg, .deb, .rpm, .AppImage, .msi, .exe) are built by GitHub Actions
 
 Caveats:
 
-- **The builds are unsigned.** On macOS, Gatekeeper refuses the app the first time: open it once, then System Settings → Privacy & Security → Open Anyway. Or run `xattr -dr com.apple.quarantine /Applications/overtree.app` after copying it to Applications. If macOS says the app "is damaged" (v0.1.0 on Apple silicon), the `xattr` command fixes that too. On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
+- **The builds are unsigned.** On macOS, Gatekeeper refuses the app the first time: open it once, then System Settings → Privacy & Security → Open Anyway. Or run `xattr -dr com.apple.quarantine /Applications/OverTree.app` after copying it to Applications. If macOS says the app "is damaged" (v0.1.0 on Apple silicon), the `xattr` command fixes that too. On Windows, SmartScreen warns about an unknown publisher: More info, Run anyway.
 - **The TeX sandbox is macOS-only.** It is built on `sandbox-exec`. On Linux and Windows, TeX runs with your user's rights (the 10-minute limit still applies), so only build projects you trust there. The Linux and Windows builds are new: they build in CI, but have not been used much yet.
 
 ## Requirements
@@ -147,7 +158,7 @@ Caveats:
 On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` on the PATH (the app uses the PATH it is started with).
 
 - **macOS:** [MacTeX](https://www.tug.org/mactex/), or a TeX Live installed outside your home folder.
-- **Linux:** TeX Live from your distribution, with latexmk, plus `unzip` and `curl` (for Overleaf history and the update check) and webkit2gtk 4.1 (the .deb depends on it; the AppImage carries its own).
+- **Linux:** TeX Live from your distribution, with latexmk, plus `unzip` and `curl` (for Overleaf history, Zotero and the update check) and webkit2gtk 4.1 (the .deb depends on it; the AppImage carries its own).
   - Debian/Ubuntu: `sudo apt install latexmk texlive-latex-extra texlive-xetex texlive-luatex` (or `texlive-full`); webkit2gtk is `libwebkit2gtk-4.1-0`.
   - Fedora: `sudo dnf install texlive-latexmk texlive-scheme-medium`; webkit2gtk is `webkit2gtk4.1`.
   - NixOS: `nix run github:EdemBey/overtree`. It brings everything but TeX; add `texliveMedium` (or `texliveFull`) to your packages.
@@ -156,7 +167,7 @@ On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` 
 
 ## Signing in
 
-overtree asks for two kinds of sign-in, each only when it is first needed.
+OverTree asks for up to three kinds of sign-in, each only when it is first needed.
 
 **A git token,** to clone, fetch and sync. When a server wants one, a form appears over the project list, or in the editor's toolbar when you sync: *Token for git.overleaf.com* (or the host of your git URL). *Get a token* beside it opens the page where that server makes one. Paste the token and press *Save & retry*. It is kept per host on this computer (see [Where things are kept](#where-things-are-kept)), and asked again only if the server rejects it.
 
@@ -168,7 +179,9 @@ Where to get one:
 
 **Your Overleaf account** (optional), for the parts the git bridge doesn't carry: who wrote each change, and Overleaf's history versions in Compare. Press *Connect Overleaf* above the project list. Overleaf's own sign-in page opens in a window of the app; sign in as you do in the browser (password, Google, or your institution). The window closes by itself once your project list loads, and the button reads *✓ Overleaf connected*. Only Overleaf's cookies are kept, never your password.
 
-To sign out of Overleaf or forget a saved git token, use the ⋯ menu on the home screen. A forgotten token stays valid on the server until you revoke it there.
+**A Zotero API key** (optional), to link a project to Zotero. *Get a key* opens [the page where Zotero makes one](https://www.zotero.org/settings/keys/new): allow library access, and write access to add and edit sources from OverTree; for a group's library, the same for the group. *Disconnect Zotero* in the *Zotero* menu forgets the key; it stays valid until you delete it on zotero.org.
+
+To sign out of Overleaf, to disconnect Zotero, or to replace or forget a saved git token, open *Settings* (⌘, or the ⋯ menu on the home screen). A forgotten token stays valid on the server until you revoke it there.
 
 ## Develop
 
@@ -196,14 +209,15 @@ The ⋯ menu on the home screen has *Check for updates*; the app also checks onc
 | What | Where |
 |---|---|
 | Project list, groups, tags | `config.toml` in the config folder |
-| Git tokens, Overleaf session | `tokens.toml` next to it (readable only by you on macOS and Linux) |
+| Git tokens, Overleaf session, Zotero key | `tokens.toml` next to it (readable only by you on macOS and Linux) |
 | TeX's font and Lua caches (macOS, inside the sandbox) | `tex` in the cache folder |
 | Build output, SyncTeX data | `<project>/.cache/` |
 | PDFs of committed versions | `<project>/builds/` (the 20 most recent) |
 | Notes and highlights | `<project>/.overtree/notes.json` |
+| The linked Zotero collection and its sources | `<project>/.overtree/sources.json` |
 
 `.cache/`, `builds/` and `.overtree/` are kept out of git through `.git/info/exclude`; the project's own `.gitignore` is never changed.
 
 ## Support
 
-overtree is free and open source. If it saves you time, you can [buy me a coffee](https://revolut.me/banan). It takes a card or Apple Pay, with no sign-up.
+OverTree is free and open source. If it saves you time, you can [buy me a coffee](https://revolut.me/banan). It takes a card or Apple Pay, with no sign-up.

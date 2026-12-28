@@ -1,0 +1,48 @@
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+#log { flex: 1; min-height: 0; overflow: auto; padding: var(--s3); }
+#log:empty::before { content: attr(data-empty); color: var(--muted); }
+#log > * { margin-bottom: var(--s2); white-space: pre-wrap; overflow-wrap: anywhere; }
+#log .you { padding: var(--s2) var(--s3); border-radius: var(--radius-lg); background: var(--accent-soft); }
+#log .note { color: var(--muted); }
+#log .think { color: var(--muted); font-size: 12px; }
+#log .think summary { width: fit-content; cursor: pointer; }
+#log .think div { margin-top: var(--s1); padding-left: var(--s2); border-left: 2px solid var(--border); }
+#log .raw { margin-top: var(--s1); color: var(--muted); font-size: 12px; }
+#work { margin: 0 0 var(--s2); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+#log .tool { color: var(--muted); font: 12px/1.5 var(--mono); }
+#log .error { color: var(--danger); }
+#ask { position: relative; flex: none; padding: var(--s2) var(--s3) var(--s3); }
+/* one box: the message, and under it a quiet line of what is set */
+#box { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+#box:focus-within { border-color: var(--accent); }
+#msg { display: block; box-sizing: border-box; width: 100%; min-height: 52px; max-height: 40vh; padding: var(--s2) var(--s3); border: 0; background: none; outline: 0; font: inherit; resize: none; field-sizing: content; }
+#bar { display: flex; gap: 2px; align-items: center; padding: 0 6px 6px; }
+#bar > * { flex: none; height: 26px; padding: 0 6px; border-color: transparent; background: none; color: var(--muted); font-size: 12px; }
+/* the same small arrow on both, whatever the system draws on a select */
+#bar #mode, #bar #choice { -webkit-appearance: none; appearance: none; padding-right: 18px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23888' stroke-width='1.3'/%3E%3C/svg%3E") no-repeat right 6px center; }
+#bar > :hover { background-color: var(--tint); color: var(--fg); }
+#bar > :focus-visible { outline: 2px solid var(--accent); }
+#bar #choice { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bar #choice[aria-expanded="true"] { background-color: var(--tint); color: var(--fg); }
+#bar #new { width: 26px; margin-left: auto; padding: 0; font-size: 16px; }
+#bar #send, #bar #stop { width: 26px; padding: 0; border-radius: 50%; }
+#bar #new[hidden] ~ * { margin-left: auto; }
+#bar #send { background: var(--accent); color: #fff; font-size: 14px; }
+#bar #send:disabled { opacity: 0.4; }
+#bar #stop { background: var(--tint); color: var(--fg); font-size: 10px; }
+#options { position: absolute; right: var(--s3); bottom: calc(100% - var(--s2) + 4px); left: var(--s3); display: grid; gap: var(--s2); max-height: calc(100vh - 130px); padding: var(--s3); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 6px 24px #0000002e; }
+#options[hidden] { display: none; }
+#options label { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--s2); align-items: center; color: var(--muted); }
+#options select:focus, #options input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+#options .check { display: flex; color: var(--fg); }
+#options .check input { height: auto; margin: 0; }
+.row { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s2) 0 var(--s3); }
+#none p, #hint { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#hint:empty { display: none; }
+#begin { margin-top: 0; }
+#picks { position: absolute; right: var(--s3); bottom: calc(100% - var(--s2) + 4px); left: var(--s3); max-height: min(280px, calc(100vh - 130px)); padding: var(--s1); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 6px 24px #0000002e; }
+.pick { padding: 4px var(--s2); border-radius: var(--radius); color: var(--muted); font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.pick b { margin-right: var(--s2); color: var(--fg); font-weight: 600; }
+.pick[aria-selected="true"], .pick:hover { background: var(--tint); }

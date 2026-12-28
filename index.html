@@ -3,8 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <!-- no frame of this window (a plugin's) may go to an address: that would carry project text out. A plugin's own page is not an address. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>overtree</title>
+    <title>OverTree</title>
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
@@ -29,8 +31,8 @@
         <h2>Projects</h2>
         <span id="filter" hidden>Filter: <b id="ftag"></b> <button id="fclear" class="x" aria-label="Clear filter">×</button></span>
         <span class="sp"></span>
-        <button id="fetchall" class="spin" title="Check every project's server for new commits now. This also happens when overtree starts.">Fetch all</button>
-        <button id="olbtn" title="Sign in to Overleaf once so overtree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)">Connect Overleaf</button>
+        <button id="fetchall" class="spin" title="Check every project's server for new commits now. This also happens when OverTree starts.">Fetch all</button>
+        <button id="olbtn" title="Sign in to Overleaf once so OverTree can read who edited each project from Overleaf's own history (the git bridge books group edits on one person)">Connect Overleaf</button>
         <select id="sort" aria-label="Sort projects" title="Sort projects">
           <option value="recent">Last edited</option>
           <option value="name">Name</option>
@@ -39,9 +41,9 @@
         <button id="newgroup" title="Make a group to sort projects into. Drag a card onto a group's header, or use a card's Group menu.">New group</button>
         <button id="greset" hidden title="Forget where the graph's nodes stand and lay it all out again">Reset layout</button>
         <button id="graphbtn" aria-pressed="false" title="Show how projects are linked by their authors">Graph</button>
-        <button id="acctbtn" class="quiet" aria-haspopup="menu" aria-label="Updates and sign-out" title="Check for updates, sign out of Overleaf, forget saved git tokens">⋯</button>
+        <button id="acctbtn" class="quiet" aria-haspopup="menu" aria-label="Settings, plugins and updates" title="Settings (accounts, tokens, AI usage), plugins, check for updates">⋯</button>
       </div>
-      <p id="upd" role="status" hidden><span id="updtext"></span> <button id="updopen" class="primary">View release</button> <button id="updx" class="x" aria-label="Dismiss">×</button></p>
+      <p id="upd" role="status" hidden><span id="updtext"></span> <code id="updcmd" hidden></code> <button id="updcopy" hidden>Copy command</button> <button id="updopen" class="primary">View release</button> <button id="updx" class="x" aria-label="Dismiss">×</button></p>
       <p id="news" role="status"></p>
       <div id="graph" role="img" aria-label="Projects and the people they were written with" hidden></div>
       <p id="ghint" class="hint muted"></p>
@@ -64,6 +66,12 @@
           <button type="button" id="gtokhelp" class="quiet" title="Open the page where this server makes tokens">Get a token</button>
           <button type="button" id="gtokcancel" class="quiet">Cancel</button>
         </form>
+        <form id="ztokform" class="group fill edit-only" hidden>
+          <input id="ztok" type="password" placeholder="Zotero API key (with write access, to add and edit sources from here)" aria-label="Zotero API key" required />
+          <button class="primary">Connect</button>
+          <button type="button" id="ztokhelp" class="quiet" title="Open the page where Zotero makes keys. Tick “Allow library access” and “Allow write access”, and the same for your groups if you cite from them. A key that only reads can still update the .bib.">Get a key</button>
+          <button type="button" id="ztokcancel" class="quiet">Cancel</button>
+        </form>
         <form id="commitform" class="group fill edit-only" hidden>
           <input id="cmsg" placeholder="Commit message (empty: the one written for you)" aria-label="Commit message" spellcheck="true" autocomplete="off" />
           <button class="primary">Sync</button>
@@ -82,6 +90,7 @@
           <button id="runcmp" class="primary spin cmp-only" title="Compare the two versions again. An Overleaf version is fetched only when you press this.">Compare <kbd>⌘↵</kbd></button>
         </div>
         <div class="group">
+          <span id="pluginbtns" class="edit-only"></span>
           <button id="cmpbtn" title="See what changed between two versions, in the source and in the PDF">Compare</button>
         </div>
       </div>
@@ -98,6 +107,7 @@
           <h3 class="panehead">
             <span class="ptitle" id="fname">Editor</span><i class="sp"></i>
             <button id="vimmode" class="quiet" aria-pressed=false title="Toggle vim mode in editor.">Vim Mode</button>
+            <button id="sources" class="quiet" title="Find a source in Zotero and cite it, add one by DOI, or edit one">Sources</button>
             <button id="addcomment" class="quiet" title="Leave a comment for your co-authors above the cursor's line (⇧⌘C): a signed % line that git carries to them and the PDF does not print. ⌘/ comments the selected lines out.">Comment</button>
             <button id="topdf" class="quiet" title="Show where the cursor's line is printed in the PDF (⌥⌘J). The other way: double-click a word in the PDF, or ⌘-click it.">Show in PDF</button>
           </h3>
@@ -109,6 +119,15 @@
             </div>
             <ul id="psl"></ul>
           </div>
+          <div id="zpanel" hidden>
+            <div class="row">
+              <input id="zq" placeholder="Title, author, year; or a DOI or arXiv link to add" aria-label="Find or add a source" spellcheck="false" autocomplete="off" />
+              <button id="znew" class="quiet" title="Fill in a new source by hand">New</button>
+              <button id="zx" class="quiet" aria-label="Close the sources" title="Close (Esc)">×</button>
+            </div>
+            <ul id="zl"></ul>
+            <form id="zform" hidden></form>
+          </div>
           <div id="editor"></div>
           <details id="errors" open hidden>
             <summary id="errcount"></summary>
@@ -118,6 +137,7 @@
         <div class="pane" id="pdfpane">
           <h3 class="panehead">
             <span class="ptitle">PDF</span><i class="sp"></i>
+            <span id="agentmarks" hidden><button id="agentnext" class="quiet" title="What the text says differently since the agent started is marked green (rest the pointer on a bar to see what was there). Click: go to the next edit."></button><button id="agentup" class="quiet step" aria-label="Previous edit" title="Previous edit">↑</button><button id="agentdown" class="quiet step" aria-label="Next edit" title="Next edit">↓</button><button id="agentseen" class="x" aria-label="Hide the marks" title="Hide the marks. The edits stay.">×</button></span>
             <button id="hlmenu" class="quiet" aria-pressed="false" title="Your highlights and notes in this project">Highlights <b id="hlcount" hidden></b></button>
           </h3>
           <div id="hlpanel" hidden>
@@ -129,6 +149,13 @@
             <ul id="hllist"></ul>
           </div>
           <div id="pdf" class="pdfcol" role="region" aria-label="PDF preview" data-empty="No PDF yet. Press Compile (⌘↵) to build it. Then double-click a word in the PDF, or ⌘-click it, to open that place in the source. Select text to highlight it or leave a note."></div>
+        </div>
+        <div class="pane" id="pluginpane" hidden>
+          <h3 class="panehead">
+            <span class="ptitle" id="plugintitle">Plugin</span><i class="sp"></i>
+            <button id="pluginreload" class="quiet" title="Read the plugin's files again and start it afresh">Reload</button>
+          </h3>
+          <div id="pluginframes"></div>
         </div>
       </div>
 
@@ -159,6 +186,7 @@
 
       <div class="statusbar">
         <span id="status" role="status"></span>
+        <button id="zotero" class="quiet spin edit-only" aria-haspopup="menu" title="Bring the papers of a Zotero collection into this project's .bib. Your co-authors' entries stay as they are.">Zotero</button>
         <label class="edit-only" title="Syncs with Overleaf by itself when you pause typing and when co-authors push. Your unfinished text is published too, as on Overleaf."><input type="checkbox" id="autosync" /> Auto-sync</label>
         <label title="The root document that Compile and Compare build">Main file <select id="mainsel"></select></label>
         <select id="engine" aria-label="TeX engine" title="The TeX engine that Compile and Compare build with">

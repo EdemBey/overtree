@@ -1,0 +1,3 @@
+# The plugin list's checksums are of the files' bytes: every checkout (Windows included) must hold the text ones with LF line
+# ends, as GitHub serves them, or the list would be stale on one system and right on another.
+plugins/** text=auto eol=lf

@@ -1,0 +1,74 @@
+{
+  "plugins": [
+    {
+      "id": "assistant",
+      "name": "AI assistant",
+      "version": "1.0.0",
+      "api": 1,
+      "description": "Ask a coding agent on your computer (Claude Code, Codex, Antigravity or OpenCode, which works with an API key of any provider) to plan or make changes in your project. It uses the agent's own sign-in and sends what it reads to that agent's provider.",
+      "author": "OverTree",
+      "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/assistant",
+      "main": "main.js",
+      "style": "style.css",
+      "permissions": [
+        "project:read",
+        "project:write",
+        "run:claude",
+        "run:codex",
+        "run:agy",
+        "run:opencode"
+      ],
+      "env": [
+        "OPENCODE_CONFIG_CONTENT"
+      ],
+      "files": [
+        {
+          "path": "main.js",
+          "size": 53792,
+          "sha256": "11f52b0e5011fd699662aaadfb45fd7c8aa04eb6ecbf5909d53240da520989b7"
+        },
+        {
+          "path": "plugin.json",
+          "size": 650,
+          "sha256": "03f8976b1e5b54619f91a1d05a1a602e4d2bc419dc0d70c52746f669b14f7a40"
+        },
+        {
+          "path": "style.css",
+          "size": 4371,
+          "sha256": "4a6e3b4669fcd96128cee5f089342fe567ad27f5df135c12cfde2cb3686b2175"
+        }
+      ]
+    },
+    {
+      "id": "word-count",
+      "name": "Word count",
+      "version": "1.0.0",
+      "api": 1,
+      "description": "Words per section of the open project. Click a section to go to it.",
+      "author": "OverTree",
+      "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/word-count",
+      "main": "main.js",
+      "style": "style.css",
+      "permissions": [
+        "project:read"
+      ],
+      "files": [
+        {
+          "path": "main.js",
+          "size": 3832,
+          "sha256": "387e7ac4a61bbe2d9736dea9a14c02af026f9c5d19e06dd3c21825264036bc86"
+        },
+        {
+          "path": "plugin.json",
+          "size": 359,
+          "sha256": "55480502c0e6f5777b0905fd15b25b9af39f99d5159566cef6dd78b9a7f784bf"
+        },
+        {
+          "path": "style.css",
+          "size": 590,
+          "sha256": "c3c221c14955905630c0823acc23d6b3643d0fa65ebceb33475a39233e84baea"
+        }
+      ]
+    }
+  ]
+}

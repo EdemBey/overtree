@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "overtree",
+  "productName": "OverTree",
   "version": "0.1.5",
   "identifier": "dev.overtree.app",
   "build": {
@@ -10,10 +10,9 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "withGlobalTauri": true,
     "windows": [
       {
-        "title": "overtree",
+        "title": "OverTree",
         "width": 1400,
         "height": 900
       }
@@ -43,6 +42,11 @@
       },
       "rpm": {
         "depends": ["libssl.so.3()(64bit)", "git", "curl", "unzip", "xdg-utils"]
+      }
+    },
+    "windows": {
+      "wix": {
+        "upgradeCode": "541ff8a8-d66e-502c-9195-ab626b83dfb6"
       }
     },
     "macOS": {
