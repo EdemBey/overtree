@@ -72,8 +72,9 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
       return invoke("plugin_picture", { id, path: need(project).path, rel: a[0] });
     case "link": {
       // what a project's text talked an agent into may be in the address: nothing opens before the user has seen it
-      const yes = await confirm(`${L.name} asks to open this page in your browser:\n\n${a[0]}`, { title: "Open the link?", kind: "info", okLabel: "Open", cancelLabel: "Cancel" });
-      if (yes) await invoke("open_link", { url: a[0] });
+      const url = new URL(a[0]).href; // as it is opened: letters that only look like others show for what they are
+      const yes = await confirm(`${L.name} asks to open this page in your browser:\n\n${url}`, { title: "Open the link?", kind: "info", okLabel: "Open", cancelLabel: "Cancel" });
+      if (yes) await invoke("open_link", { url });
       return null;
     }
     case "files.write": {

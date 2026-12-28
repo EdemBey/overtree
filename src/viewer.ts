@@ -2,6 +2,7 @@
 // place; the open .tex file waits behind them.
 import { invoke } from "@tauri-apps/api/core";
 import { parseCsv } from "./csv";
+import { editSplit } from "./layout";
 import { drawPages } from "./pdf";
 import { $, el } from "./util";
 import { project, save, setAsset } from "./editor";
@@ -11,6 +12,9 @@ const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpe
 export const SHOWN = /\.(png|jpe?g|gif|webp|svg|pdf|csv|tsv)$/i;
 let url = ""; // the picture on screen
 let run = 0;
+
+/** The file still being read is not wanted any more: another was opened. */
+export const dropAsset = () => void run++;
 
 export async function openAsset(rel: string) {
   const r = ++run;
@@ -22,18 +26,22 @@ export async function openAsset(rel: string) {
   const size = data.byteLength < 1e6 ? `${Math.ceil(data.byteLength / 1000)} KB` : `${(data.byteLength / 1e6).toFixed(1)} MB`;
   const note = el("p", "muted", size);
   URL.revokeObjectURL(url);
+  editSplit.reveal($("editpane"));
   setAsset(rel);
   const ext = rel.slice(rel.lastIndexOf(".") + 1).toLowerCase();
   if (ext === "pdf") {
     box.replaceChildren(note);
-    const n = await drawPages(box, data);
-    note.textContent = `${n} page${n === 1 ? "" : "s"} · ${size}`;
+    const n = await drawPages(box, data, () => r === run);
+    if (r === run) note.textContent = `${n} page${n === 1 ? "" : "s"} · ${size}`;
   } else if (ext === "csv" || ext === "tsv") {
-    const { rows, more } = parseCsv(new TextDecoder().decode(data));
+    // a table is for a look: of a huge file its beginning
+    const read = parseCsv(new TextDecoder().decode(data.slice(0, 4e6)), 2000, ext === "tsv" ? "\t" : undefined);
+    const rows = read.rows.slice(0, Math.max(20, Math.floor(1e5 / Math.min(200, read.rows[0]?.length || 1))));
+    const more = read.more || data.byteLength > 4e6 || rows.length < read.rows.length;
     const [table, body] = [el("table"), el("tbody")];
     const line = (cells: string[], tag: "th" | "td") => {
       const tr = el("tr");
-      tr.append(...cells.slice(0, 200).map((c) => el(tag, "", c)));
+      tr.append(...cells.slice(0, 200).map((c) => el(tag, "", c.slice(0, 500))));
       return tr;
     };
     const head = el("thead");

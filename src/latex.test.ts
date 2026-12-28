@@ -6,6 +6,7 @@ test("commands: a snippet with a field for each argument, LaTeX's own braces kep
   assert.equal(commands.get("\\frac"), "\\frac{${1}}{${2}}");
   assert.equal(commands.get("\\section*"), "\\section*{${1}}");
   assert.equal(commands.get("\\alpha"), "\\alpha");
+  assert.ok(commands.has("\\leftarrow") && commands.has("\\leftrightarrow"));
   assert.equal(commands.get("\\begin"), "\\begin{${1}}");
   assert.equal(commands.get("\\left\\"), "\\left\\\\{${1}\\right\\\\}");
   assert.ok(commands.size > 250);

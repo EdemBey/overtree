@@ -20,7 +20,7 @@ import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved,
 import { armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
 import { agentMarks, lastEdited } from "./edits";
-import { openAsset, SHOWN } from "./viewer";
+import { dropAsset, openAsset, SHOWN } from "./viewer";
 import { neededEngines, preambleFiles } from "./source";
 import { CLASSES, closingEnvironment, commands, COMMON, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES } from "./latex";
 import { Menu } from "@tauri-apps/api/menu";
@@ -96,7 +96,8 @@ function setMain(rel: string) {
 
 type Dir = { dirs: Map<string, Dir>; files: string[] };
 
-let part: string | null = null; // the one file the PDF pane shows, or none: the whole document
+let part: string | null = null; // the one file the PDF pane is to show, or none: the whole document
+let partShown: string | null = null; // the same of the pages that are there
 export function setPart(rel: string | null) {
   part = rel;
   $("pdftitle").textContent = rel ? `PDF · only ${rel.slice(rel.lastIndexOf("/") + 1)}` : "PDF";
@@ -305,7 +306,7 @@ const keys = Prec.high(
     { key: "Mod-i", run: wrap("textit") },
     { key: "Shift-Mod-c", run: () => addComment() },
     { key: "Alt-Mod-j", run: () => (findInPdf().catch(fail), true) },
-    { any: (v, e) => e.code === "Slash" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && toggleComment(v) }, // by its place: a Russian layout has another sign there
+    { any: (v, e) => (e.key === "/" || (e.code === "Slash" && !e.shiftKey && !/^[ -~]$/.test(e.key))) && (e.metaKey || e.ctrlKey) && !e.altKey && toggleComment(v) }, // a Russian layout has another sign there; a German one has - in its place, and / elsewhere
   ]),
 );
 
@@ -324,9 +325,9 @@ export function addComment(text = "") {
 }
 
 // A right click in the editor. ⇧ keeps the system's menu, with its spelling suggestions; so does Linux, where Tauri's
-// Paste does nothing.
-view.dom.addEventListener("contextmenu", (e) => {
-  if (e.shiftKey || !/Mac|Win/.test(navigator.platform)) return;
+// Paste does nothing, and Vim mode on Windows, where Tauri's Cut and Paste are the keys Ctrl+X and Ctrl+V: Vim has its own use for those.
+view.contentDOM.addEventListener("contextmenu", (e) => {
+  if (e.shiftKey || !/Mac|Win/.test(navigator.platform) || (vimOn && navigator.platform.startsWith("Win"))) return;
   e.preventDefault();
   const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
   const { from, to } = view.state.selection.main;
@@ -392,7 +393,7 @@ async function readIndex(): Promise<Index> {
     names.envs.forEach((n) => envs.add(n));
     if (!f.endsWith(".tex")) continue;
     for (const m of text.matchAll(/\\label\{([^{}]+)\}/g)) labels.push({ label: m[1], detail: f });
-    for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^{}]+)\}/g)) cites.push({ label: m[1], detail: f });
+    for (const m of text.matchAll(/\\bibitem(?:\[[^\]]{0,300}\])?\{([^{}]+)\}/g)) cites.push({ label: m[1], detail: f });
   }
   return {
     labels,
@@ -433,7 +434,7 @@ async function complete(ctx: CompletionContext): Promise<CompletionResult | null
     const all = () => (index ??= readIndex());
     let options: Completion[];
     if (/cite/i.test(name)) options = (await all()).cites;
-    else if (/^(?:(?:eq|auto|page|name|[cCvV])?ref|[cC]refrange|hyperref)$/.test(name)) options = (await all()).labels;
+    else if (/^(?:(?:eq|auto|page|name|[cCvV])?ref|[cC]refrange)$/.test(name)) options = (await all()).labels;
     else if (name === "begin") options = (await all()).envs;
     else if (name === "end") {
       const open = openEnvironment(ctx.state.sliceDoc(0, m.from));
@@ -525,6 +526,7 @@ export function jump(line?: number, col = 0, len = 0) {
 }
 
 export async function openFile(rel: string, line?: number, col?: number, len?: number, reveal = true) {
+  dropAsset();
   if (reveal) editSplit.reveal($("editpane")); // a folded editor opens for the file the reader asked for
   if (rel !== file) {
     await save();
@@ -556,7 +558,7 @@ export async function openProject(p: Project) {
   pdfRun++;
   $("pdf").replaceChildren();
   $("pdf").dataset.empty = NO_PDF;
-  setPart(null);
+  setPart((partShown = null));
   $("agentmarks").hidden = $("enginebar").hidden = true;
   setPreviewPdf(null);
   setPreviewMain(null);
@@ -613,7 +615,6 @@ export async function openProject(p: Project) {
   compile(false, why).catch(() => {}); // shows the last PDF at once when nothing changed, builds otherwise, waits for the answer if there is a question; the build's line comes after the reason
 }
 
-/** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle. */
 /** Whether a build must wait: the question about the engine is not answered yet. */
 export const engineAsked = () => !$("enginebar").hidden;
 export const PICK_ENGINE = "Not built yet: choose the TeX engine over the PDF";
@@ -645,6 +646,7 @@ export async function compileEdited(p: Project) {
   workBuilt = b.catch(() => {});
   const pdf = await b;
   if (!pdf || !isOpen(p)) return !isOpen(p);
+  if (part || previewMain !== main) return false; // one file was asked for meanwhile
   const r = ++pdfRun;
   const marks = await agentMarks(p, pdf);
   await renderPdf(() => r === pdfRun, $("pdf"), pdf, marks.deco, last);
@@ -655,7 +657,8 @@ export async function compileEdited(p: Project) {
   return true;
 }
 
-/** `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
+/** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle.
+ * `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
 export async function compile(full = false, after = "") {
   const p = project;
   if (!p) return;
@@ -688,6 +691,7 @@ export async function compile(full = false, after = "") {
       if (r === pdfRun) {
         marks.shown();
         setPreviewPdf(b.pdf);
+        partShown = only;
         setPreviewMain(only ?? main); // notes made on a file shown alone are that file's: its pages are not the document's
         drawNotes();
         if (!only) reanchor(p, r, b.pdf); // in the background: it reads the whole PDF, and the build is already done
@@ -696,6 +700,7 @@ export async function compile(full = false, after = "") {
       $("pdf").replaceChildren(); // the pages there are another document's
       setPreviewPdf(null);
       setPreviewMain(null);
+      partShown = only;
     }
     const shown = ((performance.now() - t) / 1000 - Number(texSecs)).toFixed(1);
     const failed = errors.length > 0 || !b.pdf || !!b.log; // a failed build can still leave an older PDF behind
@@ -703,7 +708,7 @@ export async function compile(full = false, after = "") {
     say(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
   } catch (e) {
     const err = String(e);
-    if (only && only === part && p === project && previewMain !== only) setPart(null); // the pane still shows what it did
+    if (only === part && p === project) setPart(partShown); // the pane still shows what it did
     say(err.startsWith("cannot run") ? `${err} — is TeX installed (MacTeX, TeX Live or MiKTeX)?` : err, true);
   } finally {
     btns.forEach((x) => (x.disabled = false));
@@ -716,7 +721,7 @@ engineSel.onchange = () => {
 };
 mainSel.onchange = () => {
   setMain(mainSel.value);
-  setPart(null);
+  if (part === mainSel.value) setPart(null);
   engineFits();
   status(`${mainSel.value} is now the main file`);
 };

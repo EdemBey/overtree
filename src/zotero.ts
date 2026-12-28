@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { mergeBib, type Item, type Known } from "./bib";
 import { citeInsert, creatorsText, cslType, FIELDS, fromCsl, parseCreators, toDoi, TYPES, type Csl, type Data } from "./item";
-import { buildTree, file, fromDisk, isOpen, locked, markActive, project, save, setIndex, setTexFiles, texFiles, view } from "./editor";
+import { buildTree, file, fromDisk, isOpen, locked, markActive, project, save, setAsset, setIndex, setTexFiles, texFiles, view } from "./editor";
 import { popup } from "./home";
 import { editSplit } from "./layout";
 import { conflictFiles, git, refreshGit } from "./sync";
@@ -259,6 +259,7 @@ async function afterChange(find: string) {
 function cite(key: string) {
   if (!file.endsWith(".tex")) return status("Open the .tex file to cite in, and put the cursor there", true);
   if (view.state.readOnly) return status("A sync is merging this file: cite in a moment", true);
+  setAsset(null); // a picture may stand before the text
   const head = view.state.selection.main.head;
   const from = Math.max(0, head - 2000); // a \cite may run over several lines
   const { at, insert } = citeInsert(view.state.sliceDoc(from, head + 2000), head - from, key);

@@ -292,8 +292,9 @@ function blocks(text) {
   }
   return out;
 }
-const FILE = /(?:[\w.-]+[\\/])*[\w-][\w.-]*\.(?:tex|bib|sty|cls|csv|tsv|png|jpe?g|gif|webp|svg|pdf|txt|py)(?::\d+)?(?![\w/\\])/;
-const PIECES = new RegExp(["(?<code>`[^`\\n]{1,2000}`)", "(?<pic>!?)\\[(?<label>[^\\[\\]\\n]{0,500})\\]\\((?<to><[^<>\\n]{1,1000}>|[^()\\s]{1,1000})\\)", "\\*\\*(?<bold>[^\\s*](?:[^\\n]{0,1000}?[^\\s])?)\\*\\*", "(?<![\\w*])\\*(?<it>[^\\s*](?:[^*\\n]{0,1000}?[^\\s*])?)\\*(?![\\w*])", "(?<url>https?://[^\\s<>\"'`\\])}]{1,1000})", `(?<![\\w./\\\\:])(?<file>${FILE.source})`].join("|"), "g");
+const FILE = /(?:[\p{L}\p{N}_.-]+[\\/])*[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.(?:tex|bib|sty|cls|csv|tsv|png|jpe?g|gif|webp|svg|pdf|txt|py)(?::\d+)?(?![\p{L}\p{N}_/\\])/u;
+const IN_CODE = new RegExp(`^${FILE.source.replaceAll("_.-]", "_. -]")}$`, "u"); // between backticks a name may have spaces
+const PIECES = new RegExp(["(?<code>`[^`\\n]{1,2000}`)", "(?<pic>!?)\\[(?<label>[^\\[\\]\\n]{0,500})\\]\\((?<to><[^<>\\n]{1,1000}>|(?:[^()\\s]|\\([^()\\s]{0,200}\\)){1,1000})\\)", "\\*\\*(?<bold>[^\\s*](?:[^\\n]{0,1000}?[^\\s])?)\\*\\*", "(?<![\\w*])\\*(?<it>[^\\s*](?:[^*\\n]{0,1000}?[^\\s*])?)\\*(?![\\w*])", "(?<url>https?://(?:[^\\s<>\"'`()\\]}]|\\([^\\s<>\"'`()]{0,200}\\)){1,1000})", `(?<![\\p{L}\\p{N}_./\\\\:])(?<file>${FILE.source})`].join("|"), "gu");
 /** Where a link leads: {url}, {file, line} of the project in `folder`, or null. */
 function target(to, folder) {
   if (/^https?:\/\//i.test(to)) return { url: to };
@@ -319,16 +320,17 @@ function pieces(text, folder) {
     let all = m[0];
     if (g.code) {
       const code = g.code.slice(1, -1);
-      const to = new RegExp(`^${FILE.source}$`).test(code) || (folder && code.startsWith(folder)) ? target(code, folder) : null;
+      const to = IN_CODE.test(code) || (folder && code.startsWith(folder)) ? target(code, folder) : null;
       p = { t: "code", text: code, ...(to && { to }) };
     } else if (g.to) {
       const to = target(g.to.replace(/^<|>$/g, ""), folder);
-      if (to) p = g.pic && to.file ? { t: "picture", text: g.label, to } : { t: "link", in: pieces(g.label || g.to, null).map((x) => (x.t === "code" ? { t: "code", text: x.text } : { t: "text", text: x.text ?? g.label })), to };
+      if (to) p = g.pic && to.file ? { t: "picture", text: g.label, to } : { t: "link", in: [{ t: "text", text: g.label.replace(/`|\*\*/g, "") || g.to }], to };
     } else if (g.bold) p = { t: "bold", in: pieces(g.bold, folder) };
     else if (g.it) p = { t: "italic", in: pieces(g.it, folder) };
     else {
       if (g.url) all = all.replace(/[.,;:!?*_]+$/, "");
-      p = { t: "link", in: [{ t: "text", text: all }], to: target(all, folder) };
+      const to = target(all, folder); // none for a path that leads out of the project
+      if (to) p = { t: "link", in: [{ t: "text", text: all }], to };
     }
     if (!p) continue;
     say(text.slice(end, m.index));
@@ -459,10 +461,13 @@ async function start() {
       return b;
     };
     const says = (to) => to.url || `Open ${to.file}${to.line ? `, line ${to.line}` : ""}`;
+    const times = {}; // how often this text has shown a picture so far: each place has an element of its own
     const picture = ({ to, text }) => {
-      if (!pictures.has(to.file)) {
+      const key = `${(times[to.file] = (times[to.file] || 0) + 1)} ${to.file}`;
+      if (!pictures.has(key)) {
         const box = link(to, says(to), text || to.file);
-        pictures.set(to.file, box);
+        if (!project || project.folder !== folder) return box; // the picture would come from the project that is open now
+        pictures.set(key, box);
         (async () => {
           const type = { jpg: "jpeg", svg: "svg+xml" }[to.file.split(".").pop().toLowerCase()] || to.file.split(".").pop().toLowerCase();
           const data = new FileReader(); // data:, not blob: this page has no origin, and WebKit has refused such a page its own blobs
@@ -473,7 +478,7 @@ async function start() {
           follow(() => (box.classList.add("picture"), box.replaceChildren(img)));
         })().catch(() => {}); // no such picture, or not one that can be shown: the link stays, and says why when clicked
       }
-      return pictures.get(to.file);
+      return pictures.get(key);
     };
     const inline = (list) =>
       list.map((p) => {
@@ -826,7 +831,11 @@ async function start() {
     const show = (l) => {
       clearTimeout(due);
       due = 0;
-      follow(() => l.row.replaceChildren(...drawn(l.text, folder, l.pictures)));
+      let now = [l.text];
+      try {
+        now = drawn(l.text, folder, l.pictures);
+      } catch {} // whatever goes wrong with its looks, the answer is there
+      follow(() => l.row.replaceChildren(...now));
     };
     const draw = (e) => {
       if (e.kind === "session") return void (session = e.id);

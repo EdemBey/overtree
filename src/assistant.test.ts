@@ -205,8 +205,16 @@ test("the pieces of a line: links lead to the web or into the project, nowhere e
   assert.deepEqual(kinds("[x](javascript:x) [y](../a.tex) [z](/etc/a)").map((k: any) => k[0]).filter((t: string) => t !== "text"), []);
   assert.deepEqual([target("C:\\p\\a b.tex:4", "C:\\p"), target("a%20b.tex", "/p"), target("file:///p/x.tex", "/p"), target("/q/x.tex", "/p"), target("%", "/p")], [{ file: "a b.tex", line: 4 }, { file: "a b.tex" }, { file: "x.tex" }, null, { file: "%" }]);
 });
+test("names and addresses that are easy to cut short", () => {
+  const links = (s: string) => pieces(s, "/p").filter((x: any) => x.to).map((x: any) => [x.text ?? x.in[0].text, x.to.url ?? x.to.file, x.to.line].filter(Boolean));
+  assert.deepEqual(links("(https://doi.org/10.1016/S0022-5193(03)00123-4)."), [["https://doi.org/10.1016/S0022-5193(03)00123-4", "https://doi.org/10.1016/S0022-5193(03)00123-4"]]);
+  assert.deepEqual(links("[p](https://a.b/x(03)y)"), [["p", "https://a.b/x(03)y"]]);
+  assert.deepEqual(links("глава1.tex:5, Einführung.tex:12, `my chapter.tex:3`"), [["глава1.tex:5", "глава1.tex", 5], ["Einführung.tex:12", "Einführung.tex", 12], ["my chapter.tex:3", "my chapter.tex", 3]]);
+  assert.deepEqual(links("[line 12 of main.tex](main.tex:12) [**Sec 2** in `main`](main.tex:3)"), [["line 12 of main.tex", "main.tex", 12], ["Sec 2 in main", "main.tex", 3]]);
+  assert.deepEqual(pieces("\\input{../common/m.tex}", "/p").filter((x: any) => x.t !== "text"), []);
+});
 test("a hostile answer does not hold up the pane", () => {
   const t = performance.now();
-  for (const bad of ["[", "![", "*", "**a", "`", "a.", "a/", "|-", "- ", "```\n", "> ", "https://", "a.tex:"]) for (const b of blocks(bad.repeat(20000))) if (b.text) pieces(b.text, "/p");
+  for (const bad of ["[", "![", "*", "**a", "`", "a.", "a/", "|-", "- ", "```\n", "> ", "https://", "https://(", "[a](", "[a](b(", "a.tex:"]) for (const b of blocks(bad.repeat(20000))) if (b.text) pieces(b.text, "/p");
   assert.ok(performance.now() - t < 3000, `${performance.now() - t} ms`);
 });

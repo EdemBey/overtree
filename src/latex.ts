@@ -48,7 +48,7 @@ export const CLASSES = "article report book letter beamer memoir scrartcl scrrep
 export const commands = (() => {
   const out = new Map<string, string>();
   for (const c of COMMANDS) {
-    const name = /^\\(?:left.|(?:begin\{\w+\}|[a-zA-Z]+\*?))/.exec(c)![0];
+    const name = /^\\(?:left[^a-zA-Z]|(?:begin\{\w+\}|[a-zA-Z]+\*?))/.exec(c)![0];
     let n = 0;
     // in a snippet a field is ${n}, and \{ is a brace: \\{ keeps LaTeX's own \{
     if (!out.has(name)) out.set(name, c.replace(/\\([{}])/g, "\\\\$1").replace(/#/g, () => `\${${++n}}`));

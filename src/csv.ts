@@ -8,9 +8,9 @@ function separator(text: string) {
 }
 
 /** At most `max` rows; `more` when the file has others. Quotes as in RFC 4180: "a ""b"", c" is one cell. */
-export function parseCsv(text: string, max = 2000): { rows: string[][]; more: boolean } {
+export function parseCsv(text: string, max = 2000, sep = ""): { rows: string[][]; more: boolean } {
   const t = text.replace(/^﻿/, "");
-  const sep = separator(t);
+  sep ||= separator(t);
   const rows: string[][] = [];
   let [row, cell, quoted]: [string[], string, boolean] = [[], "", false];
   for (let i = 0; i < t.length; i++) {

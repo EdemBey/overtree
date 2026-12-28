@@ -374,17 +374,24 @@ pub(crate) async fn compile_part(path: PathBuf, main: String, engine: String, pa
     let cache = prepare_cache(&path)?;
     let out = cache.join("part");
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let own = String::from_utf8_lossy(&text).lines().any(|l| l.trim_start().starts_with("\\documentclass"));
+    // the first thing it says, not a line of code that it quotes
+    let own = String::from_utf8_lossy(&text)
+        .lines()
+        .map(str::trim_start)
+        .find(|l| !l.is_empty() && !["%", "\\RequirePackage", "\\PassOptionsTo"].iter().any(|s| l.starts_with(s)))
+        .is_some_and(|l| l.starts_with("\\documentclass"));
     let root = if own { &part } else { &main };
     let stem = Path::new(root).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let _ = fs::remove_file(out.join(format!("{stem}.pdf"))); // another file's is not this one's
+    let old = out.join(format!("{stem}.pdf")); // another file's is not this one's
     let mut b = if own {
+        let _ = fs::remove_file(old);
         tex_run(path, file, out, None, flag, None, false).await?
     } else {
         let (program, first) = quick_engine(&engine).ok_or("A single file can be shown with pdfLaTeX, XeLaTeX or LuaLaTeX, not with LaTeX")?;
         if !plain_name(&main) || !plain_name(&part) {
             return Err(format!("{part} cannot be shown alone: TeX does not take a file name with % # $ & ^ ~ \\ {{ }} or a quote in it"));
         }
+        let _ = fs::remove_file(old);
         let build = cache.join("build");
         if build.join(format!("{stem}.aux")).exists() {
             copy_build(&build, &out).map_err(|e| e.to_string())?;
