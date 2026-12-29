@@ -95,7 +95,7 @@ function habit(name: string, on: boolean, off: string, turn: (on: boolean) => vo
 function commits() {
   dlg!.querySelector(".st-commits")!.replaceChildren(
     habit("Autosave to history", habits.autosave, "", (on) => (habits.autosave = on), [[10, "10 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"]], habits.seconds, (n) => (habits.seconds = n),
-      "Commits what you typed on this computer only, in every project, so that you can go back to it in Compare. Nothing is sent. Your next commit or Sync puts the autosaves into one commit, so your co-authors never see them."),
+      "Keeps your files as they are at that moment, in every project, on this computer only. Compare lists the autosaves, to look at or to restore. They are no commits of your branch, and nothing sends them."),
     habit("Auto-sync this project", autoBox.checked && !!project, project ? "" : "Open a project first: Auto-sync is switched on for each project.", (on) => on !== autoBox.checked && autoBox.click(), [[1, "1 minute"], [2, "2 minutes"], [5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"]], habits.minutes, (n) => ((habits.minutes = n), armAuto()),
       "Commits, gets your co-authors' work and sends yours, as the Sync button does. Your unfinished text is sent too. The time counts for every project."),
   );

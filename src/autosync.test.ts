@@ -12,10 +12,10 @@ test("idle: right at the pause", () => assert.equal(due({ unsynced: true, typedA
 test("behind: co-authors' commits, no edit of mine", () => assert.equal(due({ behind: 2 }), "behind"));
 test("behind waits for the pause as well", () => assert.equal(due({ behind: 2, typedAt: base.now - 1000 }), null));
 test("idle: the user's own time", () => assert.deepEqual([4, 6].map((min) => due({ unsynced: true, idle: 5 * 60_000, typedAt: base.now - min * 60_000 })), [null, "idle"]));
-test("autosave: after the pause, once for what was typed, and not again after a failure", () => {
-  const a = { on: true, now: 100_000, typedAt: 60_000, savedAt: 0, failedAt: 0, idle: 30_000, busy: false };
+test("autosave: after the pause, once for what was typed", () => {
+  const a = { on: true, now: 100_000, typedAt: 60_000, savedAt: 0, idle: 30_000, busy: false };
   assert.ok(autosaveDue(a));
-  for (const o of [{ on: false }, { busy: true }, { typedAt: 80_000 }, { savedAt: 60_000 }, { failedAt: 60_000 }, { typedAt: 0 }]) assert.ok(!autosaveDue({ ...a, ...o }), JSON.stringify(o));
+  for (const o of [{ on: false }, { busy: true }, { typedAt: 80_000 }, { savedAt: 60_000 }, { typedAt: 0 }]) assert.ok(!autosaveDue({ ...a, ...o }), JSON.stringify(o));
 });
 test("nothing to do", () => assert.equal(due({}), null));
 test("never while syncing or building", () => assert.equal(due({ unsynced: true, busy: true }), null));

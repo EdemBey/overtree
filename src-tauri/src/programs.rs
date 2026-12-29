@@ -151,8 +151,19 @@ pub async fn edit_snapshot(path: PathBuf) -> Result<String, String> {
 }
 
 fn snapshot(path: &Path) -> Result<String, String> {
+    apart(path, "overtree-index", |on_copy| {
+        on_copy(&["add", "-A", "--", "*.tex"])?;
+        let _ = on_copy(&["add", "-A", "--", "*.bib"]); // git calls it an error when there is none
+        let tree = on_copy(&["write-tree"])?;
+        on_copy(&["commit-tree", &tree, "-m", "Before the agent"])
+    })
+}
+
+/// Runs `job` with a git that stages into a copy of the index, called `name`: what the user staged, the branch and the
+/// hooks are left alone. Its commits are made in OverTree's name.
+pub(crate) fn apart<T>(path: &Path, name: &str, job: impl FnOnce(&dyn Fn(&[&str]) -> Result<String, String>) -> Result<T, String>) -> Result<T, String> {
     let own = PathBuf::from(run_git(git(path).args(["rev-parse", "--absolute-git-dir"]))?);
-    let index = own.join("overtree-index"); // a copy to stage in
+    let index = own.join(name);
     let aged = || -> std::io::Result<()> {
         // with its own time: by that git knows which files may have changed in the second they were staged, and reads them
         let time = std::fs::metadata(own.join("index"))?.modified()?;
@@ -161,12 +172,7 @@ fn snapshot(path: &Path) -> Result<String, String> {
     };
     aged().map_err(|e| e.to_string())?;
     let on_copy = |args: &[&str]| run_git(git(path).args(["-c", "user.name=overtree", "-c", "user.email=overtree@localhost"]).args(args).env("GIT_INDEX_FILE", &index));
-    let made = (|| {
-        on_copy(&["add", "-A", "--", "*.tex"])?;
-        let _ = on_copy(&["add", "-A", "--", "*.bib"]); // git calls it an error when there is none
-        let tree = on_copy(&["write-tree"])?;
-        on_copy(&["commit-tree", &tree, "-m", "Before the agent"])
-    })();
+    let made = job(&on_copy);
     let _ = std::fs::remove_file(&index);
     made
 }

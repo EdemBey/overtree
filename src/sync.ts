@@ -27,18 +27,17 @@ function paintGit(s: GitState) {
   if (!s.merging && !syncing) conflictFiles.clear(); // the merge is over, wherever its conflicts were settled
   git = s;
   const arrows = el("span");
-  const ahead = s.ahead - Math.min(s.ahead, s.autosaves); // the autosaves are sent as one commit, or part of one
-  if (ahead) arrows.append(`↑${ahead}`);
-  if (s.behind) arrows.append(ahead ? " " : "", el("span", "theirs", `↓${s.behind}`)); // the one part that is news
+  if (s.ahead) arrows.append(`↑${s.ahead}`);
+  if (s.behind) arrows.append(s.ahead ? " " : "", el("span", "theirs", `↓${s.behind}`)); // the one part that is news
   const bits = s.merging
     ? [el("span", "error", "unfinished merge")]
-    : [s.upstream ? "" : "local only", arrows.textContent ? arrows : "", s.changed ? `${s.changed} changed` : s.autosaves ? "autosaved" : ""].filter(Boolean);
+    : [s.upstream ? "" : "local only", arrows.textContent ? arrows : "", s.changed ? `${s.changed} changed` : ""].filter(Boolean);
   gitChip.replaceChildren(s.branch, ...(bits.length ? bits : ["up to date"]).flatMap((b) => [" · ", b]));
-  gitChip.disabled = syncing || (!s.merging && !s.changed && !s.autosaves); // the commit message, or during a merge the way to undo it
+  gitChip.disabled = syncing || (!s.merging && !s.changed); // the commit message, or during a merge the way to undo it
   syncBtn.disabled = syncing;
   gitChip.title = s.merging
     ? "The merge with your co-authors' commits stopped at a conflict. In each conflict choose Keep mine, Keep theirs or Keep both (or edit the text and delete its <<<<<<<, ======= and >>>>>>> lines), then Sync. Click here to undo the merge instead."
-    : s.changed || s.autosaves
+    : s.changed
       ? "Read or edit the message your changes are committed with. Sync writes one by itself."
       : "Branch · ↑ your commits the server lacks · ↓ co-authors' commits you lack, as of the last check";
 }
@@ -134,7 +133,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
     await save();
     await fetching;
     const s = await invoke<GitState>("git_state", { path: p.path });
-    if (!message?.trim() && (s.changed || s.autosaves) && !s.merging) message = await autoMessage(p, s.base);
+    if (!message?.trim() && s.changed && !s.merging) message = await autoMessage(p, s.head);
     let done = await step("sync-fetch", "");
     // the merge rewrites files, and typing then would be saved over their merged text: held until they are read back
     hold(true);
@@ -309,11 +308,12 @@ $("gtokform").onsubmit = async (e) => {
 };
 syncBtn.onclick = () => sync();
 
-// ---- commits that stay on this computer: ⌘S, and by itself when typing pauses ----
-let committing: Promise<unknown> = Promise.resolve(); // a sync, and the next commit, wait for it
-let byHand = false; // one that the user asked for is running
-let savedAt = 0; // the last keystroke that an autosave, or a commit, has
-let failedAt = 0; // the keystroke after which an autosave failed
+// ---- commits that stay on this computer (⌘S), and autosaves when typing pauses ----
+let committing: Promise<unknown> = Promise.resolve(); // a sync and a restore wait for it
+let byHand = false; // a commit is running
+let autosaving = false;
+let savedAt = 0; // the last keystroke that an autosave has
+let told = ""; // why the last autosave failed: said once, not at every pause
 /** What the user chose in Settings: autosaves on or off and after how many seconds, and Auto-sync's minutes. */
 export const habits = {
   get autosave() { return localStorage.getItem("autosave") !== "0"; },
@@ -327,18 +327,17 @@ export const habits = {
 /** ⌘S: saves, and commits what changed since the last commit, with `message` or one made from the changes. */
 export function commitNow(message = "") {
   const p = project;
-  if (!p || syncing || byHand) return; // the menu and the page may both hear one ⌘S
+  if (!p || byHand) return; // the menu and the page may both hear one ⌘S
+  if (syncing) return void save().catch(fail); // the sync commits it
   if (!git) return void save().then(() => status(`Saved ${file}`), fail); // no repository
   if (agentBusy(p.path)) return void save().then(() => status(`Saved ${file}. It is not committed while the agent works`), fail);
   if (git.merging || conflictFiles.size) return void save().then(() => status(`Saved ${file}. Settle the conflicts, then Sync finishes the merge`), fail);
   byHand = true;
-  const at = typedAt;
   committing = committing.then(async () => {
     try {
       await save();
       const s = await invoke<GitState>("git_state", { path: p.path });
-      const said = await invoke<string>("git_run", { path: p.path, action: "commit", message: message.trim() || (await autoMessage(p, s.base)) });
-      savedAt = at;
+      const said = await invoke<string>("git_run", { path: p.path, action: "commit", message: message.trim() || (await autoMessage(p, s.head)) });
       if (restored?.path === p.path) restored = null; // this commit has it
       if (isOpen(p)) status(said.startsWith("Committed") && s.upstream ? `${said} · Sync sends it` : said);
     } catch (e) {
@@ -353,18 +352,19 @@ export function commitNow(message = "") {
 
 async function autosaveTick() {
   const p = project;
-  const busy = !p || !git || git.merging || syncing || byHand || conflictFiles.size > 0 || !$("cmp").hidden || agentBusy(p.path);
-  if (!autosaveDue({ on: habits.autosave, now: Date.now(), typedAt, savedAt, failedAt, idle: habits.seconds * 1000, busy })) return;
-  const at = (savedAt = typedAt);
-  committing = committing.then(async () => {
-    try {
-      await save();
-      if (isOpen(p!) && (await invoke<string>("git_run", { path: p!.path, action: "autosave" }))) await refreshGit();
-    } catch (e) {
-      [savedAt, failedAt] = [0, at];
-      if (isOpen(p!)) status(String(e) === NO_IDENTITY ? "No autosave: git needs your name and email. Press ⌘S to give them" : `No autosave: ${e}`, true);
-    }
-  });
+  const busy = !p || !git || git.merging || syncing || byHand || autosaving || agentBusy(p.path); // halfway through one of these is no state to come back to
+  if (!autosaveDue({ on: habits.autosave, now: Date.now(), typedAt, savedAt, idle: habits.seconds * 1000, busy })) return;
+  savedAt = typedAt;
+  autosaving = true;
+  try {
+    await save();
+    if (isOpen(p!)) await invoke("git_run", { path: p!.path, action: "autosave" });
+    told = "";
+  } catch (e) {
+    if (isOpen(p!) && told !== String(e)) status(`No autosave: ${(told = String(e))}`, true);
+  } finally {
+    autosaving = false;
+  }
 }
 setInterval(() => void autosaveTick(), 5000);
 
@@ -393,7 +393,7 @@ gitChip.onclick = async () => {
   }
   gitChip.disabled = true; // until the next state is painted
   await save().catch(fail);
-  const [subject, ...rest] = (await autoMessage(p, s.base)).split("\n");
+  const [subject, ...rest] = (await autoMessage(p, s.head)).split("\n");
   if (!isOpen(p)) return;
   autoBody = rest.length ? `\n${rest.join("\n")}` : "";
   cmsg.value = subject;

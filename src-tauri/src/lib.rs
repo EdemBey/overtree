@@ -1315,6 +1315,18 @@ struct FileDiff {
     lines: Vec<(char, Option<u32>, Option<u32>, String)>,
 }
 
+/// The last autosaves, the newest first (`sync::autosave`); a project may have none.
+#[tauri::command(async)]
+fn list_autosaves(path: PathBuf) -> Vec<Commit> {
+    let list = || {
+        let repo = git2::Repository::open(&path).ok()?;
+        let mut walk = repo.revwalk().ok()?;
+        walk.push_ref(AUTOSAVES).ok()?;
+        Some(walk.take(200).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect())
+    };
+    list().unwrap_or_default()
+}
+
 /// Line diff of the .tex and .bib files between commit `a` (old) and `b` (new). `b` may be
 /// "work": the files on disk, with everything not committed yet. A file only one version has
 /// names no path on the other side. Other files that differ (figures, data) follow, without lines.
@@ -1615,6 +1627,7 @@ pub fn run() {
             compile_part,
             build_version,
             list_commits,
+            list_autosaves,
             diff_tex,
             synctex_boxes,
             synctex_spans,

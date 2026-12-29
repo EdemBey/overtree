@@ -57,7 +57,7 @@ export async function enterCompare(a?: string, b?: string) {
     // Overleaf projects these versions are the only history there is. Up to 5 slow requests: not waited for
     // when git alone has two versions; they join the menus when they arrive
     const fetching = invoke<OlVersion[]>("overleaf_versions", { url: p.url }).catch(() => [] as OlVersion[]);
-    const [commits, git] = await Promise.all([invoke<Commit[]>("list_commits", { path: p.path }), invoke<GitState>("git_state", { path: p.path })]);
+    const [commits, autosaves, git] = await Promise.all([invoke<Commit[]>("list_commits", { path: p.path }), invoke<Commit[]>("list_autosaves", { path: p.path }), invoke<GitState>("git_state", { path: p.path })]);
     headSha = git.head;
     // what is not committed yet is a version too, the newest one
     const dirty = git.changed > 0 && /^[0-9a-f]{40}$/.test(git.head);
@@ -74,6 +74,7 @@ export async function enterCompare(a?: string, b?: string) {
         const s = c.summary.length > 60 ? `${c.summary.slice(0, 60)}…` : c.summary; // keeps the menu a sane width
         return { time: c.time, label: `${when(c.time)} · ${c.author} · ${s} (${c.sha.slice(0, 7)})`, value: c.sha };
       }),
+      ...autosaves.map((c) => ({ time: c.time, label: `${when(c.time)} · Autosave`, value: c.sha })),
       ...versions.map(olEntry),
     ].sort((x, y) => y.time - x.time);
     const menus = (timeline: { time: number; label: string; value: string }[]) => {
@@ -85,7 +86,7 @@ export async function enterCompare(a?: string, b?: string) {
     // default: what is not committed yet against the last commit; with nothing uncommitted, the
     // two newest versions of whichever history has more than one
     const pool = commits.length >= 2 ? commits.map((c) => c.sha) : versions.map((v) => `ol:${v.v}`);
-    if ((dirty || git.autosaves) && !a && !b) [a, b] = [git.base, dirty ? "work" : git.head]; // an autosave is no commit of the user's
+    if (dirty && !a && !b) [a, b] = [git.head, "work"];
     else [vb.value, va.value] = [pool[0], pool[1] ?? pool[0]];
     // a commit older than the list's window still has to be selectable
     const pick = (sel: HTMLSelectElement, sha?: string) => {

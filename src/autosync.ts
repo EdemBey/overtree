@@ -43,7 +43,6 @@ export function autoSyncDue(s: AutoState): "idle" | "behind" | null {
 /** Whether to ask the server again: a poll is due and nothing says it would be wasted. */
 export const pollDue = (s: AutoState, fetchedAt: number) => s.on && s.upstream && !s.busy && !s.hidden && !s.offline && s.now - fetchedAt >= POLL_MS && !(s.failures && s.now < s.retryAt);
 
-/** Whether an autosave is due: something was typed since the last one, and typing has paused. `failedAt`: the keystroke
- * after which one failed; it is not tried again before there is another. */
-export const autosaveDue = (s: { on: boolean; now: number; typedAt: number; savedAt: number; failedAt: number; idle: number; busy: boolean }) =>
-  s.on && !s.busy && s.typedAt > s.savedAt && s.typedAt !== s.failedAt && s.now - s.typedAt >= s.idle;
+/** Whether an autosave is due: something was typed since the last one, and typing has paused. */
+export const autosaveDue = (s: { on: boolean; now: number; typedAt: number; savedAt: number; idle: number; busy: boolean }) =>
+  s.on && !s.busy && s.typedAt > s.savedAt && s.now - s.typedAt >= s.idle;

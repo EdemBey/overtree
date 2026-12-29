@@ -44,6 +44,15 @@ test("bold: never inside a command, a name, or across half a group", () => {
   assert.equal(bold("«see \\ref{a}»"), "\\textbf{«see \\ref{a}»}");
 });
 
+test("a comment never takes the closing brace with it", () => {
+  assert.match(bold("«a % b»"), /^! There is a comment/);
+  assert.match(bold("a % «b»"), /^! There is a comment/);
+  assert.equal(bold("«10\\% a»"), "\\textbf{«10\\% a»}");
+  assert.equal(run("heading", "section", "Intro| % todo"), "\\section{Intro|} % todo");
+  assert.match(run("heading", "section", "% to|do"), /^! This line is a comment/);
+  assert.equal(run("heading", "subsection", "\\section[Short]{Long|}"), "\\subsection[Short]{Long|}");
+});
+
 test("size: put on, changed and taken off", () => {
   assert.equal(run("size", "large", "a «big» dog"), "a {\\large «big»} dog");
   assert.equal(run("size", "tiny", "a {\\large «big»} dog"), "a {\\tiny «big»} dog");

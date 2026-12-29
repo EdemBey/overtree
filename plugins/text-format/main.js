@@ -45,6 +45,15 @@ function groups({ text, from, to }) {
   return found;
 }
 
+/** Where a comment begins in `line`, or its end: a brace after the % would be part of it. */
+function comment(line) {
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "\\") i++;
+    else if (line[i] === "%") return i;
+  }
+  return line.length;
+}
+
 /** The selection without the spaces at its ends; without a selection, the word at the cursor. A sentence if it is no
  * text that can be put into braces. */
 function chosen(s) {
@@ -60,6 +69,8 @@ function chosen(s) {
   if (/\\[a-zA-Z]*$/.test(text.slice(Math.max(0, from - 40), from))) return "Put the cursor in the text, not in a command";
   const inside = groups({ text, from, to })[0];
   if (inside && NAMES.test(inside.cmd) && inside.start < from) return `This is a name in \\${inside.cmd}, not text`;
+  const line = text.lastIndexOf("\n", from - 1) + 1;
+  if (text.slice(line, to).split("\n").some((l) => comment(l) < l.length)) return "There is a comment (%) in the selection or before it: select the text without it";
   let depth = 0;
   for (let i = from; i < to; i++) {
     if (text[i] === "\\") i++;
@@ -119,11 +130,11 @@ function lines({ text, from, to }) {
 /** The heading on the line of the cursor: { level, open, close, start }, or null. */
 function headingAt(s) {
   const { start, end } = lines({ ...s, to: s.from });
-  const m = new RegExp(`^(\\s*)\\\\(${HEADINGS.join("|")})(\\*?)\\s*(?:\\[[^\\]]*\\]\\s*)?\\{`).exec(s.text.slice(start, end));
+  const m = new RegExp(`^(\\s*)\\\\(${HEADINGS.join("|")})(\\*?)\\s*(\\[[^\\]]*\\]\\s*)?\\{`).exec(s.text.slice(start, end));
   if (!m) return null;
   const open = start + m[0].length - 1;
   const close = closing(s.text, open);
-  return close < 0 ? null : { level: m[2], star: m[3], start: start + m[1].length, open, close };
+  return close < 0 ? null : { level: m[2], star: m[3] + (m[4] || ""), start: start + m[1].length, open, close };
 }
 
 /** Makes the line a heading of that level, or by "" plain text again. */
@@ -139,7 +150,8 @@ function heading(s, level) {
   const line = s.text.slice(start, end);
   if (line.includes("\n")) return "A heading is one line: put the cursor in it";
   if (/^\s*\\(begin|end|item|label|input|include|documentclass|usepackage)\b/.test(line)) return "This line is a command, not a title";
-  const title = line.trim();
+  if (!comment(line.trimStart()) && line.trim()) return "This line is a comment";
+  const title = line.slice(0, comment(line)).trim();
   const from = start + line.length - line.trimStart().length;
   const head = `\\${level}{`;
   return { from, to: from + title.length, insert: `${head}${title}}`, select: [from + head.length + title.length, from + head.length + title.length] };

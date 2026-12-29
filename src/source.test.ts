@@ -205,6 +205,8 @@ test("nameAt, madeAt: from a \\ref or a \\cite to where its name is made", () =>
   const at = (word: string) => nameAt(line, line.indexOf(word) + 1);
   assert.deepEqual(["ref{sec", "sec:a", "tab:c", "cref"].map((w) => at(w)?.name), ["sec:a", "sec:a", "tab:c", "fig:b"]);
   assert.deepEqual([at("lamport"), at("p.~2"), at("href"), at("see")], [{ kind: "source", name: "lamport" }, { kind: "source", name: "knuth84" }, null, null]);
+  const more = "\\hyperref[fig:a]{the figure} \\crefrange{a}{b} \\autocites[p.~1]{x}[p.~2]{y} \\crefname{figure}{Fig} \\citestyle{nature} \\nameref{sec:n} \\ref{one}{two}";
+  assert.deepEqual(["hyperref", "fig:a", "{b}", "{y}", "figure}{F", "nature", "sec:n", "two"].map((w) => nameAt(more, more.indexOf(w) + 1)?.name), ["fig:a", "fig:a", "b", "y", undefined, undefined, "sec:n", undefined]);
   const files = new Map([
     ["old.tex", "\\label{sec:a}"],
     ["main.tex", "\\begin{document}\n% \\label{sec:a}\n\\input{ch}"],

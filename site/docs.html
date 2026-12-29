@@ -898,10 +898,10 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <p>A commit does not have to go to the server at once.</p>
   <ul>
     <li><b><kbd>⌘S</kbd></b>, or <b>File</b>, then <b>Save and Commit</b>, commits what you changed and sends nothing. OverTree writes the message. For your own message choose <b>Commit with a Message…</b>. The next Sync sends the commit.</li>
-    <li><b>Autosave to history</b> commits by itself when you have not typed for 30 seconds. These autosaves stay on your computer. You find them in <a href="#compare">Compare</a>, to look at or to restore. Your next commit or Sync puts them all into one commit, so your co-authors never see them, and they leave the lists then.</li>
+    <li><b>Autosave to history</b> keeps your files as they are when you have not typed for 30 seconds. You find the last 200 autosaves in the menus of <a href="#compare">Compare</a>, to look at or to restore. They are kept apart from your branch, on your computer only: no Sync and no <code>git push</code> sends them, and what you staged yourself stays as it is.</li>
   </ul>
   <p>To switch autosaves off, or to choose another time, open <b>File</b>, then <b>Commit and Sync by Itself…</b>. The same window has the switch and the time of <a href="#sync-auto">Auto-sync</a>.</p>
-  <p>There are no autosaves while a merge waits for you, while an AI agent works, or while Compare is open. If git refuses one, the status line says why, and OverTree tries again after you type something.</p>
+  <p>There are no autosaves while a merge waits for you or while an AI agent works. New files that look private or built, such as <code>.env</code> or <code>.aux</code>, are left out.</p>
 
   <h3 id="sync-state">The state beside the button</h3>
   <p>Beside <b>Sync</b> is a small button with the state of the project, for example <b>main · ↑1 ↓2 · 3 changed</b>.</p>
@@ -911,7 +911,6 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
     <tr><td><b>↑1</b></td><td>Commits of yours that the server does not have yet.</td></tr>
     <tr><td><b>↓2</b></td><td>Commits of your co-authors that you do not have. This is as of the last time OverTree asked the server. It asks when you open the project, when you come back to the window after five minutes, and when you press Sync.</td></tr>
     <tr><td><b>3 changed</b></td><td>Files you changed and have not committed.</td></tr>
-    <tr><td><b>autosaved</b></td><td>All you changed is in autosaves. Your next commit or Sync makes one commit of them.</td></tr>
     <tr><td><b>local only</b></td><td>This branch has no branch on the server. A sync commits, but cannot merge or push.</td></tr>
     <tr><td><b>up to date</b></td><td>Nothing to do.</td></tr>
     <tr><td><b>unfinished merge</b></td><td>A merge stopped at a conflict. See below.</td></tr>
@@ -919,7 +918,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 
   <h3 id="sync-message">The commit message</h3>
   <p>You do not have to write one. Sync writes it from the changes: the subject names the sections you edited, in the order of the paper, then the files added, removed or renamed. Under it is one line for each file, with the words added and removed, for example <code>main.tex: Results (+12 −3 words)</code>. When it cannot tell what changed, it says <i>Update</i>.</p>
-  <p>To read or change the message first, click the state beside the button while it says <i>changed</i> or <i>autosaved</i>. A field opens with the message. Type your own subject, then press Enter or <b>Sync</b>. <b>Commit</b> commits on this computer only. Esc or <b>Cancel</b> goes back. An empty field means the written message.</p>
+  <p>To read or change the message first, click the state beside the button while it says <i>changed</i>. A field opens with the message. Type your own subject, then press Enter or <b>Sync</b>. <b>Commit</b> commits on this computer only. Esc or <b>Cancel</b> goes back. An empty field means the written message.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/commit.png"><img loading="lazy" src="shots/light/commit.png" alt="The message OverTree wrote from the changes, open for editing" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/commit.png"><img loading="lazy" src="shots/dark/commit.png" alt="The message OverTree wrote from the changes, open for editing" width="2880" height="1800"></a><figcaption aria-hidden="true">The message OverTree wrote from the changes, open for editing</figcaption></figure>
 
   <h3 id="sync-conflict">When you and a co-author changed the same text</h3>
