@@ -55,6 +55,11 @@ pub(crate) struct Discard {
     pub(crate) stay: Vec<String>,
 }
 
+/// Whether `f` is in a folder of the user's own that git never gets.
+fn private(f: &str) -> bool {
+    PRIVATE.iter().any(|d| f.split('/').next().is_some_and(|top| top.eq_ignore_ascii_case(d)))
+}
+
 fn names(out: &str) -> impl Iterator<Item = &str> {
     out.split('\0').filter(|f| !f.is_empty())
 }
@@ -69,13 +74,17 @@ fn nothing_in_the_way(path: &Path, kept: &Files, there: &Files) -> Result<(), St
     let real = |f: &str| path.join(f).canonicalize().ok();
     // both are worked out once, and only where something is found in the place of a new name
     let kept_real = std::cell::OnceCell::new();
-    let kept_real = || kept_real.get_or_init(|| kept.keys().filter_map(|k| real(k)).collect::<HashSet<PathBuf>>());
+    // of a link only the link is kept, not the file it leads to
+    let kept_real = || kept_real.get_or_init(|| kept.iter().filter(|(_, (m, _))| m != "120000").filter_map(|(k, _)| real(k)).collect::<HashSet<PathBuf>>());
     let lost = std::cell::OnceCell::new();
-    let lost = || {
-        lost.get_or_init(|| {
-            let disk = run_git(git(path).args(["ls-files", "-z", "--cached", "--others"])).unwrap_or_default();
-            names(&disk).filter(|f| !kept.contains_key(*f)).filter_map(|f| Some((real(f)?, f.trim_end_matches('/').to_string()))).collect::<Vec<_>>()
-        })
+    let lost = || -> Result<&Vec<(PathBuf, String)>, String> {
+        if lost.get().is_none() {
+            let disk = run_git(git(path).args(["ls-files", "-z", "--cached", "--others"]))?;
+            // of a repository inside only its commit is kept
+            let not_kept = names(&disk).filter(|f| kept.get(*f).is_none_or(|(m, _)| m == "160000"));
+            let _ = lost.set(not_kept.filter_map(|f| Some((real(f)?, f.trim_end_matches('/').to_string()))).collect());
+        }
+        Ok(lost.get().unwrap())
     };
     for (f, (mode, _)) in there {
         if kept.get(f).is_some_and(|(m, _)| (m == "160000") == (mode == "160000")) {
@@ -90,7 +99,7 @@ fn nothing_in_the_way(path: &Path, kept: &Files, there: &Files) -> Result<(), St
                 }
                 if end == f.len() {
                     let dir = real(part);
-                    if let Some((_, mine)) = lost().iter().find(|(r, _)| dir.as_ref().is_some_and(|d| r.starts_with(d))) {
+                    if let Some((_, mine)) = lost()?.iter().find(|(r, _)| dir.as_ref().is_some_and(|d| r.starts_with(d))) {
                         return refuse(mine);
                     }
                 }
@@ -98,7 +107,7 @@ fn nothing_in_the_way(path: &Path, kept: &Files, there: &Files) -> Result<(), St
             }
             let is_kept = if meta.is_symlink() { kept.keys().any(|k| k.to_lowercase() == part.to_lowercase()) } else { real(part).is_some_and(|r| kept_real().contains(&r)) };
             if !is_kept {
-                let mine = lost().iter().find(|(r, _)| Some(r) == real(part).as_ref()).map_or(part, |(_, f)| f);
+                let mine = lost()?.iter().find(|(r, _)| Some(r) == real(part).as_ref()).map_or(part, |(_, f)| f);
                 return refuse(mine);
             }
             break;
@@ -125,16 +134,15 @@ pub(crate) fn look(path: &Path) -> Result<(Discard, String), String> {
     // without a common version everything that is not on the server's side is the user's
     let base = run_git(git(path).args(["merge-base", &head, to])).unwrap_or_else(|_| to.clone());
     let tree = files_tree(path)?;
-    let ours = |f: &str| PRIVATE.iter().any(|d| f.split('/').next().is_some_and(|top| top.eq_ignore_ascii_case(d)));
     let (kept, there) = (blobs(path, &tree)?, blobs(path, to)?);
-    if let Some(f) = there.keys().find(|f| ours(f)) {
+    if let Some(f) = there.keys().find(|f| private(f)) {
         return Err(format!("a co-author published {f}, which is private to each computer and would replace yours. Ask them to delete it from the project"));
     }
     nothing_in_the_way(path, &kept, &there)?;
 
     let diff = run_git(git(path).args(["diff-tree", "-r", "-z", "--name-status", "--no-renames", &base, &tree]))?;
     let diff: Vec<&str> = names(&diff).collect();
-    let files = diff.chunks_exact(2).filter(|c| !ours(c[1])).filter_map(|c| match (c[0], there.contains_key(c[1])) {
+    let files = diff.chunks_exact(2).filter(|c| !private(c[1])).filter_map(|c| match (c[0], there.contains_key(c[1])) {
         ("D", true) => Some((c[1].to_string(), "returned")),
         ("D", false) => None, // they deleted it too
         (_, true) => Some((c[1].to_string(), "back")),
@@ -142,11 +150,14 @@ pub(crate) fn look(path: &Path) -> Result<(Discard, String), String> {
     });
     let new = run_git(git(path).args(["ls-files", "-z", "--others", "--exclude-standard"]))?;
     let ignored = run_git(git(path).args(["ls-files", "-z", "--others", "--ignored", "--directory", "--exclude-per-directory=.gitignore"]))?;
-    let mut stay: Vec<String> = names(&new).filter(|f| !kept.contains_key(*f)).chain(names(&ignored)).filter(|f| !ours(f)).map(String::from).collect();
+    let mut stay: Vec<String> = names(&new).filter(|f| !kept.contains_key(*f)).chain(names(&ignored)).filter(|f| !private(f)).map(String::from).collect();
     stay.sort();
     stay.dedup();
     Ok((Discard { key: format!("{branch} {head} {to} {tree}"), files: files.collect(), commits: commits(path, &head, to)?, stay, server }, tree))
 }
+
+/// How the error begins if not everything could be put back: the UI stops Auto-sync then.
+const HALF: &str = "The discard stopped half-way, and some files could not be put back";
 
 /// Makes the files and the branch what the server has, or what the last commit has where there is no server. Only if
 /// everything is as it was when the user agreed (`key`); else the error is `CHANGED`. What was here is kept first, and
@@ -173,12 +184,22 @@ pub(crate) fn discard(path: &Path, key: &str) -> Result<(String, Vec<String>), S
     // the index as it is, with its flags: the way back
     let index = PathBuf::from(run(&["rev-parse", "--absolute-git-dir"]).map_err(why)?).join("index");
     let saved = index.with_extension("overtree-discard");
-    fs::copy(&index, &saved).map_err(|e| why(e.to_string()))?;
+    // with its own time, as in `programs::apart`: by that git knows which files to read again
+    let keep = || fs::copy(&index, &saved).and_then(|_| fs::File::options().write(true).open(&saved)?.set_modified(fs::metadata(&index)?.modified()?));
+    keep().map_err(|e| why(e.to_string()))?;
     let back = |e: String| {
         let _ = fs::rename(&saved, &index);
         why(e)
     };
-    let in_compare = |e: String| format!("{}. All you had is in Compare, as “Before discarding my changes”", back(e));
+    // after files were written: whether they are all as they were is looked at, not assumed (the disk may be full)
+    let undone = |e: String| {
+        let said = back(e);
+        let kept = "All you had is in Compare, as “Before discarding my changes”";
+        match files_tree(path) {
+            Ok(now) if now == tree => format!("{said}. {kept}"),
+            _ => format!("{HALF}: {}. {kept}. Look at your files before you sync", said.trim_start_matches("Nothing was discarded: ")),
+        }
+    };
 
     // the index gets exactly the files that are kept, new ones too. From there git goes to the server's side as a
     // checkout does: it removes and writes only what differs, and refuses where the disk has something else than the
@@ -190,7 +211,7 @@ pub(crate) fn discard(path: &Path, key: &str) -> Result<(String, Vec<String>), S
     blobs(path, &tree).and_then(|kept| nothing_in_the_way(path, &kept, &blobs(path, &to)?)).map_err(back)?;
     if let Err(e) = run(&["read-tree", "-m", "-u", &tree, &to]) {
         put_back(path, &tree, &to);
-        return Err(in_compare(e));
+        return Err(undone(e));
     }
     // only from the commit that was looked at: one made in a terminal meanwhile stays on the branch
     if let Err(e) = run(&["update-ref", "-m", "overtree: discard my changes", "HEAD", &to, &head]) {
@@ -198,7 +219,7 @@ pub(crate) fn discard(path: &Path, key: &str) -> Result<(String, Vec<String>), S
             let _ = run(&["read-tree", &tree]);
             put_back(path, &tree, &to);
         }
-        return Err(in_compare(e));
+        return Err(undone(e));
     }
     let _ = fs::remove_file(&saved);
 
@@ -206,7 +227,7 @@ pub(crate) fn discard(path: &Path, key: &str) -> Result<(String, Vec<String>), S
     let left = left.map_or(vec!["git could not say which files".into()], |s| {
         // "XY name"; of the new files a sync refuses the private-looking ones and repositories inside by itself
         let s = String::from_utf8_lossy(&s).into_owned();
-        names(&s).filter_map(|l| l.split_at_checked(3)).filter(|(tag, f)| *tag != "?? " || !(f.ends_with('/') || not_to_publish(f))).map(|(_, f)| f.to_string()).collect()
+        names(&s).filter_map(|l| l.split_at_checked(3)).filter(|(tag, f)| !private(f) && (*tag != "?? " || !(f.ends_with('/') || not_to_publish(f)))).map(|(_, f)| f.to_string()).collect()
     });
     Ok((was, left))
 }
@@ -218,7 +239,10 @@ pub(crate) fn put_back(path: &Path, tree: &str, to: &str) {
     // whether the disk has at `f` what git writes there for `to`
     let written = |f: &str, mode: &str| {
         let at = path.join(f);
+        // through a linked folder it would be a file outside the project
+        let linked = f.match_indices('/').any(|(i, _)| path.join(&f[..i]).is_symlink());
         match mode {
+            _ if linked => false,
             "160000" => false,
             "120000" => fs::read_link(&at).is_ok_and(|l| git_bytes(path, &["cat-file", "blob", &format!("{to}:{f}")]).is_ok_and(|b| l.to_string_lossy().as_bytes() == b)),
             _ => at.symlink_metadata().is_ok_and(|m| m.is_file()) && fs::read(&at).is_ok_and(|d| git_bytes(path, &["cat-file", "--filters", &format!("{to}:{f}")]).is_ok_and(|b| b == d)),

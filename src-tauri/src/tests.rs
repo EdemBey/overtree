@@ -1620,6 +1620,54 @@ fn a_discard_that_cannot_keep_or_cannot_finish_loses_nothing() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_discard_does_not_take_a_link_for_the_file_it_leads_to() {
+    use std::os::unix::fs::symlink;
+    let (d, me, them) = mine_and_theirs("discard-links");
+    fs::write(me.join(".git/info/exclude"), "data.csv\n").unwrap();
+    fs::write(me.join("data.csv"), "mine, kept nowhere\n").unwrap();
+    symlink("data.csv", me.join("latest.csv")).unwrap();
+    fs::write(them.join("data.csv"), "theirs\n").unwrap();
+    sync(&them, "Data").unwrap();
+    g(&me, &["fetch", "-q"]);
+    assert!(look(&me).unwrap_err().contains("data.csv"));
+    assert_eq!(fs::read_to_string(me.join("data.csv")).unwrap(), "mine, kept nowhere\n");
+    // a folder of mine that is a link now: what it leads to is outside the project, and an undo leaves it alone
+    let out = d.0.join("shared");
+    fs::create_dir(&out).unwrap();
+    fs::write(out.join("a.tex"), "a\n").unwrap();
+    fs::create_dir(them.join("figs")).unwrap();
+    fs::write(them.join("figs/a.tex"), "a\n").unwrap();
+    sync(&them, "Figures").unwrap();
+    g(&me, &["fetch", "-q"]);
+    symlink(&out, me.join("figs")).unwrap();
+    let tree = files_tree(&me).unwrap();
+    g(&me, &["read-tree", &tree]);
+    put_back(&me, &tree, "origin/main");
+    assert!(out.join("a.tex").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discard_that_cannot_put_a_file_back_says_so() {
+    let (_d, me, them) = mine_and_theirs("discard-half-undone");
+    // a file git can store and cannot write out again, as on a full disk
+    fs::write(them.join("fig.txt"), "theirs\n").unwrap();
+    fs::write(them.join(".gitattributes"), "fig.txt filter=cut\n").unwrap();
+    sync(&them, "Figure").unwrap();
+    g(&me, &["fetch", "-q"]);
+    fs::write(me.join("fig.txt"), "mine\n").unwrap();
+    fs::write(me.join(".gitattributes"), "fig.txt filter=cut\n").unwrap();
+    for (k, v) in [("filter.cut.clean", "cat"), ("filter.cut.smudge", "exit 1"), ("filter.cut.required", "true")] {
+        g(&me, &["config", k, v]);
+    }
+    let said = discard(&me, &look(&me).unwrap().0.key).unwrap_err();
+    assert!(said.starts_with("The discard stopped half-way") && said.contains("is in Compare"), "{said}");
+    let was = list_autosaves(me.clone()).into_iter().find(|c| c.summary.starts_with("Before")).unwrap().sha;
+    assert_eq!(g(&me, &["show", &format!("{was}:fig.txt")]), "mine");
+}
+
 #[test]
 fn a_discard_names_what_the_next_sync_would_still_send() {
     // my own .gitignore was hiding a file; without it the file is an ordinary new one
@@ -1805,6 +1853,20 @@ fn a_discard_leaves_the_text_in_a_submodule_alone() {
     g(&me, &["fetch", "-q"]);
     assert!(look(&me).unwrap_err().contains("sub"));
     assert_eq!(fs::read_to_string(me.join("sub/s.tex")).unwrap(), "more of mine\n");
+    // or a file of the folder that such a repository is in
+    let (_d, me, them) = mine_and_theirs("discard-submodule-in");
+    g(&me, &["reset", "-q", "--hard", "origin/main"]);
+    g(&me, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &sub.to_string_lossy(), "lib/sub"]);
+    g(&me, &["commit", "-q", "-m", "Submodule"]);
+    g(&me, &["push", "-q"]);
+    fs::write(me.join("lib/sub/s.tex"), "mine\n").unwrap();
+    g(&them, &["pull", "-q"]);
+    g(&them, &["rm", "-q", "--cached", "lib/sub"]);
+    fs::remove_dir_all(them.join("lib")).unwrap();
+    fs::write(them.join("lib"), "a file\n").unwrap();
+    sync(&them, "A file").unwrap();
+    g(&me, &["fetch", "-q"]);
+    assert!(look(&me).unwrap_err().contains("lib/sub"));
     assert_ne!(fs::read_to_string(me.join("main.tex")).unwrap(), "bad\n");
 }
 

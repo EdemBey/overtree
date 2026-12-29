@@ -789,7 +789,13 @@ export async function discardChanges() {
       }
     }
   } catch (e) {
-    if (isOpen(p)) (await afterGit(p), fail(e)); // a failure half-way is on the disk
+    const half = String(e).startsWith("The discard stopped half-way");
+    if (half) localStorage.setItem(`autosync:${p.path}`, "0"); // it would send what is damaged
+    if (isOpen(p)) {
+      if (half && autoBox.checked) autoBox.click();
+      await afterGit(p); // what was written is on the disk
+      fail(e);
+    } else (project ? status : say)(`${p.name}: ${e}`, true);
   } finally {
     syncing = false;
     syncBtn.disabled = false;
