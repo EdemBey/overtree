@@ -52,7 +52,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Desktop app for working on Overleaf (and any git-hosted) LaTeX projects locally";
+    description = "Desktop app for writing LaTeX with co-authors through git";
     homepage = "https://github.com/EdemBey/overtree";
     mainProgram = "overtree";
     platforms = lib.platforms.linux;
