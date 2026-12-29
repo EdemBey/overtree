@@ -433,6 +433,17 @@ export const SHOTS = [
     },
   },
   {
+    name: "text-format",
+    open: { plugins: ["text-format"] },
+    async run({ page, file }) {
+      await openPaper(page, { file: "sections/results.tex" });
+      await page.waitForSelector("#pluginbar iframe");
+      await page.locator(".cm-line").nth(4).click({ position: { x: 120, y: 8 } });
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: file("text-format") });
+    },
+  },
+  {
     name: "one-file",
     async run({ page, file }) {
       await openPaper(page, { file: "sections/results.tex" });

@@ -24,7 +24,7 @@ const MAX_INDEX: u64 = 2 << 20;
 const MAX_STORAGE: usize = 1 << 20;
 const MAX_TEXT: u64 = 4 << 20; // a project file read or written for a plugin
 const MAX_LISTED: usize = 5000;
-const API: u32 = 1;
+const API: u32 = 2; // the newest; the ones before are spoken too
 
 /// Held while the plugins' files or state are changed, so two installs cannot meet halfway.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -49,6 +49,9 @@ pub struct Manifest {
     pub main: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
+    /// `bar`: a row over the editor. Without it the plugin has a pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
     /// Names of environment variables the plugin may set on the programs it starts.
@@ -124,8 +127,11 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
     if !id_ok(&m.id) {
         return Err(format!("bad id {:?}: lower-case letters, digits and dashes, 2 to 41 characters", m.id));
     }
-    if m.api != API {
+    if !(1..=API).contains(&m.api) {
         return Err(format!("{}: this OverTree speaks plugin api {API}, the plugin wants {}", m.id, m.api));
+    }
+    if m.place.as_deref().is_some_and(|p| p != "bar" || m.api < 2) {
+        return Err(format!("{}: place can only be bar, with api 2", m.id));
     }
     if !semver_ok(&m.version) {
         return Err(format!("{}: {:?} is not a version like 1.2.3", m.id, m.version));
@@ -823,6 +829,7 @@ mod tests {
             homepage: None,
             main: "main.js".into(),
             style: None,
+            place: None,
             permissions: permissions.iter().map(|s| s.to_string()).collect(),
             env: vec![],
         }
@@ -873,7 +880,10 @@ mod tests {
         bad(&|m| m.id = "a".into());
         bad(&|m| m.version = "1.0".into());
         bad(&|m| m.version = "01.0.0".into());
-        bad(&|m| m.api = 2);
+        bad(&|m| m.api = 0);
+        bad(&|m| m.api = 3);
+        bad(&|m| m.place = Some("bar".into())); // of api 2, and this is 1
+        bad(&|m| (m.api, m.place) = (2, Some("top".into())));
         bad(&|m| m.main = "../main.js".into());
         bad(&|m| m.style = Some("/x.css".into()));
         bad(&|m| m.permissions.push("network".into()));

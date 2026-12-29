@@ -550,7 +550,7 @@
   <tr><td><kbd>⌘S</kbd></td><td>Save now.</td></tr>
 </table>
 <p>The full list of keys is in <a href="#keys">Keyboard shortcuts</a>.</p>
-<p>Right-click in the text to get a menu with <b>Comment for co-authors</b>, <b>Comment out</b>, <b>Show in PDF</b>, <b>Cut</b>, <b>Copy</b> and <b>Paste</b>. On a command that names a file of the project, such as <code>\input{…}</code> or <code>\includegraphics{…}</code>, there is also <b>Show … in Files</b>: it goes to that file in the list on the left. <kbd>Space</kbd> then opens it. On Linux, and in Vim mode on Windows, you get the system menu. Hold <kbd>⇧</kbd> while you right-click to get the system menu anywhere, for example to see spelling suggestions.</p>
+<p>Right-click in the text to get a menu with <b>Comment for co-authors</b>, <b>Comment out</b>, <b>Show in PDF</b>, <b>Cut</b>, <b>Copy</b> and <b>Paste</b>. On a command that names a file of the project, such as <code>\input{…}</code> or <code>\includegraphics{…}</code>, there is also <b>Show … in Files</b>: it goes to that file in the list on the left. <kbd>Space</kbd> then opens it. <b>Go to …</b> opens the file itself; on <code>\ref{…}</code> it goes to the <code>\label</code>, and on <code>\cite{…}</code> to the source in the <code>.bib</code> file. <kbd>⌘</kbd>-click does the same. On Linux, and in Vim mode on Windows, you get the system menu. Hold <kbd>⇧</kbd> while you right-click to get the system menu anywhere, for example to see spelling suggestions.</p>
 
 <h3 id="editor-comment">Comments for co-authors</h3>
 <p>Press <kbd>⇧⌘C</kbd> (or use the right-click menu). OverTree adds a line above the cursor line:</p>
@@ -1228,7 +1228,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 </ul>
 
 <h2 id="plugins">Plugins</h2>
-<p>A plugin adds a pane to the project window. Open it from the <b>Tools</b> menu, and choose it there again to close it. The AI assistant has a button in the bar instead. Plugins are small programs written by people. OverTree includes none by default. You can install the ones from the official list, or load your own. The two official ones are <b>AI assistant</b> (see <a href="#assistant">AI assistant</a>) and <b>Word count</b>.</p>
+<p>A plugin adds a pane to the project window. Open it from the <b>Tools</b> menu, and choose it there again to close it. The AI assistant has a button in the bar instead. Plugins are small programs written by people. OverTree includes none by default. You can install the ones from the official list, or load your own. The official ones are <b>AI assistant</b> (see <a href="#assistant">AI assistant</a>), <b>Word count</b> and <b>Text format</b>.</p>
 <p>To write one yourself, see <a href="plugins.html">Writing a plugin</a>.</p>
 
 <h3 id="plugins-manage">Install and manage</h3>
@@ -1281,6 +1281,17 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 </ul>
 <p class="note">This is a rough count made by reading the source. A journal's own counter can give another number.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/word-count.png"><img loading="lazy" src="shots/light/word-count.png" alt="The words of each section, beside the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/word-count.png"><img loading="lazy" src="shots/dark/word-count.png" alt="The words of each section, beside the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">The words of each section, beside the PDF</figcaption></figure>
+
+<h3 id="plugins-textformat">Text format</h3>
+<p>The <b>Text format</b> plugin puts a bar over the editor, like the one of a word processor. It writes plain LaTeX that needs no package. To hide the bar or to show it again, choose <b>Tools</b>, then <b>Text format</b>.</p>
+<ul>
+  <li>The first list shows what the line of the cursor is: text, or a heading. Choose another to change it. A label after the heading stays.</li>
+  <li><b>Size</b> changes the size of the selected text. <b>Normal</b> takes it off.</li>
+  <li><b>B</b>, <b>I</b>, <b>U</b>, <b>T</b> and <b>Aa</b> are bold, italic, underlined, typewriter and small capitals. They change the selected text, or the word at the cursor. Press again to take it off.</li>
+  <li><b>Insert</b> makes the lines a list, a quote or centred text, and adds a footnote, a formula or a table.</li>
+</ul>
+<p>One <kbd>⌘Z</kbd> undoes one press. If the selection cuts a command in half, nothing is changed and the status bar says why.</p>
+<figure class="shot"><a class="shot-light" href="shots/light/text-format.png"><img loading="lazy" src="shots/light/text-format.png" alt="The bar of the Text format plugin over the editor" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/text-format.png"><img loading="lazy" src="shots/dark/text-format.png" alt="The bar of the Text format plugin over the editor" width="2880" height="1800"></a><figcaption aria-hidden="true">The bar of the Text format plugin over the editor</figcaption></figure>
 
   <h2 id="settings">Settings</h2>
   <p>Settings is one window for every sign-in, for the AI agents on your computer, and for what the assistant has used. Open it with <kbd>⌘,</kbd> (<kbd>Ctrl+,</kbd>), with the <b>⋯</b> button on the project list, or from the menu (see <a href="#start-menu">The menu</a>). It has two tabs. <b>Close</b>, a click outside it, or Esc closes it.</p>
@@ -1341,6 +1352,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <tr><th>Keys</th><th>What it does</th></tr>
   <tr><td><kbd>⌘B</kbd></td><td>Bold: <code>\textbf{…}</code></td></tr>
   <tr><td><kbd>⌘I</kbd></td><td>Italic: <code>\textit{…}</code></td></tr>
+  <tr><td><kbd>⌘</kbd>-click</td><td>On <code>\ref</code>, <code>\cite</code>, <code>\input</code>, <code>\includegraphics</code> and the like: go to the label, the source or the file</td></tr>
   <tr><td><kbd>⌘/</kbd></td><td>Comment out, or back</td></tr>
   <tr><td><kbd>⇧⌘C</kbd></td><td>A signed comment for co-authors</td></tr>
   <tr><td><kbd>↵</kbd></td><td>In a completion: take the pick</td></tr>

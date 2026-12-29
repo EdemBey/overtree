@@ -2,7 +2,8 @@
 // order, and what a permission says in words. Plain functions, so that node tests them. The page checks a call with
 // `allow` before it does anything, and the backend checks the permission again on its own.
 
-export const API = 1;
+/** The newest plugin api this app speaks; it speaks the ones before too. 2: `editor.get`, `editor.replace` and `place`. */
+export const API = 2;
 
 /** Version order after semver: -1, 0 or 1. A pre-release is lower than its release; `+build` is ignored. */
 export function compareVersions(a: string, b: string): number {
@@ -87,6 +88,15 @@ export function requires(m: string, a: unknown[]): string[] {
       path(m, a[0]);
       if (a[1] !== undefined && !(Number.isInteger(a[1]) && (a[1] as number) >= 1)) bad(m, "the line is a whole number from 1");
       return ["project:read"]; // it shows the file's text
+    case "editor.get":
+      return ["project:read"];
+    case "editor.replace": {
+      const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+      if (!whole(a[0]) || !whole(a[1]) || (a[0] as number) > (a[1] as number)) bad(m, "from and to are places in the text");
+      str(m, a[2], "the text", 1 << 20);
+      if (a[3] !== undefined && !(Array.isArray(a[3]) && a[3].length === 2 && a[3].every(whole))) bad(m, "the selection is two places in the text");
+      return ["project:write"];
+    }
     case "link":
       if (!/^https?:\/\/[^\s\u0000-\u001f]+$/i.test(str(m, a[0], "the link", 1000))) bad(m, "only http and https links can be opened");
       return []; // the user is asked each time

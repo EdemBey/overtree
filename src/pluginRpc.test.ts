@@ -24,6 +24,8 @@ test("a call asks for what it touches", () => {
   assert.throws(() => requires("install", ["/bin/sh"]), TypeError);
   assert.deepEqual(requires("editor.open", ["main.tex", 3]), ["project:read"]);
   assert.deepEqual(requires("files.picture", ["img/a.png"]), ["project:read"]);
+  assert.deepEqual([requires("editor.get", []), requires("editor.replace", [1, 2, "x", [1, 2]]), requires("editor.replace", [0, 0, "x"])], [["project:read"], ["project:write"], ["project:write"]]);
+  for (const wrong of [[2, 1, "x"], [-1, 1, "x"], [0, 1.5, "x"], [0, 1, 2], [0, 1, "x", [1]], [0, 1, "x", "all"]]) assert.throws(() => requires("editor.replace", wrong), TypeError);
   for (const free of [["link", ["https://a.b/c"]], ["project", []], ["stop", []], ["status", ["hi"]], ["storage.get", ["k"]], ["storage.set", ["k", 1]]] as const) assert.deepEqual(requires(free[0], [...free[1]]), [], free[0]);
 });
 

@@ -65,7 +65,7 @@ window.addEventListener("keydown", function(e){
   if (!e.repeat) parent.postMessage({ ot: "key", code: code }, "*");
 }, true);
 var api = {
-  api: 1,
+  api: 2,
   project: function(){ return call("project", []); },
   on: function(name, f){
     if (!subs[name] || typeof f !== "function") throw new TypeError("overtree.on: 'project' or 'theme', and a function");
@@ -84,7 +84,11 @@ var api = {
   install: function(program){ return call("install", [program]); },
   backlog: function(){ return call("backlog", []); },
   compare: function(){ return call("compare", []); },
-  editor: { open: function(rel, line){ return call("editor.open", [rel, line]); } },
+  editor: {
+    open: function(rel, line){ return call("editor.open", [rel, line]); },
+    get: function(){ return call("editor.get", []); },
+    replace: function(from, to, text, select){ return call("editor.replace", [from, to, text, select]); }
+  },
   link: function(url){ return call("link", [url]); },
   status: function(text, error){ return call("status", [String(text), !!error]); },
   storage: {

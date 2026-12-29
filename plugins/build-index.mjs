@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MAX_FILES = 40;
 const MAX_TOTAL = 5 << 20;
-const FIELDS = ["id", "name", "version", "api", "description", "author", "homepage", "main", "style", "permissions", "env"];
+const FIELDS = ["id", "name", "version", "api", "description", "author", "homepage", "main", "style", "place", "permissions", "env"];
 const SEMVER = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 const TEXT = /\.(js|mjs|css|json|html|svg|txt|md)$/i;
 const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])$/i;
@@ -36,7 +36,8 @@ export function checkManifest(id, raw) {
   for (const k of Object.keys(m)) if (!FIELDS.includes(k)) bad(`unknown field "${k}"`);
   if (m.id !== id) bad(`id is "${m.id}", the folder is called "${id}"`);
   if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(m.id)) bad("id: lower-case letters, digits and dashes, 2 to 41 characters");
-  if (m.api !== 1) bad("api must be 1");
+  if (m.api !== 1 && m.api !== 2) bad("api must be 1 or 2");
+  if (m.place !== undefined && (m.place !== "bar" || m.api < 2)) bad('place can only be "bar", with api 2');
   if (typeof m.version !== "string" || !SEMVER.test(m.version)) bad(`version "${m.version}" is not like 1.2.3`);
   for (const [k, max] of [["name", 60], ["author", 80], ["description", 400]]) {
     if (typeof m[k] !== "string" || !m[k].trim() || m[k].length > max || /[\u0000-\u001f\u007f]/.test(m[k])) bad(`${k} is missing, too long (${max} at most) or has control characters`);

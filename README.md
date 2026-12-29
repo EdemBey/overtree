@@ -286,6 +286,8 @@ The Plugins window installs, updates and removes them. Each plugin runs shut off
 
 **Word count**, in the *Tools* menu, shows the words of each section.
 
+**Text format** puts a bar over the editor with headings, sizes, bold, lists and tables, like a word processor.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/word-count.png">
   <img alt="The Word count pane beside the PDF" src="site/shots/light/word-count.png">

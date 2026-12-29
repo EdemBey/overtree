@@ -23,8 +23,9 @@ import { agentMarks, lastEdited } from "./edits";
 import { showInFiles, stopNaming } from "./files";
 import { renameBib } from "./zotero";
 import { dropAsset, openAsset, SHOWN } from "./viewer";
-import { definedAt, fileAt, inputOf, loadsOf, neededEngines, preambleFiles, reached, usesOf, usesOfFile } from "./source";
+import { definedAt, fileAt, inputOf, loadsOf, madeAt, nameAt, neededEngines, preambleFiles, reached, usesOf, usesOfFile } from "./source";
 import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
+import { mac as isMac } from "./keys";
 import { besideMain, columnName, parseCsv, unreadable } from "./csv";
 import dataSty from "./overtree-data.sty?raw";
 import { Menu } from "@tauri-apps/api/menu";
@@ -359,6 +360,37 @@ const keys = Prec.high(
   ]),
 );
 
+/** What the command at a place of the text names, and the way there: a label, a source, or a file of the project. */
+function linkAt(pos: number): { text: string; go: () => Promise<void> } | null {
+  const line = view.state.doc.lineAt(pos);
+  const what = nameAt(line.text, pos - line.from);
+  if (what)
+    return {
+      text: what.name,
+      go: async () => {
+        const p = project;
+        const to = madeAt(what, mainFile(), await readAll(/\.(tex|bib)$/));
+        if (p !== project) return;
+        if (to) await openFile(...to);
+        else status(`The project has no ${what.kind === "label" ? `\\label{${what.name}}` : `source ${what.name}`}`, true);
+      },
+    };
+  const rel = fileAt(line.text, pos - line.from, mainFile(), listed());
+  return rel ? { text: rel.slice(rel.lastIndexOf("/") + 1), go: () => (SHOWN.test(rel) ? openAsset(rel) : openFile(rel)) } : null;
+}
+// ⌘-click (Ctrl-click) on \ref, \cite, \input and the like goes there, as in VS Code; elsewhere it adds a cursor, as before
+const follows = EditorView.domEventHandlers({
+  mousedown(e, v) {
+    if (e.button || e.shiftKey || e.altKey || !(isMac ? e.metaKey : e.ctrlKey)) return false;
+    const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+    const link = pos === null ? null : linkAt(pos);
+    if (!link) return false;
+    e.preventDefault();
+    link.go().catch(fail);
+    return true;
+  },
+});
+
 /** A comment for the co-authors: a `%` line above the cursor's line, signed and dated. Git carries it to them and
  * the PDF does not print it. `text` is the comment, when it is written already (a PDF note). False when the editor
  * is held and nothing was written. */
@@ -384,12 +416,14 @@ view.contentDOM.addEventListener("contextmenu", (e) => {
   view.focus();
   const does = (text: string, accelerator: string | undefined, run: () => unknown) => ({ text, accelerator, action: () => void run() });
   const line = view.state.doc.lineAt(pos ?? from);
+  const link = linkAt(pos ?? from);
   const named = fileAt(line.text, (pos ?? from) - line.from, mainFile(), listed());
   Menu.new({
     items: [
       does("Comment for co-authors", "CmdOrCtrl+Shift+C", () => addComment()),
       does("Comment out", "CmdOrCtrl+/", () => toggleComment(view)),
       does("Show in PDF", "CmdOrCtrl+Alt+J", () => showInPdf().catch(fail)),
+      ...(link ? [does(`Go to ${link.text}`, undefined, () => link.go().catch(fail))] : []),
       ...(named ? [does(`Show ${named.slice(named.lastIndexOf("/") + 1)} in Files`, undefined, () => showInFiles(named))] : []),
       { item: "Separator" },
       { item: "Cut" },
@@ -700,6 +734,7 @@ export function show(rel: string, text: string) {
       extensions: [
         vimSlot.of(vimOn ? vim({ status: true }) : []),
         keys,
+        follows,
         flashField,
         basicSetup,
         StreamLanguage.define(stex),

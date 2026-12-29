@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bareWord, chooseSource, definedAt, dropNotes, fileAt, findPassage, findPrinted, holdsContext, movedBy, neededEngines, pickInLine, pickWord, inputOf, preambleFiles, printedParts, rankSources, reached, sourceText, usesOf, usesOfFile } from "./source.ts";
+import { bareWord, chooseSource, definedAt, dropNotes, fileAt, findPassage, findPrinted, holdsContext, movedBy, neededEngines, pickInLine, pickWord, inputOf, madeAt, nameAt, preambleFiles, printedParts, rankSources, reached, sourceText, usesOf, usesOfFile } from "./source.ts";
 
 test("movedBy: a folder takes what is in it along, and no file of a like name", () => {
   const renamed = movedBy("ch", "parts/one");
@@ -198,6 +198,23 @@ test("usesOfFile: what is easily missed, what is no use, and big files", () => {
   usesOfFile("pre.tex", "main.tex", big, [...big.keys()]);
   definedAt("1 2 3 4 ".repeat(20000), 1);
   assert.ok(performance.now() - t < 3000);
+});
+
+test("nameAt, madeAt: from a \\ref or a \\cite to where its name is made", () => {
+  const line = "see Section~\\ref{sec:a}, \\cref{fig:b, tab:c} and \\citep[p.~2]{knuth84,lamport}, \\href{x}{y}";
+  const at = (word: string) => nameAt(line, line.indexOf(word) + 1);
+  assert.deepEqual(["ref{sec", "sec:a", "tab:c", "cref"].map((w) => at(w)?.name), ["sec:a", "sec:a", "tab:c", "fig:b"]);
+  assert.deepEqual([at("lamport"), at("p.~2"), at("href"), at("see")], [{ kind: "source", name: "lamport" }, { kind: "source", name: "knuth84" }, null, null]);
+  const files = new Map([
+    ["old.tex", "\\label{sec:a}"],
+    ["main.tex", "\\begin{document}\n% \\label{sec:a}\n\\input{ch}"],
+    ["ch.tex", "\\section{A} \\label{sec:a}\n\\plot[x=t, label=fig:b]{d.csv}\n\\label{sec:a2}"],
+    ["refs.bib", "@article{knuth84a,\n}\n@Book{ knuth84,\n}"],
+  ]);
+  assert.deepEqual(madeAt({ kind: "label", name: "sec:a" }, "main.tex", files), ["ch.tex", 1, 19, 5]);
+  assert.deepEqual(madeAt({ kind: "label", name: "fig:b" }, "main.tex", files), ["ch.tex", 2, 17, 5]);
+  assert.deepEqual(madeAt({ kind: "source", name: "knuth84" }, "main.tex", files), ["refs.bib", 3, 7, 7]);
+  assert.equal(madeAt({ kind: "label", name: "gone" }, "main.tex", files), null);
 });
 
 test("fileAt: the file a command names, from anywhere in it", () => {
