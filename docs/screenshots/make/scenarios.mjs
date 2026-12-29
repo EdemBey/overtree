@@ -17,6 +17,14 @@ function edit({ be }, ...edits) {
   }
 }
 
+/** Gives the paper a drawing in a file of its own, and a figure that draws it twice. */
+async function layouts({ be }) {
+  const dir = be.real(be.paperPath);
+  writeFileSync(join(dir, "sections/layout.tex"), "% The array with every #1-th place filled.\n\\newcommand{\\layout}[1]{%\n  \\begin{tikzpicture}[x=0.8cm]\n    \\draw[gray] (0,0) -- (14,0);\n    \\foreach \\n in {0,...,14} \\draw[gray, fill=white] (\\n,0) circle (0.12);\n    \\foreach \\n [evaluate=\\n as \\k using int(#1*\\n)] in {0,1,...,20} {%\n      \\ifnum\\k<15 \\fill[blue!60!black] (\\k,0) circle (0.14);\\fi}\n    \\node[below] at (7,-0.25) {one sensor in #1};\n  \\end{tikzpicture}}%\n");
+  const f = join(dir, "sections/conclusion.tex");
+  writeFileSync(f, `${readFileSync(f, "utf8")}\n\\input{sections/layout}\n\\begin{figure}[ht]\n  \\centering\n  \\layout{2}\n\n  \\bigskip\n  \\layout{3}\n  \\caption{Two sparse layouts on the same grid.}\n\\end{figure}\n`);
+}
+
 const P = "/Users/demo/Documents/overleaf/";
 // the list is a column in the middle of a wide window: pictures of it show the column
 const COLUMN = { x: 290, y: 0, width: 860, height: 1190 };
@@ -430,6 +438,50 @@ export const SHOTS = [
       await page.waitForSelector(".menu");
       await page.waitForTimeout(300);
       await page.screenshot({ path: file("file-menu") });
+    },
+  },
+  {
+    // a file that only defines a drawing, shown as a sheet of the ways the paper draws it
+    name: "drawings",
+    async run(w) {
+      const { page, file } = w;
+      await layouts(w);
+      await openPaper(page, { file: "sections/layout.tex" });
+      await page.click("#partbtn");
+      await page.click("#compile");
+      await page.waitForFunction(() => /alone/.test(document.querySelector("#status").textContent), null, { timeout: 60000 });
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: file("drawings") });
+    },
+  },
+  {
+    // where a picture is used, listed over it, and the place chosen in the PDF
+    name: "uses",
+    async run(w) {
+      const { page, file } = w;
+      await layouts(w);
+      await openPaper(page, { file: "sections/intro.tex" });
+      await clickFile(page, "sections/layout.tex");
+      await page.waitForTimeout(600);
+      await page.click("#topdf");
+      await page.waitForSelector("#psl .hit:nth-child(2)");
+      await page.click("#psl .hit:nth-child(2)");
+      await page.waitForSelector("#pdf .here", { state: "attached" });
+      await page.waitForTimeout(250);
+      await w.spots("uses", { "Where it is used": "#psearch", "A click shows the place": "#pdf .here" });
+      await page.screenshot({ path: file("uses") });
+    },
+  },
+  {
+    name: "habits",
+    open: { viewport: { width: 1000, height: 640 } },
+    async run({ page, file }) {
+      await openPaper(page);
+      await page.evaluate(() => import("/src/settings.ts").then((m) => m.openSettings(2))); // as from the menu bar's File
+      await page.waitForSelector(".st-commits .pl-row");
+      await page.evaluate(() => document.activeElement.blur());
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: file("habits") });
     },
   },
   {

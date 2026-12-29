@@ -1,3 +1,5 @@
+/* the row itself scrolls, not the page: a page's bar may lie over the buttons and take the clicks */
+html { height: 100%; overflow: hidden; }
 body { display: flex; gap: 4px; align-items: center; height: 34px; padding: 0 8px; box-sizing: border-box; overflow-x: auto; scrollbar-width: none; }
 body::-webkit-scrollbar { display: none; }
 select, button { flex: none; height: 24px; font-size: 12px; }

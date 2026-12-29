@@ -535,7 +535,14 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
       const stem = main.replace(/\.tex$/, "");
       mkdirSync(out, { recursive: true });
       cpSync(join(dir, `.cache/build/${stem}.aux`), join(out, `${stem}.aux`));
-      const r = sh("pdflatex", ["-synctex=1", "-interaction=nonstopmode", "-file-line-error", `-output-directory=${out}`, `-jobname=${stem}`, `\\AddToHook{begindocument/end}{\\input{${part}}\\enddocument}\\input{${main}}`], { cwd: dir });
+      const tex = (sheet) => sh("pdflatex", ["-synctex=1", "-interaction=nonstopmode", "-file-line-error", `-output-directory=${out}`, `-jobname=${stem}`, `\\AddToHook{begindocument/end}{\\input{${part}}${sheet}\\enddocument}\\input{${main}}`], { cwd: dir });
+      let r = tex("");
+      if (/no pages of output/i.test(r.stdout)) {
+        // a file of drawings is shown as a sheet of them, each as the text calls it (`drawings_in` in tex.rs, for the demo's one command)
+        const name = /\\newcommand\{(\\\w+)\}/.exec(readFileSync(join(dir, part), "utf8"))?.[1];
+        const calls = listTex(path).files.flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n")).flatMap((l) => l.split(name ?? "\0").slice(1).map((x) => /^\{[^{}]*\}/.exec(x)?.[0])).filter(Boolean);
+        r = tex([...new Set(calls)].map((c) => `\\noindent ${name}${c}\\par\\nopagebreak\\smallskip\\noindent\\texttt{\\detokenize{${name}${c}}}\\par\\bigskip `).join(""));
+      }
       return { quick: true, pdf: virt(join(out, `${stem}.pdf`)), errors: errorsIn(r), cached: false, log: "" };
     },
     read_pdf: ({ pdf }) => bytes(real(pdf)),

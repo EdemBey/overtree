@@ -1,7 +1,7 @@
 // PDF columns (the preview and Compare): drawing pages, zoom, find in a PDF, and fitting them to their column.
 import { invoke } from "@tauri-apps/api/core";
-import * as pdfjs from "pdfjs-dist";
-import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs"; // for web views that are not the newest: without its polyfills an older one draws a PDF in the wrong fonts
+import pdfWorker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { foldQuery, indexPage, search, type Hit as PdfHit, type PageText } from "./find";
 import type { Box } from "./compare";
 import { keys } from "./keys";
