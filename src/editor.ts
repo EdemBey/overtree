@@ -41,6 +41,7 @@ let base = ""; // the open file as it is on disk: the text last read from it or 
 export let texFiles: string[] = []; // the project's .tex, .bib, .sty and .cls files
 export const setTexFiles = (v: typeof texFiles) => (texFiles = v);
 let myName = ""; // the user's name in git, which signs their comments
+export const setMyName = (v: string) => (myName = v);
 let errors: TexError[] = [];
 export let pdfRun = 0; // ignore a preview render that a newer compile replaced
 export const view = new EditorView({ parent: $("editor") });
@@ -773,7 +774,10 @@ export async function openProject(p: Project) {
   });
   // Windows versions up to 0.1.5 stored `sub\main.tex`; a name the project really has is left alone
   const slashed = (f: string) => (files.includes(f) ? f : f.replace(/\\/g, "/"));
-  for (const n of saved) if (n.main) n.main = slashed(n.main);
+  for (const n of saved) {
+    if (n.main) n.main = slashed(n.main);
+    if ("file" in n && n.file) n.file = slashed(n.file);
+  }
   const isHighlight = (n: Note | Highlight) => "kind" in n && n.kind === "highlight"; // an older notes.json has none
   setHighlights(saved.filter(isHighlight) as Highlight[]);
   setNotes(saved.filter((n) => !isHighlight(n)) as Note[]);
@@ -782,7 +786,7 @@ export async function openProject(p: Project) {
   $("psearch").hidden = $("zpanel").hidden = true;
   $("psl").replaceChildren();
   psRun++;
-  $("commitform").hidden = $("gtokform").hidden = $("ztokform").hidden = true; // neither a message nor a token asked for in the last project
+  $("commitform").hidden = $("gtokform").hidden = $("ztokform").hidden = $("idform").hidden = true; // neither a message nor a token asked for in the last project
   $("gitgroup").hidden = false;
   setGit(null);
   refreshGit(true);

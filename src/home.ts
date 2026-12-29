@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { parseCollapsed, sections } from "./groups";
 import type { Check, Overview, Project } from "./types";
-import { $, el, oops, say, tilde } from "./util";
+import { $, el, FORBIDDEN, oops, say, tilde } from "./util";
 import { drawGraph } from "./graph";
 import { openProject, project } from "./editor";
 import { enterCompare } from "./compareView";
@@ -410,7 +410,7 @@ export const typingInList = () => !!document.querySelector("#list input:focus, #
 /** A failed fetch in a few words: the token problem, or the last line git said. */
 const why = (e: string) =>
   e.startsWith("AUTH_REQUIRED:")
-    ? e.endsWith(":rejected") ? "the server rejected the saved token" : "the server wants a token"
+    ? e.endsWith(":rejected") ? "the server rejected the saved token" : e.endsWith(":forbidden") ? FORBIDDEN : "the server wants a token"
     : (e.split("\n").filter(Boolean).pop() ?? e).replace(/^(fatal|error): /, "").replace(/^unable to access '[^']*': /, "");
 
 /** Beside a card's name: the commits the user hasn't seen with who made them, and why its last check failed, if it
@@ -482,7 +482,8 @@ async function checkOne(p: Project) {
   }
   checks.set(p.path, { busy: false, error });
   paintChecks();
-  if (error?.startsWith("AUTH_REQUIRED:")) askToken(error, () => (round ?? Promise.resolve()).then(checkAll)); // a round still running ends first
+  // a 403 is no question for a token: the card says it
+  if (error?.startsWith("AUTH_REQUIRED:") && !error.endsWith(":forbidden")) askToken(error, () => (round ?? Promise.resolve()).then(checkAll)); // a round still running ends first
 }
 
 let round: Promise<void> | null = null;
@@ -601,7 +602,7 @@ function askToken(err: string, retry: () => unknown) {
   afterToken = retry;
   $("host").textContent = host;
   $("token").hidden = false;
-  say(reason === "rejected" ? "Server rejected the saved token — paste a new one" : "Repository needs a token (saved locally)", true);
+  say(reason === "rejected" ? "Server rejected the saved token — paste a new one" : reason === "forbidden" ? `Not cloned: ${FORBIDDEN}` : "Repository needs a token (saved locally)", true);
 }
 
 $("pick").onclick = () => pickFolder().catch(oops);
