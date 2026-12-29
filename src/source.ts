@@ -70,16 +70,29 @@ export function holdsContext(line: string, ctx: [string[], string[]]) {
   return near.length > 0 && near.filter((w) => has.has(w)).length >= Math.min(5, Math.ceil(near.length / 2));
 }
 
-/** The files `main` is made of, itself first: what it inputs, and what those do. */
-export function reached(main: string, files: Map<string, string>) {
+/** Each file `main` is made of, itself first, with the file and line that first inputs it. */
+function inputs(main: string, files: Map<string, string>) {
   const dir = main.slice(0, main.lastIndexOf("/") + 1);
-  const out = new Set([main]);
-  for (const f of out) // grows while it is walked
-    for (const m of (files.get(f) ?? "").replace(/(^|[^\\])%.*$/gm, "$1").matchAll(/\\(?:input|include|subfile)[ \t]{0,20}\{([^{}]{1,500})\}/g)) {
+  const out = new Map<string, [string, number] | null>([[main, null]]);
+  for (const f of out.keys()) { // grows while it is walked
+    const text = (files.get(f) ?? "").replace(/(^|[^\\])%.*$/gm, "$1");
+    for (const m of text.matchAll(/\\(?:input|include|subfile)[ \t]{0,20}\{([^{}]{1,500})\}/g)) {
       const name = dir + m[1].trim().replace(/^\.\//, "");
-      for (const n of [name, `${name}.tex`]) if (files.has(n)) out.add(n);
+      for (const n of [name, `${name}.tex`]) if (files.has(n) && !out.has(n)) out.set(n, [f, text.slice(0, m.index).split("\n").length]);
     }
-  return [...out].filter((f) => files.has(f));
+  }
+  return out;
+}
+
+/** The files `main` is made of, itself first: what it inputs, and what those do. */
+export const reached = (main: string, files: Map<string, string>) => [...inputs(main, files).keys()].filter((f) => files.has(f));
+
+/** The file and line that inputs `part`: `main` itself for one its preamble loads, which the whole document uses. Null
+ * when nothing does. */
+export function inputOf(part: string, main: string, files: Map<string, string>): [string, number] | null {
+  const preamble = (files.get(main) ?? "").split(/^[ \t]*\\begin\{document\}/m)[0];
+  if (inputs(main, new Map(files).set(main, preamble)).has(part)) return [main, 1];
+  return inputs(main, files).get(part) ?? null;
 }
 
 /** Where in the project's files `word` stands between the words printed around it (`ctx`): the file and line whose

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bareWord, chooseSource, dropNotes, findPassage, findPrinted, holdsContext, movedBy, neededEngines, pickInLine, pickWord, preambleFiles, printedParts, rankSources, reached, sourceText } from "./source.ts";
+import { bareWord, chooseSource, dropNotes, findPassage, findPrinted, holdsContext, movedBy, neededEngines, pickInLine, pickWord, inputOf, preambleFiles, printedParts, rankSources, reached, sourceText } from "./source.ts";
 
 test("movedBy: a folder takes what is in it along, and no file of a like name", () => {
   const renamed = movedBy("ch", "parts/one");
@@ -156,6 +156,19 @@ test("reached: what the main file is made of, not an old copy beside it", () => 
   const files = new Map([["p/main.tex", "\\input{title}\n% \\input{old}\n\\include{ch/one}"], ["p/title.tex", ""], ["p/old.tex", ""], ["p/ch/one.tex", "\\input{./ch/two.tex}"], ["p/ch/two.tex", "\\input{main}"]]);
   assert.deepEqual(reached("p/main.tex", files), ["p/main.tex", "p/title.tex", "p/ch/one.tex", "p/ch/two.tex"]);
   assert.deepEqual(reached("no.tex", files), []);
+});
+
+test("inputOf: the file and line that uses a file, and the main file for what the preamble loads", () => {
+  const files = new Map([
+    ["p/main.tex", "\\input{pre}\n\\begin{document}\n\\input{ch}\n\\end{document}"],
+    ["p/pre.tex", "\\input{pics}"],
+    ["p/pics.tex", ""],
+    ["p/ch.tex", "Text\n% \\input{old}\n\\input{./grid}\n\\input{ch}"],
+    ["p/grid.tex", ""],
+    ["p/old.tex", ""],
+  ]);
+  const of = (f: string) => inputOf(f, "p/main.tex", files);
+  assert.deepEqual(["p/grid.tex", "p/ch.tex", "p/pics.tex", "p/old.tex", "p/main.tex"].map(of), [["p/ch.tex", 3], ["p/main.tex", 3], ["p/main.tex", 1], null, ["p/main.tex", 1]]);
 });
 
 test("neededEngines: the comment editors read, in the first lines only", () => {
