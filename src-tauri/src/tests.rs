@@ -48,7 +48,8 @@ fn json_goes_to_curl_quoted_and_in_ascii() {
 #[test]
 fn token_pages_are_fixed() {
     assert_eq!(token_page("git.overleaf.com"), "https://www.overleaf.com/user/settings");
-    assert_eq!(token_page("github.com"), "https://github.com/settings/personal-access-tokens/new");
+    assert!(token_page("github.com").starts_with("https://github.com/settings/personal-access-tokens/new?") && !token_page("github.com").contains("administration"));
+    assert!(token_page("github.com/create").ends_with("&contents=write&administration=write"));
     // an unknown or hostile host never turns into a URL of its own
     assert_eq!(token_page("evil.example/x?y"), "https://github.com/EdemBey/overtree#signing-in");
 }
@@ -655,6 +656,13 @@ fn only_an_http_401_means_signed_out() {
     assert!(is_http_401("curl: (22) The requested URL returned error: 401"));
     assert!(!is_http_401("curl: (28) Operation timed out after 30401 milliseconds with 0 bytes received"));
     assert!(!is_http_401("curl: (22) The requested URL returned error: 403"));
+    // a project's 403 is an expired sign-in only if a page for the signed in answers 401
+    let no = |code: &str| Err(format!("curl: (22) The requested URL returned error: {code}"));
+    let refused = "curl: (22) The requested URL returned error: 403";
+    assert!(signed_out(refused, || no("401")));
+    assert!(!signed_out(refused, || Ok("{}".into())));
+    assert!(!signed_out(refused, || no("500")));
+    assert!(!signed_out("curl: (22) The requested URL returned error: 404", || no("401")));
 }
 
 #[test]
@@ -716,7 +724,7 @@ fn merges_authors() {
 #[test]
 fn parses_git_status_and_synctex_edit() {
     let st = parse_git_status("# branch.oid abc\n# branch.head master\n# branch.upstream origin/master\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b main.tex\n? new.tex\n");
-    assert_eq!(st, GitState { branch: "master".into(), head: "abc".into(), upstream: true, ahead: 2, behind: 1, changed: 2, merging: false });
+    assert_eq!(st, GitState { branch: "master".into(), head: "abc".into(), upstream: true, ahead: 2, behind: 1, changed: 2, merging: false, local: false });
     let out = "SyncTeX result begin\nOutput:/p/.cache/build/main.pdf\nInput:/p/./sections/a.tex\nLine:42\nColumn:-1\nSyncTeX result end\n";
     assert_eq!(parse_synctex_edit(out, Path::new("/p")), Some(("sections/a.tex".into(), 42)));
     let wt = "Input:/p/.cache/wt/abc/./main.tex\nLine:3\n";
@@ -746,6 +754,690 @@ fn server_and_clones(name: &str) -> (Tmp, PathBuf, PathBuf) {
         }
     }
     (d, me, them)
+}
+
+#[test]
+fn an_empty_folder_becomes_a_document_that_compiles_and_syncs_without_a_server() {
+    let d = Tmp::new("newdoc");
+    let [p, ru, other] = ["Costs & 50% of_{x} ~ ^", "Моя статья", "Photos"].map(|n| d.0.join(n));
+    for f in [&p, &ru, &other] {
+        fs::create_dir(f).unwrap();
+    }
+    fs::write(p.join(".DS_Store"), "x").unwrap(); // Finder's: still an empty folder
+    adopt(&p, false, false).unwrap();
+    let tex = fs::read_to_string(p.join("main.tex")).unwrap();
+    assert!(tex.contains(r"\title{Costs \& 50\% of\_\{x\} \textasciitilde{} \textasciicircum{}}"), "{tex}");
+    save_identity(&p, "me", "x@example.org").unwrap();
+    g(&p, &["config", "commit.gpgsign", "false"]);
+    fs::write(p.join("main.tex"), format!("{tex}% mine\n")).unwrap();
+    assert_eq!(sync(&p, "Edit").unwrap(), "Committed “Edit” · kept on this computer only: this project has no server");
+    // TeX ran in a terminal: what it leaves blocks no commit, and data of the same ending is still named
+    for f in ["main.log", "main.out", "main.aux", "texput.log", "missfont.log"] {
+        fs::write(p.join(f), "x").unwrap();
+    }
+    fs::write(p.join("main.tex"), format!("{tex}% more\n% mine\n")).unwrap();
+    commit(&p, "After TeX", &mut vec![]).unwrap();
+    assert_eq!(g(&p, &["ls-files"]), "main.tex");
+    fs::create_dir(p.join("data")).unwrap();
+    fs::write(p.join("data/run1.log"), "x").unwrap();
+    assert!(commit(&p, "Data", &mut vec![]).unwrap_err().contains("data/run1.log"));
+    fs::remove_dir_all(p.join("data")).unwrap();
+    fs::remove_file(p.join("main.aux")).unwrap(); // no real one: TeX runs here below
+    // chosen again it is opened, once the user agrees, and nothing in it is written over
+    assert_eq!(adopt(&p, false, false).unwrap_err(), "HAS_FILES");
+    adopt(&p, true, false).unwrap();
+    assert!(fs::read_to_string(p.join("main.tex")).unwrap().ends_with("% mine\n"));
+    // a folder of other things is left alone, agreed or not
+    fs::write(other.join("cat.jpg"), "x").unwrap();
+    assert!(adopt(&other, true, false).unwrap_err().contains("no .tex file"));
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 1);
+    adopt(&ru, false, false).unwrap();
+    if have("pdflatex") {
+        for doc in [&p, &ru] {
+            let out = cmd("pdflatex").current_dir(doc).args(["-interaction=nonstopmode", "-halt-on-error", "main.tex"]).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        }
+    }
+}
+
+#[test]
+fn a_folder_becomes_a_project_and_is_published_to_an_empty_server_only() {
+    let (d, me, them) = server_and_clones("publish");
+    // a clone, into a folder for projects that was deleted since it was chosen; one that fails leaves nothing
+    let from = d.0.join("server").to_string_lossy().into_owned();
+    let projects = d.0.join("my projects");
+    clone_into(&projects, &from, &projects.join("a clone")).unwrap();
+    assert!(projects.join("a clone/main.tex").exists());
+    assert!(clone_into(&projects, &d.0.join("none").to_string_lossy(), &projects.join("b")).is_err() && !projects.join("b").exists());
+    let p = d.0.join("from-overleaf");
+    fs::create_dir(&p).unwrap();
+    fs::write(p.join("main.tex"), "\\title{My paper}\n").unwrap();
+    fs::write(p.join("main.aux"), "x").unwrap();
+    // git of its own, as `git config` sets it for a user; the first commit needs a name
+    assert_eq!(adopt(&p, true, false).unwrap(), ("My paper".into(), String::new()));
+    save_identity(&p, "me", "x@example.org").unwrap();
+    g(&p, &["config", "commit.gpgsign", "false"]);
+    assert!(local_only(&p));
+    let full = d.0.join("server").to_string_lossy().into_owned();
+    assert!(publish(&p, &full, "").unwrap_err().contains("already has files"));
+    assert!(local_only(&p)); // it was not kept
+    assert!(publish(&p, &d.0.join("none").to_string_lossy(), "").unwrap_err().starts_with("Not published"));
+    assert!(local_only(&p));
+    for name in ["empty", "second"] {
+        g(&d.0, &["init", "-q", "--bare", "-b", "main", name]);
+    }
+    let empty = d.0.join("empty").to_string_lossy().into_owned();
+    assert!(publish(&p, &empty, "First").unwrap().ends_with(&format!("ublished to {empty}")));
+    assert_eq!(g(&d.0.join("empty"), &["ls-tree", "--name-only", "main"]), "main.tex");
+    fs::write(p.join("main.tex"), "more\n").unwrap();
+    assert_eq!(sync(&p, "More").unwrap(), "Committed “More” · pushed");
+    // a project that has a server moves to another one with its history, and leaves the old one as it was
+    let before = g(&d.0.join("server"), &["rev-parse", "main"]);
+    let second = d.0.join("second").to_string_lossy().into_owned();
+    fs::write(me.join("main.tex"), "mine\n").unwrap();
+    publish(&me, &second, "Mine").unwrap();
+    assert_eq!(g(&d.0.join("second"), &["rev-parse", "main"]), g(&me, &["rev-parse", "HEAD"]));
+    assert_eq!(g(&d.0.join("server"), &["rev-parse", "main"]), before);
+    assert_eq!(sync(&me, "").unwrap(), "Up to date with the server");
+    // a folder inside someone's repository is not cut out of it
+    fs::create_dir(them.join("part")).unwrap();
+    fs::write(them.join("part/a.tex"), "a").unwrap();
+    g(&them, &["add", "-A"]);
+    assert!(adopt(&them.join("part"), true, false).unwrap_err().contains("larger git repository"));
+}
+
+#[test]
+fn a_project_sent_to_overleaf_is_tied_only_to_the_one_made_of_it() {
+    let (d, me, _) = server_and_clones("tooverleaf");
+    fs::create_dir_all(me.join(".cache")).unwrap();
+    fs::create_dir(me.join("ch")).unwrap();
+    for (f, text) in [(".cache/x", "private"), (".gitignore", "*.zip\n"), ("ch/глава.tex", "a\r\nb\r\n"), ("main.bbl", "x\n")] {
+        fs::write(me.join(f), text).unwrap();
+    }
+    fs::write(me.join("fig.png"), [0u8, 255, 13, 10, 7]).unwrap();
+    // what goes is the commit, without the user's own; a key stops it
+    fs::write(me.join("id_rsa"), "secret").unwrap();
+    assert!(pack(&me, "x").unwrap_err().starts_with("Not sent: these new files look private"));
+    fs::remove_file(me.join("id_rsa")).unwrap();
+    let (sent, zip) = pack(&me, "To send").unwrap();
+    assert_eq!(sent, g(&me, &["rev-parse", "HEAD"]));
+    assert!(!g(&me, &["ls-tree", "-r", "--name-only", "HEAD"]).contains(".cache"));
+    assert!(zip.starts_with(b"PK"));
+    g(&me, &["update-ref", "refs/overtree/overleaf-sent", &sent]);
+    // Overleaf's side: other line ends, some files left out, a greeting, a branch of another name, a history of its own
+    let made = |name: &str, main: &str| {
+        let (bare, work) = (d.0.join(format!("{name}.git")), d.0.join(name));
+        g(&d.0, &["init", "-q", "--bare", "-b", "master", &format!("{name}.git")]);
+        g(&d.0, &["clone", "-q", "-c", "core.autocrlf=false", &format!("{name}.git"), name]);
+        for (key, value) in [("user.name", "ol"), ("user.email", "ol@example.org"), ("commit.gpgsign", "false")] {
+            g(&work, &["config", key, value]);
+        }
+        g(&work, &["symbolic-ref", "HEAD", "refs/heads/master"]);
+        fs::create_dir(work.join("ch")).unwrap();
+        fs::write(work.join("main.tex"), main).unwrap();
+        fs::write(work.join("ch/глава.tex"), "a\nb\n").unwrap();
+        fs::write(work.join("fig.png"), [0u8, 255, 13, 10, 7]).unwrap();
+        g(&work, &["add", "-A"]);
+        g(&work, &["commit", "-q", "-m", "Overleaf"]);
+        g(&work, &["push", "-q", "origin", "master"]);
+        (bare.to_string_lossy().into_owned(), work)
+    };
+    let state = || [&["rev-parse", "HEAD"][..], &["remote", "get-url", "origin"], &["status", "--porcelain"], &["for-each-ref"], &["config", "--local", "--list"]].map(|a| g(&me, a));
+    let before = state();
+    // the link of another project: nothing changes, here or there, before the user agrees
+    let (other, _) = made("other", "someone else's\n");
+    let there = g(Path::new(&other), &["rev-parse", "master"]);
+    let said = join_overleaf(&me, &other, "", None).unwrap_err();
+    assert!(said.starts_with("OVERWRITE:") && said.contains(r#""gone":[],"changed":["main.tex"]"#), "{said}");
+    assert_eq!((state(), g(Path::new(&other), &["rev-parse", "master"])), (before.clone(), there));
+    assert!(join_overleaf(&me, &d.0.join("none").to_string_lossy(), "", None).is_err());
+    assert_eq!(state(), before);
+    // the right one, while the user goes on writing here
+    let (url, work) = made("right", "% Welcome\n%\n\none\ntwo\nthree\n");
+    fs::write(me.join("main.tex"), "one\ntwo\nthree, more\n").unwrap();
+    join_overleaf(&me, &url, "", None).unwrap();
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one\ntwo\nthree, more\n");
+    run_git(git(&me).args(["merge-base", "--is-ancestor", &sent, "HEAD"])).unwrap(); // the history here is kept
+    assert_eq!(sync(&me, "More").unwrap(), "Committed “More” · pushed");
+    assert_eq!(g(Path::new(&url), &["rev-parse", "master"]), g(&me, &["rev-parse", "HEAD"]));
+    // and it goes both ways
+    g(&work, &["pull", "-q", "--ff-only", "origin", "master"]);
+    fs::write(work.join("new.tex"), "theirs\n").unwrap();
+    g(&work, &["add", "-A"]);
+    g(&work, &["commit", "-q", "-m", "Theirs"]);
+    g(&work, &["push", "-q", "origin", "master"]);
+    assert_eq!(sync(&me, "").unwrap(), "Got 1 commit from the server");
+    assert!(me.join("new.tex").exists());
+}
+
+#[test]
+fn an_old_entry_of_the_list_is_kept_for_the_same_project_only() {
+    let p = |name: &str, url: &str| Project { name: name.into(), url: url.into(), path: "/p/paper".into(), tags: vec!["mine".into()], seen: None, group: Some("Thesis".into()) };
+    let new = |url: &str| Project { tags: vec![], group: None, ..p("paper", url) };
+    let ol = "https://git.overleaf.com/abc";
+    // opened again: its name, group and tags stay, and an address it got meanwhile is taken over
+    for (was, now) in [(ol, ol), ("", "https://github.com/a/b"), ("", "")] {
+        let mut list = vec![p("My name", was)];
+        let got = relist(&mut list, new(now), false);
+        assert_eq!((got.name.as_str(), got.url.as_str(), got.group.as_deref(), got.tags.len(), list.len()), ("My name", now, Some("Thesis"), 1, 1));
+    }
+    // the folder was deleted by hand, and another project is there now
+    for (now, fresh) in [("https://github.com/a/paper", true), ("https://github.com/a/paper", false), ("", true)] {
+        let mut list = vec![p("My name", ol)];
+        let got = relist(&mut list, new(now), fresh);
+        assert_eq!((got.name.as_str(), got.url.as_str(), got.group, list.len(), list[0].url.as_str()), ("paper", now, None, 1, now));
+    }
+}
+
+#[test]
+fn a_repository_that_is_not_shown_asks_for_a_token() {
+    for e in [
+        "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found",
+        "fatal: repository 'https://example.org/a/b.git/' not found",
+        "remote: The project you were looking for could not be found or you don't have permission to view it.\nfatal: repository 'https://gitlab.com/a/b.git/' not found",
+    ] {
+        assert_eq!(clone_refused("h.org", e.into(), false), "AUTH_REQUIRED:h.org:notfound");
+        // with a token saved it is no question for another one: a slip in the address would cost a good token
+        let said = clone_refused("h.org", e.into(), true);
+        assert!(!said.contains("AUTH_REQUIRED") && said.contains("Check the address first"), "{said}");
+    }
+    assert_eq!(clone_refused("h.org", "AUTH_REQUIRED:h.org:missing".into(), false), "AUTH_REQUIRED:h.org:missing");
+    assert_eq!(clone_refused("h.org", "fatal: unable to access 'https://h.org/': Could not resolve host: h.org".into(), true), "Could not resolve host: h.org");
+}
+
+#[test]
+fn overleafs_no_git_access_is_said_plainly_and_asks_for_no_token() {
+    let e = || "fatal: remote error: no git access".to_string();
+    for token in [false, true] {
+        let said = server_said(Some("git.overleaf.com"), e(), token);
+        assert!(said.contains("no git access") && said.contains("Check the link") && !said.contains("AUTH_REQUIRED") && !said.contains("token"), "{said}");
+        assert_eq!(clone_refused("git.overleaf.com", said.clone(), token), said); // whole, in a clone as in a sync
+        assert_eq!(brief(&said), said);
+    }
+    // another server's words are its own, and a refused token still asks for one
+    assert_eq!(server_said(Some("example.org"), e(), true), e());
+    assert_eq!(server_said(Some("git.overleaf.com"), "fatal: Authentication failed".into(), true), "AUTH_REQUIRED:git.overleaf.com:rejected");
+}
+
+#[test]
+fn the_sign_in_that_made_a_repository_fills_it_and_others_come_after() {
+    let alone = vec!["credential.helper=".to_string(), "GH".into()];
+    // where gh made it, gh comes first, whatever token is saved; elsewhere the saved token does, as ever
+    assert_eq!(sign_ins(true, Some("GH"), true)[0], alone);
+    let token = sign_ins(true, Some("GH"), false);
+    assert!(token[0][1].contains("OVERTREE_TOKEN") && token[1] == alone);
+    // git's own sign-in last, without the token's helper: the token may be for other repositories
+    assert_eq!(token[2..], [Vec::<String>::new()]);
+    assert_eq!(sign_ins(true, None, false), [token[0].clone(), vec![]]);
+    assert_eq!(sign_ins(false, Some("GH"), false), [vec!["GH".to_string()], alone]);
+    assert_eq!(sign_ins(false, None, false), [Vec::<String>::new()]);
+    // the next one is tried only after a refusal, and the refusal that asks for a sign-in is the one that is told
+    let tries = [vec!["a".to_string()], vec!["b".to_string()]];
+    let run = |a: Result<&'static str, &'static str>, b: Result<&'static str, &'static str>| first_let_in(&tries, |t| if t[0] == "a" { a } else { b }.map(String::from).map_err(String::from));
+    assert_eq!(run(Err("remote: Repository not found."), Ok("in")).unwrap(), "in");
+    assert_eq!(run(Err("fatal: Authentication failed"), Err("remote: Repository not found.")).unwrap_err(), "fatal: Authentication failed");
+    assert_eq!(run(Err("remote: Repository not found."), Err("returned error: 403")).unwrap_err(), "returned error: 403");
+    // that a later one had no sign-in to try says nothing about the first
+    let none = "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
+    assert_eq!(run(Err("remote: Repository not found."), Err(none)).unwrap_err(), "remote: Repository not found.");
+    assert_eq!(run(Err(none), Err("remote: Repository not found.")).unwrap_err(), "remote: Repository not found.");
+    assert_eq!(run(Err(none), Err(none)).unwrap_err(), none);
+    assert_eq!(run(Err("[rejected] fetch first"), Ok("never asked")).unwrap_err(), "[rejected] fetch first");
+}
+
+#[test]
+fn a_folder_with_a_history_and_no_files_gets_no_template_and_data_is_named() {
+    let (d, me, _) = server_and_clones("gone");
+    fs::remove_file(me.join("main.tex")).unwrap();
+    assert!(adopt(&me, true, false).unwrap_err().contains("files of it are gone"));
+    assert!(!me.join("main.tex").exists());
+    // TeX's own by-products are left out, and data of the same ending is told to the user
+    let p = d.0.join("data");
+    fs::create_dir_all(p.join("runs")).unwrap();
+    for f in ["my [1] paper.tex", "my [1] paper.log", "my [1] paper.aux", "main.tex", "main.out", "runs/energies.out"] {
+        fs::write(p.join(f), "x\n").unwrap();
+    }
+    adopt(&p, true, false).unwrap();
+    save_identity(&p, "me", "x@example.org").unwrap();
+    g(&p, &["config", "commit.gpgsign", "false"]);
+    let said = commit(&p, "First", &mut vec![]).unwrap_err();
+    assert!(said.contains("runs/energies.out") && !said.contains("main.out") && !said.contains("paper.log"), "{said}");
+}
+
+#[test]
+fn publish_goes_where_it_says_and_a_lost_answer_is_no_dead_end() {
+    let (d, me, _) = server_and_clones("pushurl");
+    let old = d.0.join("server");
+    let bare = |name: &str| (g(&d.0, &["init", "-q", "--bare", "-b", "main", name]), d.0.join(name).to_string_lossy().into_owned()).1;
+    let new = bare("new");
+    g(&me, &["config", "remote.origin.pushurl", &old.to_string_lossy()]);
+    let was = g(&old, &["rev-parse", "main"]);
+    fs::write(me.join("main.tex"), "mine\n").unwrap();
+    publish(&me, &new, "Mine").unwrap();
+    assert_eq!((g(Path::new(&new), &["rev-parse", "main"]), g(&old, &["rev-parse", "main"])), (g(&me, &["rev-parse", "HEAD"]), was));
+    // the push arrived, the answer did not: the same address again, with more written since
+    g(&me, &["remote", "remove", "origin"]);
+    fs::write(me.join("main.tex"), "more\n").unwrap();
+    publish(&me, &new, "More").unwrap();
+    assert_eq!(g(Path::new(&new), &["rev-parse", "main"]), g(&me, &["rev-parse", "HEAD"]));
+    // but not one with a branch or a commit that is not here
+    g(Path::new(&new), &["branch", "other"]);
+    assert!(publish(&me, &new, "").unwrap_err().contains("already has files"));
+}
+
+/// A stand-in for GitHub's API on this computer: gives `answers` one after another, and what it was asked.
+fn fake_api(answers: &[(u16, &str)]) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let answers: Vec<(u16, String)> = answers.iter().map(|(c, a)| (*c, a.to_string())).collect();
+    let asked = std::thread::spawn(move || {
+        let one = |(code, body): (u16, String)| {
+            let (mut s, _) = listener.accept().unwrap();
+            let (mut got, mut buf) = (String::new(), [0; 4096]);
+            loop {
+                let n = s.read(&mut buf).unwrap();
+                got += &String::from_utf8_lossy(&buf[..n]);
+                let Some((head, rest)) = got.split_once("\r\n\r\n") else { continue };
+                let len = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok()).unwrap_or(0);
+                if rest.len() >= len {
+                    break;
+                }
+            }
+            write!(s, "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            got
+        };
+        answers.into_iter().map(one).collect()
+    });
+    (url, asked)
+}
+
+#[test]
+fn a_private_repository_is_made_and_nothing_else_is_taken_for_one() {
+    let made = r#"{"private":true,"clone_url":"https://github.com/someone/paper.git"}"#;
+    let (api, asked) = fake_api(&[
+        (200, r#"{"login":"someone"}"#),
+        (201, made),
+        (422, r#"{"message":"Repository creation failed.","errors":[{"message":"name already exists on this account"}]}"#),
+        (201, r#"{"private":false,"clone_url":"https://github.com/someone/paper.git"}"#),
+        (201, r#"{"private":true,"clone_url":"https://example.org/someone/paper.git"}"#),
+        (403, r#"{"message":"Resource not accessible by personal access token"}"#),
+        (401, r#"{"message":"Bad credentials"}"#),
+        (500, "oops"),
+    ]);
+    assert_eq!(login(&Way::Token(&api, "made-up")).unwrap(), "someone");
+    assert_eq!(create(&Way::Token(&api, "made-up"), "paper").unwrap(), "https://github.com/someone/paper.git");
+    for why in ["already have", "not as a private one", "did not say where", "may not make repositories", "AUTH_REQUIRED:github.com:rejected", "(500)"] {
+        let said = create(&Way::Token(&api, "made-up"), "paper").unwrap_err();
+        assert!(said.contains(why), "{why}: {said}");
+        assert!(!said.contains("made-up"));
+    }
+    let asked = asked.join().unwrap();
+    assert!(asked[1].starts_with("POST /user/repos ") && asked[1].contains("Authorization: Bearer made-up"));
+    let body: serde_json::Value = serde_json::from_str(asked[1].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body, serde_json::json!({ "name": "paper", "private": true, "auto_init": false }));
+    // these are never sent
+    for name in ["", "..", "a/b", "a\"b", "статья"] {
+        assert!(create(&Way::Token("http://127.0.0.1:1", "made-up"), name).unwrap_err().contains("only the letters"));
+    }
+    assert!(login(&Way::Token("http://127.0.0.1:1", "a\"\nurl = \"x")).unwrap_err().ends_with(":rejected"));
+}
+
+/// A program that answers as `gh` does: nobody's sign-in is read.
+#[cfg(unix)]
+#[test]
+fn gh_makes_the_repository_and_gives_git_access_to_github_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Tmp::new("gh it's");
+    let gh = d.0.join("gh");
+    let script = |text: &str| {
+        fs::write(&gh, format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    script(r#"echo "$@" >> "$0.log"
+case "$*" in
+  *user/repos*) printf 'HTTP/2.0 201 Created\r\nX: y\r\n\r\n{"private":true,"clone_url":"https://github.com/someone/paper.git"}';;
+  *git-credential*) printf 'username=someone\npassword=made-up\n';;
+  *) printf 'HTTP/2.0 200 OK\r\nX: y\r\n\r\n{"login":"someone"}';;
+esac"#);
+    assert_eq!(login(&Way::Gh(&gh)).unwrap(), "someone");
+    assert_eq!(create(&Way::Gh(&gh), "paper").unwrap(), "https://github.com/someone/paper.git");
+    let log = fs::read_to_string(d.0.join("gh.log")).unwrap();
+    let made = log.lines().nth(1).unwrap();
+    assert!(made.contains("-f name=paper") && made.contains("-F private=true"), "{made}");
+    // git asks it for github.com, and for nothing else
+    let access = |host: &str| {
+        let ask = d.0.join("ask");
+        fs::write(&ask, format!("protocol=https\nhost={host}\n\n")).unwrap();
+        let mut c = git(&d.0);
+        c.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_ASKPASS", "").stdin(fs::File::open(&ask).unwrap());
+        run_git(c.args(["-c", &gh_helper(&gh), "credential", "fill"]))
+    };
+    assert!(access("github.com").unwrap().contains("password=made-up"));
+    assert!(access("gitlab.com").is_err());
+    // gh that is not signed in
+    script("echo 'To get started with GitHub CLI, please run: gh auth login' >&2; exit 4");
+    assert!(login(&Way::Gh(&gh)).unwrap_err().ends_with(":missing"));
+}
+
+#[test]
+fn overleafs_answer_about_git_is_read_or_left_alone() {
+    assert_eq!(has_git(r#"{"gitBridge":false,"github":true}"#), Some(false));
+    assert_eq!(has_git(r#"{"gitBridge":true}"#), Some(true));
+    for odd in ["{}", "<html>", "[]", r#"{"gitBridge":"no"}"#, ""] {
+        assert_eq!(has_git(odd), None);
+    }
+}
+
+/// A zip as Overleaf's server makes one, of (name, mode, text): a mode of 0 is a plain file.
+fn zip_of(files: &[(&str, usize, &[u8])]) -> Vec<u8> {
+    let le = |n: usize, len: usize| n.to_le_bytes()[..len].to_vec();
+    let (mut out, mut list) = (vec![], vec![]);
+    for (name, mode, text) in files {
+        let mut z = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::default());
+        std::io::Write::write_all(&mut z, text).unwrap();
+        let z = z.finish().unwrap();
+        let mut sum = flate2::Crc::new();
+        sum.update(text);
+        let about = [le(20, 2), le(0x800, 2), le(8, 2), le(0, 4), le(sum.sum() as usize, 4), le(z.len(), 4), le(text.len(), 4), le(name.len(), 2), le(0, 2)].concat();
+        list.extend([b"PK\x01\x02".to_vec(), le(0x0314, 2), about.clone(), le(0, 6), le(mode << 16, 4), le(out.len(), 4), name.as_bytes().to_vec()].concat());
+        out.extend([b"PK\x03\x04".to_vec(), about, name.as_bytes().to_vec(), z].concat());
+    }
+    let at = out.len();
+    out.extend(&list);
+    out.extend([b"PK\x05\x06".to_vec(), le(0, 4), le(files.len(), 2), le(files.len(), 2), le(list.len(), 4), le(at, 4), le(0, 2)].concat());
+    out
+}
+
+#[test]
+fn a_downloaded_zip_becomes_a_project_and_a_bad_one_leaves_nothing() {
+    let d = Tmp::new("zip");
+    let long = "one\n".repeat(5000);
+    let good = zip_of(&[("main.tex", 0, b"\\title{My paper}\n"), ("ch/", 0, b""), ("ch/глава.tex", 0, long.as_bytes()), ("empty.bib", 0, b"")]);
+    let (title, dir) = project_of_zip(&good, &d.0, "My: paper").unwrap();
+    // called as on Overleaf, whatever the title page says
+    assert_eq!((title.as_str(), dir.clone()), ("My  paper", d.0.join("My  paper")));
+    assert_eq!(project_of_zip(&good, &d.0, "Some_Name_XX").unwrap().0, "Some_Name_XX");
+    assert_eq!(fs::read_to_string(dir.join("ch/глава.tex")).unwrap(), long);
+    assert!(local_only(&dir) && dir.join(".git").is_dir() && dir.join("empty.bib").exists());
+    // a folder that is there is never touched
+    fs::write(dir.join("main.tex"), "mine").unwrap();
+    assert_eq!(project_of_zip(&good, &d.0, "My: paper").unwrap().1, d.0.join("My  paper 2"));
+    assert_eq!(fs::read_to_string(dir.join("main.tex")).unwrap(), "mine");
+    let before = fs::read_dir(&d.0).unwrap().count();
+    let tex: (&str, usize, &[u8]) = ("main.tex", 0, b"x");
+    for (bad, why) in [
+        (zip_of(&[tex, ("../out.tex", 0, b"x")]), "leads out"),
+        (zip_of(&[tex, ("/out.tex", 0, b"x")]), "leads out"),
+        (zip_of(&[tex, ("a\\..\\out.tex", 0, b"x")]), "leads out"),
+        (zip_of(&[tex, ("link", 0o120777, b"/etc")]), "leads out"),
+        (zip_of(&[tex, (".git/config", 0, b"x")]), "git settings"),
+        (zip_of(&[tex, ("ch/.GIT./config", 0, b"x")]), "git settings"),
+        (zip_of(&[tex, (".g\u{200c}it/config", 0, b"x")]), "git settings"),
+        (zip_of(&[tex, ("HEAD", 0, b"x")]), "git settings"),
+        (zip_of(&[tex, tex]), "main.tex"),
+        (zip_of(&[]), "empty"),
+        (zip_of(&[("ch/", 0, b"")]), "empty"),
+        (zip_of(&[("cat.jpg", 0, b"x")]), "has no .tex"),
+        (good[..good.len() / 2].to_vec(), "damaged"),
+        (b"<html>sign in</html>".to_vec(), "damaged"),
+        (vec![], "damaged"),
+    ] {
+        let said = project_of_zip(&bad, &d.0, "bad").unwrap_err();
+        assert!(said.contains(why), "{why}: {said}");
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), before, "{why}");
+    }
+    // the main file may be in a subfolder, as Overleaf allows; the user's own choice of a folder stays strict
+    let deep = zip_of(&[("src/main.tex", 0, b"x"), ("refs.bib", 0, b"")]);
+    let (_, deep) = project_of_zip(&deep, &d.0, "deep").unwrap();
+    assert!(deep.join("src/main.tex").exists() && deep.join(".git").is_dir());
+    // taken off the list, it can be opened again: it has a history. Asked first, as ever
+    save_identity(&deep, "me", "x@example.org").unwrap();
+    g(&deep, &["config", "commit.gpgsign", "false"]);
+    let _ = commit(&deep, "First", &mut vec![]);
+    assert_eq!(adopt(&deep, false, false).unwrap_err(), "HAS_FILES");
+    adopt(&deep, true, false).unwrap();
+    fs::remove_dir_all(deep.join(".git")).unwrap();
+    for sure in [false, true] {
+        assert!(adopt(&deep, sure, false).unwrap_err().contains("no .tex file"));
+    }
+    fs::remove_dir_all(&deep).unwrap();
+    // two files that say they are 600 MB each are refused before anything is written
+    let mut bomb = zip_of(&[("main.tex", 0, b"x"), ("b.tex", 0, b"x")]);
+    for at in (0..bomb.len() - 4).filter(|&i| bomb[i..].starts_with(b"PK\x01\x02")).collect::<Vec<_>>() {
+        bomb[at + 24..at + 28].copy_from_slice(&600_000_000u32.to_le_bytes());
+    }
+    assert!(project_of_zip(&bomb, &d.0, "bad").unwrap_err().contains("more than 1 GB"));
+    // a changed byte is noticed
+    let mut bent = zip_of(&[("main.tex", 0, b"some text")]);
+    bent[40] ^= 1;
+    assert!(project_of_zip(&bent, &d.0, "bad").is_err());
+    let is = |u: &str| is_source_zip(&u.parse().unwrap(), "abc123");
+    assert!(is("https://www.overleaf.com/project/abc123/download/zip") && is("https://www.overleaf.com/Project/abc123/download/zip"));
+    for no in ["https://www.overleaf.com/project/other/download/zip", "http://www.overleaf.com/project/abc123/download/zip", "https://overleaf.com.example.org/project/abc123/download/zip", "https://www.overleaf.com/download/project/abc123/output.pdf"] {
+        assert!(!is(no), "{no}");
+    }
+}
+
+/// Ten lines, so that a change of one leaves the text the same project's.
+const TEN: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
+
+#[test]
+fn an_overleaf_project_of_the_same_history_is_merged_and_a_co_authors_work_stays() {
+    let (d, me, them) = server_and_clones("same-history");
+    let url = d.0.join("server").to_string_lossy().into_owned();
+    fs::write(me.join("main.tex"), TEN).unwrap();
+    fs::write(me.join("old.tex"), "old\n").unwrap();
+    sync(&me, "Ten").unwrap();
+    g(&them, &["pull", "-q"]);
+    // a co-author adds a paragraph and deletes a file, I change another line
+    fs::write(them.join("main.tex"), format!("{TEN}a paragraph of theirs\n")).unwrap();
+    fs::remove_file(them.join("old.tex")).unwrap();
+    g(&them, &["add", "-A"]);
+    g(&them, &["commit", "-q", "-m", "Theirs"]);
+    g(&them, &["push", "-q"]);
+    fs::write(me.join("main.tex"), TEN.replace("one\n", "one, mine\n")).unwrap();
+    // the link the project has already, and one that it has no more: no question, and an ordinary merge
+    for moved in [false, true] {
+        if moved {
+            g(&me, &["remote", "remove", "origin"]);
+        }
+        let before = g(&me, &["rev-parse", "HEAD"]);
+        join_overleaf(&me, &url, "Mine", None).unwrap();
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), before);
+    }
+    assert_eq!(sync(&me, "Mine").unwrap(), "Committed “Mine” · got 1 commit from the server · pushed");
+    let all = format!("{}a paragraph of theirs\n", TEN.replace("one\n", "one, mine\n"));
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), all);
+    assert!(!me.join("old.tex").exists());
+    assert_eq!(format!("{}\n", g(Path::new(&url), &["show", "main:main.tex"])), all);
+}
+
+#[test]
+fn a_project_edited_on_overleaf_after_it_was_sent_keeps_both_sides_work() {
+    let (d, me, _) = server_and_clones("sent-edited");
+    fs::write(me.join("main.tex"), TEN).unwrap();
+    fs::write(me.join("old.tex"), "old\n").unwrap();
+    fs::write(me.join(".gitignore"), "*.zip\n").unwrap();
+    let (sent, _) = pack(&me, "To send").unwrap();
+    g(&me, &["update-ref", "refs/overtree/overleaf-sent", &sent]);
+    // Overleaf made a project of it, with a history of its own, and a co-author worked there before the link came here
+    let bare = d.0.join("made");
+    let work = d.0.join("work");
+    g(&d.0, &["init", "-q", "--bare", "-b", "master", "made"]);
+    g(&d.0, &["init", "-q", "-b", "master", "work"]);
+    for (key, value) in [("user.name", "ol"), ("user.email", "ol@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
+        g(&work, &["config", key, value]);
+    }
+    fs::write(work.join("main.tex"), format!("{TEN}a paragraph of theirs\n")).unwrap();
+    fs::write(work.join("new.tex"), "new\n").unwrap();
+    g(&work, &["add", "-A"]);
+    g(&work, &["commit", "-q", "-m", "Overleaf"]);
+    g(&work, &["push", "-q", &bare.to_string_lossy(), "master"]);
+    let theirs = g(&bare, &["rev-parse", "master"]);
+    // I went on writing here
+    fs::write(me.join("main.tex"), TEN.replace("one\n", "one, mine\n")).unwrap();
+    join_overleaf(&me, &bare.to_string_lossy(), "Mine", None).unwrap();
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), TEN.replace("one\n", "one, mine\n"));
+    let said = sync(&me, "Mine").unwrap();
+    assert!(said.ends_with("pushed"), "{said}");
+    let all = format!("{}a paragraph of theirs\n", TEN.replace("one\n", "one, mine\n"));
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), all);
+    assert_eq!(format!("{}\n", g(&bare, &["show", "master:main.tex"])), all);
+    assert!(me.join("new.tex").exists() && !me.join("old.tex").exists()); // added there, deleted there
+    assert!(me.join(".gitignore").exists()); // Overleaf leaves it out, nobody deleted it
+    // a real push over what was there, not in place of it
+    run_git(git(&bare).args(["merge-base", "--is-ancestor", &theirs, "master"])).unwrap();
+}
+
+#[test]
+fn a_short_document_edited_on_overleaf_is_merged_and_another_project_is_asked_about() {
+    let (d, me, _) = server_and_clones("short");
+    let short = first_tex(&me);
+    let other = "\\documentclass{book}\n\\title{Of someone else}\n\\begin{document}\nTheir text.\n\\end{document}\n";
+    // the title and a heading changed and a page written, there; the same in a file of another name; and a foreign one
+    let page = (1..40).map(|n| format!("line {n} of theirs\n")).collect::<String>();
+    let edited = short.replace("\\title{me}", "\\title{Better}").replace("\\section{Introduction}\n", &format!("\\section{{Start}}\n{page}"));
+    assert_ne!(edited, short);
+    for (n, (file, text, merged)) in [("main.tex", edited.as_str(), true), ("paper.tex", edited.as_str(), true), ("main.tex", other, false)].into_iter().enumerate() {
+        let (mine, work, bare) = (d.0.join(format!("mine{n}")), d.0.join(format!("work{n}")), d.0.join(format!("bare{n}")));
+        g(&d.0, &["init", "-q", "--bare", "-b", "master", &bare.to_string_lossy()]);
+        for (at, f, text) in [(&mine, "main.tex", short.as_str()), (&work, file, text)] {
+            g(&d.0, &["init", "-q", "-b", "master", &at.to_string_lossy()]);
+            for (key, value) in [("user.name", "me"), ("user.email", "x@example.org"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
+                g(at, &["config", key, value]);
+            }
+            fs::write(at.join(f), text).unwrap();
+            g(at, &["add", "-A"]);
+            g(at, &["commit", "-q", "-m", "First"]);
+        }
+        g(&work, &["push", "-q", &bare.to_string_lossy(), "master"]);
+        g(&mine, &["update-ref", "refs/overtree/overleaf-sent", "HEAD"]);
+        let said = join_overleaf(&mine, &bare.to_string_lossy(), "", None);
+        if merged {
+            said.unwrap();
+            assert!(sync(&mine, "").unwrap().ends_with("pushed"));
+            assert_eq!(fs::read_to_string(mine.join(file)).unwrap(), edited);
+            assert_eq!(g(&bare, &["ls-tree", "--name-only", "master"]), file);
+        } else {
+            assert!(said.unwrap_err().contains(r#""sent":true"#)); // and the window says what it may be
+        }
+    }
+}
+
+#[test]
+fn a_project_made_by_hand_on_overleaf_is_replaced_only_with_a_yes_to_what_was_shown() {
+    let (d, _, them) = server_and_clones("byhand");
+    // their side is the "server", with a template in main.tex; mine a new document that never had a server
+    let url = d.0.join("server").to_string_lossy().into_owned();
+    let p = d.0.join("mine");
+    fs::create_dir(&p).unwrap();
+    adopt(&p, false, false).unwrap();
+    save_identity(&p, "me", "x@example.org").unwrap();
+    g(&p, &["config", "commit.gpgsign", "false"]);
+    let _ = commit(&p, "First", &mut vec![]);
+    fs::write(p.join("main.tex"), "my text\n").unwrap(); // not committed yet
+    fs::write(p.join("ch.tex"), "chapter\n").unwrap();
+    let theirs = || {
+        g(&them, &["add", "-A"]);
+        g(&them, &["commit", "-q", "-m", "Theirs"]);
+        g(&them, &["push", "-q", "origin", "HEAD:main"]);
+    };
+    let state = || ([&["rev-parse", "HEAD"][..], &["status", "--porcelain"], &["for-each-ref"], &["config", "--local", "--list"]].map(|a| g(&p, a)), g(Path::new(&url), &["rev-parse", "main"]));
+    let ask = |agreed: Option<&str>| -> serde_json::Value {
+        let before = state();
+        let said = join_overleaf(&p, &url, "My edit", agreed).unwrap_err();
+        assert_eq!(state(), before, "asking changes nothing");
+        serde_json::from_str(said.strip_prefix("OVERWRITE:").unwrap_or_else(|| panic!("{said}"))).unwrap()
+    };
+    let one = ask(None);
+    assert_eq!((&one["gone"], &one["changed"], &one["large"]), (&serde_json::json!([]), &serde_json::json!(["main.tex"]), &false.into()));
+    // more came there after the question: the yes to the first is no yes to this
+    for f in ["a.tex", "b.bib", "статья.tex"] {
+        fs::write(them.join(f), "x\n").unwrap();
+    }
+    theirs();
+    let two = ask(one["key"].as_str());
+    assert_eq!((&two["gone"], &two["files"], &two["large"]), (&serde_json::json!(["a.tex", "b.bib", "статья.tex"]), &4.into(), &true.into()));
+    assert_ne!(one["key"], two["key"]);
+    // the same where the files here changed: the yes was for another list
+    fs::write(p.join("a.tex"), "mine\n").unwrap();
+    assert_eq!(ask(two["key"].as_str())["changed"], serde_json::json!(["a.tex", "main.tex"]));
+    fs::remove_file(p.join("a.tex")).unwrap();
+    let old = g(Path::new(&url), &["rev-parse", "main"]);
+    join_overleaf(&p, &url, "My edit", two["key"].as_str()).unwrap();
+    assert_eq!(g(Path::new(&url), &["rev-parse", "main"]), old); // nothing is sent before a sync
+    assert_eq!(sync(&p, "").unwrap(), "Pushed");
+    assert_eq!(g(Path::new(&url), &["ls-tree", "-r", "--name-only", "main"]), "ch.tex\nmain.tex");
+    assert_eq!(g(Path::new(&url), &["show", "main:main.tex"]), "my text");
+    assert_eq!(g(&p, &["show", &format!("{old}:b.bib")]), "x"); // what was there is in the history
+    run_git(git(Path::new(&url)).args(["merge-base", "--is-ancestor", &old, "main"])).unwrap();
+    // nothing there that is not here too: no question
+    let q = d.0.join("same");
+    fs::create_dir(&q).unwrap();
+    for (f, text) in [("main.tex", "my text\n"), ("ch.tex", "chapter\n"), ("more.tex", "more\n")] {
+        fs::write(q.join(f), text).unwrap();
+    }
+    adopt(&q, true, false).unwrap();
+    save_identity(&q, "me", "x@example.org").unwrap();
+    g(&q, &["config", "commit.gpgsign", "false"]);
+    join_overleaf(&q, &url, "", None).unwrap();
+}
+
+#[test]
+fn only_old_download_folders_are_swept() {
+    let d = Tmp::new("sweep");
+    for f in ["overtree-download-1-abc", "something-else"] {
+        fs::create_dir(d.0.join(f)).unwrap();
+        fs::write(d.0.join(f).join("source.zip"), "x").unwrap();
+    }
+    #[cfg(unix)]
+    {
+        private_dir(&d.0.join("private")).unwrap();
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(d.0.join("private")).unwrap().permissions()) & 0o777, 0o700);
+        fs::remove_dir(d.0.join("private")).unwrap();
+    }
+    sweep_downloads(&d.0, std::time::Duration::from_secs(60));
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 2); // young: another copy of the app may wait for it
+    sweep_downloads(&d.0, std::time::Duration::ZERO);
+    assert!(!d.0.join("overtree-download-1-abc").exists() && d.0.join("something-else/source.zip").exists());
+}
+
+#[test]
+fn the_download_window_goes_from_the_sign_in_to_the_project_once() {
+    let walk = |pages: &[&str]| {
+        let mut done = false;
+        pages.iter().map(|p| on_to_project(&p.parse().unwrap(), "abc123", &mut done)).collect::<Vec<_>>()
+    };
+    let (login, list, page) = ("https://www.overleaf.com/login?redir=/project/abc123", "https://www.overleaf.com/project", "https://www.overleaf.com/project/abc123");
+    // signed in already, or taken to the list after the sign-in: on to the project, and a refusal there stays
+    assert_eq!(walk(&[login, list, page, list]), [false, true, false, false]);
+    // Overleaf went to the project itself: the user's own way back to the list is left alone
+    assert_eq!(walk(&[login, "https://accounts.google.com/project", page, list]), [false; 4]);
+    assert_eq!(walk(&["https://www.overleaf.com/project/other", "https://www.overleaf.com/projects", "https://example.org/project"]), [false; 3]);
+}
+
+#[test]
+fn the_page_for_overleaf_is_given_once_and_only_by_its_name() {
+    use std::io::{Read, Write};
+    for (bytes, text) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg==")] {
+        assert_eq!(base64(bytes.as_bytes()), text);
+    }
+    assert_eq!(base64(&[255, 239, 190]), "/+++");
+    let page = overleaf_page(b"foo", "a\"><b>.tex", "latex");
+    assert!(page.contains("value=\"a&quot;>&lt;b>.tex\"") && page.contains("value=\"latex_dvipdf\"") && page.contains("base64,Zm9v\""), "{page}");
+    let url = serve_once(page.clone()).unwrap();
+    let (host, name) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    let get = |name: &str| {
+        let mut s = std::net::TcpStream::connect(host)?;
+        s.write_all(format!("GET /{name} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())?;
+        let mut said = String::new();
+        s.read_to_string(&mut said).map(|_| said)
+    };
+    assert!(get("").unwrap().starts_with("HTTP/1.1 404"));
+    assert!(get(name).unwrap().ends_with(&page));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(get(name).is_err());
 }
 
 #[test]

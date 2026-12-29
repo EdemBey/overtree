@@ -171,6 +171,8 @@ input.addtag:focus { border-style: solid; }
 .switch button { display: block; min-width: 0; height: 22px; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--s2); border: 0; background: none; color: var(--muted); font-size: 12px; }
 .switch button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-fg); }
 @media (max-width: 1100px) { .bar kbd { display: none; } }
+@media (max-width: 1250px) { .bar:has(#srvform:not([hidden])) :is(#scope, #fullbuild) { display: none; } } /* room to read the link in */
+#srvurl { flex: 1; min-width: 270px; }
 .bar label { display: flex; gap: 6px; align-items: center; min-width: 0; color: var(--muted); }
 .bar > #pname { flex: 0 100 auto; min-width: 8ch; overflow: hidden; text-overflow: ellipsis; } /* 100: it gives way long before a form or a menu does */
 #gtok, #ztok { flex: 1; min-width: 12ch; }
@@ -357,6 +359,8 @@ input.addtag:focus { border-style: solid; }
 #tree .tfile.active { background: var(--accent-soft); font-weight: 600; }
 #tree .tfile:focus:not(.active) { outline: 2px solid var(--accent-fg); outline-offset: -2px; } /* also after a click: the keys go to this row */
 #tree .tfile.main::after { content: " ★"; color: var(--accent); }
+#tree .dragging { opacity: .5; }
+#tree.drop, #tree details.drop { background: var(--accent-soft); border-radius: 4px; }
 #tree.dirty .tfile.active::before { content: "● "; color: var(--accent-fg); } /* typed and not saved yet */
 
 /* draggable dividers */

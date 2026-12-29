@@ -9,6 +9,17 @@ pub(crate) fn overleaf_saved() -> bool {
     token_for(OVERLEAF_SESSION).is_some()
 }
 
+/// Whether the account signed in to Overleaf has git for its own projects; none if Overleaf does not say it clearly.
+/// Its plan's name would not tell: a university's plan may have it.
+#[tauri::command]
+pub(crate) async fn overleaf_git() -> Option<bool> {
+    let cookie = token_for(OVERLEAF_SESSION)?;
+    tauri::async_runtime::spawn_blocking(move || has_git(&overleaf_curl("https://www.overleaf.com/user/features", &cookie, None).ok()?)).await.ok()?
+}
+pub(crate) fn has_git(features: &str) -> Option<bool> {
+    serde_json::from_str::<serde_json::Value>(features).ok()?["gitBridge"].as_bool()
+}
+
 /// Opens overleaf.com in a window of its own (no access to the app's commands). Once the user is
 /// signed in and the project list loads, the site's cookies are saved as `OVERLEAF_SESSION`, the
 /// window closes and "overleaf-connected" is emitted. Already signed in: it closes right away.
@@ -159,7 +170,7 @@ pub(crate) fn is_http_401(err: &str) -> bool {
 }
 
 /// curl to overleaf.com with the saved cookies (handed to curl on stdin, never on its command line); with `to`,
-/// the body is written to that file, else returned. 401 or a login page instead of JSON mean the session expired.
+/// the body is written to that file, else returned. A login page instead of JSON means the session expired, and so may a 401 or 403 (`signed_out`).
 pub(crate) fn overleaf_curl(url: &str, cookie: &str, to: Option<&Path>) -> Result<String, String> {
     let cookie = cookie.trim();
     // curl's config file reads quotes and backslashes as syntax, so a cookie with one could not be sent as is
@@ -172,10 +183,21 @@ pub(crate) fn overleaf_curl(url: &str, cookie: &str, to: Option<&Path>) -> Resul
     if let Some(f) = to {
         c.arg("-o").arg(f);
     }
-    curl_with(c, &format!("url = \"{url}\"\nheader = \"Cookie: {cookie}\"\nheader = \"Accept: application/json\"\n")).map_err(|err| {
-        // only 401 (or a login page, see the parsers) means signed out; a 403 is one project we may not read
-        if is_http_401(&err) { "OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into() } else { format!("Overleaf: {err}") }
+    let config = |url: &str| format!("url = \"{url}\"\nheader = \"Cookie: {cookie}\"\nheader = \"Accept: application/json\"\n");
+    curl_with(c, &config(url)).map_err(|err| {
+        // a project answers 403 to a stranger, signed out or not: a page that is only for the signed in tells which
+        let out = signed_out(&err, || {
+            let mut c = cmd("curl");
+            c.args(["-sS", "--fail", "--max-time", "30", "-K", "-"]);
+            curl_with(c, &config("https://www.overleaf.com/user/features"))
+        });
+        if out { "OVERLEAF_LOGIN: the Overleaf cookie was not accepted (expired?)".into() } else { format!("Overleaf: {err}") }
     })
+}
+
+/// Whether curl's error `err` means that the sign-in ran out. `ask` gets a page that answers 401 without one.
+pub(crate) fn signed_out(err: &str, ask: impl FnOnce() -> Result<String, String>) -> bool {
+    is_http_401(err) || (err.contains("error: 403") && ask().is_err_and(|e| is_http_401(&e)))
 }
 
 /// Runs `c`, a curl that reads its config from stdin (`-K -`), with `cfg` as that config: secrets stay off the
@@ -457,6 +479,584 @@ pub(crate) async fn overleaf_people(force: bool) -> Result<usize, String> {
             }
         }
         Ok(results.into_iter().flatten().map(|(n, _)| n).sum())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---- a new project on Overleaf, made from this one the official way (https://www.overleaf.com/devs) ----
+// The browser sends the files, under the account signed in there; the app's own sign-in is not used. Overleaf then has
+// a project with files and a history of its own, so `publish` cannot take it: `join_overleaf` ties the two together.
+
+/// What was last sent to Overleaf: the commit whose files the new project there must have.
+const SENT: &str = "refs/overtree/overleaf-sent";
+/// The largest zip sent through the form. Overleaf's server takes a form of 2 MB (services/web/app/src/infrastructure/
+/// Server.mjs in its source), and base64 in a form makes a zip about 1.4 times larger.
+const FORM_MAX: usize = 1_400_000;
+/// The largest zip that Overleaf's own upload takes.
+const UPLOAD_MAX: usize = 50 * 1024 * 1024;
+
+pub(crate) fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    bytes.chunks(3).fold(String::with_capacity(bytes.len() / 3 * 4 + 4), |mut out, c| {
+        let n = (c[0] as usize) << 16 | (*c.get(1).unwrap_or(&0) as usize) << 8 | *c.get(2).unwrap_or(&0) as usize;
+        for i in 0..4 {
+            out.push(if i <= c.len() { ABC[n >> (18 - 6 * i) & 63] as char } else { '=' });
+        }
+        out
+    })
+}
+
+/// The answer of a git command as it is: `run_git` is for text.
+fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = git(path).args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
+    if out.status.success() { Ok(out.stdout) } else { Err(brief(&String::from_utf8_lossy(&out.stderr))) }
+}
+
+/// Commits what changed, as a sync does and with its rules for private files, and gives that commit and its files as a zip.
+pub(crate) fn pack(path: &Path, message: &str) -> Result<(String, Vec<u8>), String> {
+    let why = |e: String| if e == NO_IDENTITY { e } else { format!("Not sent: {}", brief(&e)) };
+    if merging(path) {
+        return Err(why("finish or undo the merge first".into()));
+    }
+    commit(path, message, &mut vec![]).map_err(why)?;
+    let head = run_git(git(path).args(["rev-parse", "HEAD"])).map_err(why)?;
+    // autocrlf would send other line ends than the commit has
+    let zip = git_bytes(path, &["-c", "core.autocrlf=false", "archive", "--format=zip", &head]).map_err(why)?;
+    if zip.len() > UPLOAD_MAX { Err(why("the project is over 50 MB as a zip, more than Overleaf takes".into())) } else { Ok((head, zip)) }
+}
+
+/// The page that hands `zip` to Overleaf as soon as the browser shows it.
+pub(crate) fn overleaf_page(zip: &[u8], main: &str, engine: &str) -> String {
+    let main = main.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+    let engine = if engine == "latex" { "latex_dvipdf" } else { engine };
+    let engine = if ["latex_dvipdf", "pdflatex", "xelatex", "lualatex"].contains(&engine) { engine } else { "pdflatex" };
+    format!(
+        "<!DOCTYPE html><meta charset=\"utf-8\"><title>OverTree to Overleaf</title><p>Sending the project to Overleaf…</p>\
+        <form method=\"post\" action=\"https://www.overleaf.com/docs\"><input type=\"hidden\" name=\"main_document\" value=\"{main}\">\
+        <input type=\"hidden\" name=\"engine\" value=\"{engine}\"><input type=\"hidden\" name=\"snip_uri\" value=\"data:application/zip;base64,{}\">\
+        <button>Open in Overleaf</button></form><script>document.forms[0].submit()</script>",
+        base64(zip)
+    )
+}
+
+/// Gives `page` to the first browser that asks for the address returned, then to nobody: the paper is never in a file.
+/// Only this computer reaches it, and only with the random name in the address. Given up after five minutes.
+pub(crate) fn serve_once(page: String) -> Result<String, String> {
+    use std::{hash::{BuildHasher, RandomState}, io::{Read, Write}, time::{Duration, Instant}};
+    let err = |e: std::io::Error| e.to_string();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(err)?;
+    listener.set_nonblocking(true).map_err(err)?;
+    let name = format!("{:016x}{:016x}", RandomState::new().hash_one(0), RandomState::new().hash_one(1));
+    let url = format!("http://{}/{name}", listener.local_addr().map_err(err)?);
+    std::thread::spawn(move || {
+        let end = Instant::now() + Duration::from_secs(300);
+        while Instant::now() < end {
+            let Ok((mut s, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            // a browser may open a connection and say nothing on it
+            let _ = (s.set_nonblocking(false), s.set_read_timeout(Some(Duration::from_secs(2))), s.set_write_timeout(Some(Duration::from_secs(30))));
+            let (mut head, mut buf) = (vec![], [0; 4096]);
+            while head.len() < 65536 && !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut buf) {
+                    Ok(n) if n > 0 => head.extend(&buf[..n]),
+                    _ => break,
+                }
+            }
+            if !head.starts_with(format!("GET /{name} ").as_bytes()) {
+                let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                continue;
+            }
+            let top = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", page.len());
+            if s.write_all(top.as_bytes()).and_then(|_| s.write_all(page.as_bytes())).is_ok() {
+                return;
+            }
+        }
+    });
+    Ok(url)
+}
+
+/// Opens the browser, where Overleaf makes a new project of this one. `TOO_LARGE`: the form does not take it; called
+/// again with `save`, the zip is written there and Overleaf's project list opens, to upload it by hand.
+#[tauri::command]
+pub(crate) async fn send_to_overleaf(path: PathBuf, message: String, main: String, engine: String, save: Option<PathBuf>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        plugins::known_project(&path)?;
+        let (head, zip) = pack(&path, &message)?;
+        let page = match save {
+            Some(to) => {
+                fs::write(&to, zip).map_err(|e| format!("Not sent: {}: {e}", to.display()))?;
+                "https://www.overleaf.com/project".to_string()
+            }
+            None if zip.len() > FORM_MAX => return Err("TOO_LARGE".into()),
+            None => serve_once(overleaf_page(&zip, &main, &engine))?,
+        };
+        run_git(git(&path).args(["update-ref", SENT, &head]))?;
+        open_in_browser(&page)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Whether Overleaf leaves `file` out of a project made from a zip (`fileIgnorePattern` in its settings).
+fn overleaf_skips(file: &str) -> bool {
+    let file = file.to_lowercase();
+    let name = file.rsplit('/').next().unwrap_or_default();
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    file.split('/').any(|d| ["__macosx", ".git", ".texpadtmp", ".r", ".venv", "venv"].contains(&d))
+        || (name.starts_with('.') && name != ".latexmkrc")
+        || ["dvi", "aux", "log", "toc", "out", "pdfsync", "synctex", "synctex(busy)", "fdb_latexmk", "fls", "nlo", "ind", "glo", "gls", "glg", "bbl", "blg", "doc", "docx", "gz", "swp"].contains(&ext)
+}
+
+/// Whether `theirs` is `mine` as Overleaf keeps it: it ends the lines of a text its own way, and may put a greeting in
+/// comments at the top.
+// shortcut: a text in an old encoding, which Overleaf turns into UTF-8, counts as different; compare the decoded text if someone has one
+fn same_text(mine: &[u8], theirs: &[u8]) -> bool {
+    let text = |b: &[u8]| std::str::from_utf8(b).ok().map(|t| t.replace("\r\n", "\n").replace('\r', "\n"));
+    mine == theirs
+        || text(mine).zip(text(theirs)).is_some_and(|(a, b)| b.strip_suffix(a.as_str()).is_some_and(|top| top.is_empty() || (top.ends_with('\n') && top.lines().all(|l| l.is_empty() || l.starts_with('%')))))
+}
+
+/// The files of the commit `rev`: name, and its mode and blob.
+fn blobs(path: &Path, rev: &str) -> Result<std::collections::BTreeMap<String, (String, String)>, String> {
+    let out = run_git(git(path).args(["ls-tree", "-r", "-z", rev]))?;
+    let file = |l: &str| {
+        let (about, f) = l.split_once('\t')?;
+        let about: Vec<&str> = about.split(' ').collect();
+        Some((f.to_string(), (about.first()?.to_string(), about.last()?.to_string())))
+    };
+    Ok(out.split('\0').filter_map(file).collect())
+}
+
+/// The files that are not the same in `sent` and in `theirs`, what Overleaf has of it.
+fn differ(path: &Path, sent: &str, theirs: &str) -> Result<Vec<String>, String> {
+    let files = |rev: &str| blobs(path, rev).map(|b| b.into_iter().map(|(f, (_, blob))| (f, blob)).collect::<std::collections::BTreeMap<_, _>>());
+    let (mine, there) = (files(sent)?, files(theirs)?);
+    let same = |a: &str, b: &str| -> Result<bool, String> { Ok(a == b || same_text(&git_bytes(path, &["cat-file", "blob", a])?, &git_bytes(path, &["cat-file", "blob", b])?)) };
+    let mut other = vec![];
+    for (f, a) in &mine {
+        if !(match there.get(f) { Some(b) => same(a, b)?, None => overleaf_skips(f) }) {
+            other.push(f.clone());
+        }
+    }
+    other.extend(there.keys().filter(|f| !mine.contains_key(*f)).cloned());
+    Ok(other)
+}
+
+/// What a sync would do to the files of an Overleaf project that was not made from this one: the user is asked first.
+#[derive(Serialize, Debug, PartialEq)]
+pub(crate) struct Overwrite {
+    /// The commit that was looked at and what is lost of it: the user's yes is for this alone.
+    pub(crate) key: String,
+    pub(crate) files: usize,
+    /// Files that are not here, and would be gone there.
+    pub(crate) gone: Vec<String>,
+    /// Files that are other here, and would be replaced there.
+    pub(crate) changed: Vec<String>,
+    /// More than a template: it may be a paper that someone works on.
+    pub(crate) large: bool,
+    /// This project was sent to Overleaf once: it may be that one, edited a lot since.
+    pub(crate) sent: bool,
+}
+
+/// What is lost at `theirs` if the files here take its place; none if nothing is.
+fn overwrites(path: &Path, theirs: &str) -> Result<Option<Overwrite>, String> {
+    // what a commit would take, as it is on the disk
+    let out = run_git(git(path).args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]))?;
+    let here: std::collections::HashSet<&str> = out.split('\0').filter(|f| !f.is_empty() && path.join(f).is_file()).collect();
+    let tree = run_git(git(path).args(["ls-tree", "-r", "-l", "-z", theirs]))?;
+    let (mut gone, mut changed, mut files, mut tex) = (vec![], vec![], 0, 0);
+    for (about, f) in tree.split('\0').filter_map(|l| l.split_once('\t')) {
+        let about: Vec<&str> = about.split_whitespace().collect();
+        files += 1;
+        if f.to_lowercase().ends_with(".tex") {
+            tex += about.last().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+        }
+        if !here.contains(f) {
+            gone.push(f.to_string());
+        } else if !same_text(&fs::read(path.join(f)).map_err(|e| format!("{f}: {e}"))?, &git_bytes(path, &["cat-file", "blob", about[2]])?) {
+            changed.push(f.to_string());
+        }
+    }
+    if gone.is_empty() && changed.is_empty() {
+        return Ok(None);
+    }
+    // Overleaf's own templates have up to three files and a main.tex of a few KB
+    let large = files > 3 || tex > 12_000 || count(path, theirs)? > 3;
+    Ok(Some(Overwrite { key: format!("{theirs} {gone:?} {changed:?}"), files, gone, changed, large, sent: false }))
+}
+
+/// Whether `theirs` looks like `sent` with edits: a fifth of it is gone at most, or ten lines of a short one, and more
+/// than half of it is there still. Counted by lines, in whatever file they are now; any other file than a text counts as one.
+fn edited_since(path: &Path, sent: &str, theirs: &str) -> Result<bool, String> {
+    let there = blobs(path, theirs)?;
+    let mut lines = std::collections::HashMap::new();
+    for (_, blob) in there.values() {
+        if let Ok(text) = String::from_utf8(git_bytes(path, &["cat-file", "blob", blob])?) {
+            text.lines().for_each(|l| *lines.entry(l.trim_end().to_string()).or_insert(0) += 1);
+        }
+    }
+    let (mut all, mut gone) = (0, 0);
+    for (_, (_, blob)) in blobs(path, sent)?.iter().filter(|(f, _)| !overleaf_skips(f)) {
+        let Ok(text) = String::from_utf8(git_bytes(path, &["cat-file", "blob", blob])?) else {
+            (all, gone) = (all + 1, gone + usize::from(!there.values().any(|(_, b)| b == blob)));
+            continue;
+        };
+        for l in text.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
+            all += 1;
+            match lines.get_mut(l).filter(|n| **n > 0) {
+                Some(n) => *n -= 1,
+                None => gone += 1,
+            }
+        }
+    }
+    Ok(gone * 5 <= all || (gone <= 10 && gone * 2 < all))
+}
+
+/// A commit with the files of `sent` as Overleaf had them before anyone changed them there: its line ends, and without
+/// what it leaves out. With this one between the two, a merge sees what was changed on Overleaf, and only that.
+fn as_overleaf_had(path: &Path, sent: &str, theirs: &str) -> Result<String, String> {
+    let (mine, there) = (blobs(path, sent)?, blobs(path, theirs)?);
+    let tree = programs::apart(path, "overtree-overleaf-index", |on_copy| {
+        on_copy(&["read-tree", theirs])?;
+        for f in there.keys().filter(|f| !mine.contains_key(*f)) {
+            on_copy(&["update-index", "--force-remove", "--", f])?;
+        }
+        for (f, (mode, blob)) in &mine {
+            let same = match there.get(f) {
+                Some((_, b)) => b == blob || same_text(&git_bytes(path, &["cat-file", "blob", blob])?, &git_bytes(path, &["cat-file", "blob", b])?),
+                None => overleaf_skips(f),
+            };
+            if !same {
+                on_copy(&["update-index", "--add", "--cacheinfo", mode, blob, f])?;
+            }
+        }
+        on_copy(&["write-tree"])
+    })?;
+    run_git(git(path).args(["commit-tree", &tree, "-m", "As sent to Overleaf"]))
+}
+
+/// Ties the project to one on Overleaf: from then on a sync goes there. Nothing on the disk or on Overleaf changes here.
+/// - The two have a history in common already: a sync merges them as ever.
+/// - Overleaf made it of this project (`send_to_overleaf`): the same, also if it was edited there since.
+/// - It has other files: the error is `OVERWRITE:` and an `Overwrite`, and nothing changes until the user agreed to that
+///   (`agreed`, its key). Then one commit follows both histories, with the files as they are here, so that the next
+///   sync can push, and what was there stays in the history.
+pub(crate) fn join_overleaf(path: &Path, url: &str, message: &str, agreed: Option<&str>) -> Result<String, String> {
+    let why = |e: String| if ["AUTH_REQUIRED:", "OVERWRITE:"].iter().any(|p| e.starts_with(p)) || e == NO_IDENTITY { e } else { format!("Not connected: {}", brief(&e)) };
+    if merging(path) {
+        return Err(why("finish or undo the merge first".into()));
+    }
+    let on = run_git(git(path).args(["symbolic-ref", "-q", "--short", "HEAD"])).map_err(|_| why("no branch is checked out".into()))?;
+    let head = git_with(path, url, &["ls-remote", "--symref", url, "HEAD"]).map_err(why)?;
+    if head.is_empty() {
+        return publish(path, url, message);
+    }
+    let branch = head.lines().find_map(|l| l.strip_prefix("ref: refs/heads/")?.split('\t').next()).unwrap_or("master").to_string();
+    const THERE: &str = "refs/overtree/overleaf-new";
+    git_with(path, url, &["fetch", "-q", "--no-tags", url, &format!("+refs/heads/{branch}:{THERE}")]).map_err(why)?;
+    let done = (|| {
+        let theirs = run_git(git(path).args(["rev-parse", THERE]))?;
+        if run_git(git(path).args(["merge-base", "HEAD", &theirs])).is_err() {
+            // sent from here, and the history here still follows that
+            let sent = run_git(git(path).args(["rev-parse", "-q", "--verify", SENT])).ok().filter(|s| run_git(git(path).args(["merge-base", "--is-ancestor", s, "HEAD"])).is_ok());
+            let exact = match &sent {
+                Some(sent) => differ(path, sent, &theirs)?.is_empty(),
+                None => false,
+            };
+            // shortcut: edited there more than `edited_since` allows, it counts as another project, and the user is asked
+            let edited = match &sent {
+                Some(sent) if !exact => edited_since(path, sent, &theirs)?,
+                _ => false,
+            };
+            if !exact && !edited {
+                if let Some(mut lost) = overwrites(path, &theirs)?.filter(|l| agreed != Some(l.key.as_str())) {
+                    lost.sent = sent.is_some();
+                    return Err(format!("OVERWRITE:{}", serde_json::to_string(&lost).map_err(|e| e.to_string())?));
+                }
+            }
+            need_identity(path)?;
+            if !exact && !edited {
+                commit(path, message, &mut vec![])?; // the files the user was asked about, not those of the last commit
+            }
+            let base = match &sent {
+                Some(sent) if edited => as_overleaf_had(path, sent, &theirs)?,
+                _ => theirs.clone(),
+            };
+            let old = run_git(git(path).args(["rev-parse", "HEAD"]))?;
+            let both = run_git(git(path).args(["commit-tree", "HEAD^{tree}", "-p", &old, "-p", &base, "-m", "Connect to the project on Overleaf"]))?;
+            if edited {
+                // for git on this computer, what Overleaf has follows what was sent: so the merge starts from there
+                let before = run_git(git(path).args(["rev-parse", &format!("{theirs}^@")]))?;
+                run_git(git(path).args(["replace", "-f", "--graft", &theirs, &base]).args(before.lines()))?;
+            }
+            run_git(git(path).args(["update-ref", "HEAD", &both, &old]))?; // the same files: nothing on disk is touched
+        }
+        // the server's branch may have another name than this one, and git's own setting refuses to push then
+        run_git(git(path).args(["config", "--local", "push.default", "upstream"]))?;
+        let verb = if run_git(git(path).args(["config", "--get", "remote.origin.url"])).is_ok() { "set-url" } else { "add" };
+        run_git(git(path).args(["remote", verb, "origin", url]))?;
+        drop_push_urls(path);
+        run_git(git(path).args(["update-ref", &format!("refs/remotes/origin/{branch}"), &theirs]))?;
+        run_git(git(path).args(["config", "--local", &format!("branch.{on}.remote"), "origin"]))?;
+        run_git(git(path).args(["config", "--local", &format!("branch.{on}.merge"), &format!("refs/heads/{branch}")]))
+    })();
+    let _ = run_git(git(path).args(["update-ref", "-d", THERE]));
+    done.map_err(why)?;
+    Ok("Connected to the project on Overleaf. Press Sync to send your files there".into())
+}
+
+// ---- a copy of an Overleaf project whose git is not to be had: the user downloads its zip, the app makes a project of it ----
+
+/// Whether `url` is the source zip of the Overleaf project `id`.
+pub(crate) fn is_source_zip(url: &url::Url, id: &str) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    url.scheme() == "https" && (host == "overleaf.com" || host.ends_with(".overleaf.com")) && url.path().eq_ignore_ascii_case(&format!("/project/{id}/download/zip"))
+}
+
+/// The most that a zip may hold, unpacked: far more than an Overleaf project, and a disk is not filled by a trick.
+const UNPACKED_MAX: usize = 1 << 30;
+
+/// Writes the files of `zip` into `dir`, a new empty folder. Read here and not by the system's unzip: nothing may land
+/// outside the folder, be a link, or bring git settings, which can start programs.
+// shortcut: no zip64 (over 4 GB or 65,535 files); Overleaf's limits are far below that
+pub(crate) fn unpack(zip: &[u8], dir: &Path) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let broken = || "the zip is damaged, or is no zip".to_string();
+    let num = |at: usize, len: usize| zip.get(at..at + len).map(|b| b.iter().rev().fold(0, |n, x| n << 8 | *x as usize)).ok_or_else(broken);
+    let end = (zip.len().saturating_sub(65557)..zip.len().saturating_sub(21)).rev().find(|&i| zip[i..].starts_with(b"PK\x05\x06")).ok_or_else(broken)?;
+    let (entries, mut at) = (num(end + 10, 2)?, num(end + 16, 4)?);
+    let (mut files, mut total) = (vec![], 0);
+    for _ in 0..entries {
+        if !zip.get(at..).is_some_and(|z| z.starts_with(b"PK\x01\x02")) {
+            return Err(broken());
+        }
+        let (method, crc, packed, size) = (num(at + 10, 2)?, num(at + 16, 4)?, num(at + 20, 4)?, num(at + 24, 4)?);
+        let (name_len, extra, comment, mode, local) = (num(at + 28, 2)?, num(at + 30, 2)?, num(at + 32, 2)?, num(at + 40, 2)?, num(at + 42, 4)?);
+        let name = std::str::from_utf8(zip.get(at + 46..at + 46 + name_len).ok_or_else(broken)?).map_err(|_| "a file name in the zip cannot be read")?;
+        at += 46 + name_len + extra + comment;
+        // what a file system would take for ".git": other case, dots and spaces at the end, letters that are not seen, the short name of Windows
+        let plain = |part: &str| part.chars().filter(|c| !matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}')).collect::<String>().trim_end_matches(['.', ' ']).to_lowercase();
+        let parts: Vec<&str> = name.strip_suffix('/').unwrap_or(name).split('/').collect();
+        if parts.iter().any(|p| ["", ".", ".."].contains(p) || p.contains(['\\', ':', '\0'])) || ![0, 0o100000, 0o040000].contains(&(mode & 0o170000)) {
+            return Err(format!("the zip has a path or a link that leads out of the project ({name}): nothing was unpacked"));
+        }
+        if parts.iter().any(|p| [".git", "git~1"].contains(&plain(p).as_str())) || (parts.len() == 1 && plain(parts[0]) == "head") {
+            return Err(format!("the zip has git settings of its own ({name}), which could start programs: nothing was unpacked"));
+        }
+        total += size;
+        if total > UNPACKED_MAX {
+            return Err("the zip holds more than 1 GB: nothing was unpacked".into());
+        }
+        files.push((name, method, crc, packed, size, local));
+    }
+    if !files.iter().any(|(name, ..)| !name.ends_with('/')) {
+        return Err("the zip is empty".into());
+    }
+    for (name, method, crc, packed, size, local) in files {
+        let to = dir.join(name);
+        let err = |e: std::io::Error| format!("{name}: {e}");
+        if name.ends_with('/') {
+            fs::create_dir_all(&to).map_err(err)?;
+            continue;
+        }
+        let from = local + 30 + num(local + 26, 2)? + num(local + 28, 2)?;
+        let data = zip.get(from..from + packed).ok_or_else(broken)?;
+        let mut text = Vec::new();
+        match method {
+            0 => text.extend(data),
+            // never more than the zip says, however much would come out
+            8 => drop(flate2::read::DeflateDecoder::new(data).take(size as u64 + 1).read_to_end(&mut text).map_err(|_| broken())?),
+            _ => return Err(broken()),
+        }
+        let mut sum = flate2::Crc::new();
+        sum.update(&text);
+        if text.len() != size || sum.sum() as usize != crc {
+            return Err(broken());
+        }
+        fs::create_dir_all(to.parent().unwrap()).map_err(err)?;
+        fs::OpenOptions::new().write(true).create_new(true).open(&to).and_then(|mut f| f.write_all(&text)).map_err(err)?; // a second file of the same name is an error
+    }
+    Ok(())
+}
+
+/// Makes a project of the zip: a new folder in `parent`, called `name` or, if there is one, `name 2` and so on.
+/// If anything goes wrong the folder is not left behind. Gives the project's name, which is `name` too, and the folder.
+pub(crate) fn project_of_zip(zip: &[u8], parent: &Path, name: &str) -> Result<(String, PathBuf), String> {
+    let name: String = name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
+    let name = match name.trim_matches(['.', ' ']) { "" => "Overleaf project", n => n };
+    let mut n = 1;
+    let dir = loop {
+        let dir = parent.join(if n == 1 { name.to_string() } else { format!("{name} {n}") });
+        match fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        }
+    };
+    let has_tex = || if list_tex(dir.clone()).files.iter().any(|f| f.ends_with(".tex")) { Ok(()) } else { Err("the zip has no .tex file in it".to_string()) };
+    match unpack(zip, &dir).and_then(|_| has_tex()).and_then(|_| adopt(&dir, true, true)) {
+        Ok(_) => Ok((name.to_string(), dir)),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&dir); // made a moment ago by us
+            Err(e)
+        }
+    }
+}
+
+/// A project of a zip the user downloaded in their browser; the zip stays.
+#[tauri::command]
+pub(crate) async fn add_from_zip(zip: PathBuf, parent: PathBuf) -> Result<Project, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = zip.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let bytes = fs::read(&zip).map_err(|e| format!("{}: {e}", zip.display()))?;
+        let (title, dir) = project_of_zip(&bytes, &parent, &name)?;
+        list_again(title, String::new(), dir, true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A new folder that no other user of this computer can look into.
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
+    #[allow(unused_mut)]
+    let mut b = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
+const DOWNLOADS: &str = "overtree-download-"; // the folder in the system's temporary one that a zip comes to
+
+/// Removes the download folders in `dir` that are older than `age`: an app that was killed left them. A younger one may
+/// belong to another copy of the app that is waiting for its download.
+pub(crate) fn sweep_downloads(dir: &Path, age: std::time::Duration) {
+    for f in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = || f.metadata().ok().filter(|m| m.is_dir())?.modified().ok()?.elapsed().ok();
+        if f.file_name().to_string_lossy().starts_with(DOWNLOADS) && old().is_some_and(|t| t >= age) {
+            let _ = fs::remove_dir_all(f.path());
+        }
+    }
+}
+
+const DOWNLOAD_TITLE: &str = "Download the source as a zip — OverTree";
+
+/// Whether the download window, now at `url`, has to be taken to the page of the project `id`. It opens at the sign-in,
+/// because the project's own page tells a stranger only "Restricted". From there Overleaf goes to the project itself, or
+/// to the list of projects, as it does with who is signed in already. Once (`done`): what Overleaf says on the
+/// project's page stays on screen, a refusal too.
+pub(crate) fn on_to_project(url: &url::Url, id: &str, done: &mut bool) -> bool {
+    let path = url.path().trim_end_matches('/');
+    if *done || url.host_str() != Some("www.overleaf.com") {
+        return false;
+    }
+    let at_list = path == "/project";
+    *done = at_list || path.eq_ignore_ascii_case(&format!("/project/{id}"));
+    at_list
+}
+
+/// Opens Overleaf in a window of its own (no access to the app's commands), where the user signs in, if need be, and
+/// downloads the source from the project's page. That zip becomes a project in `parent`. `CLOSED`: the window was closed before that.
+#[tauri::command]
+pub(crate) async fn overleaf_download(app: tauri::AppHandle, url: String, parent: PathBuf) -> Result<Project, String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    use tauri::{webview::DownloadEvent, Manager};
+    let (host, id, _) = parse_url(&url)?;
+    if host != "git.overleaf.com" || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("not an Overleaf project".into());
+    }
+    if let Some(w) = app.get_webview_window("overleaf-download") {
+        let _ = w.set_focus();
+        return Err("the window for the download is open already".into());
+    }
+    sweep_downloads(&std::env::temp_dir(), std::time::Duration::from_secs(24 * 60 * 60));
+    let tmp = std::env::temp_dir().join(format!("{DOWNLOADS}{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    private_dir(&tmp).map_err(|e| e.to_string())?;
+    let zip = tmp.join("source.zip");
+    let (tell, told) = std::sync::mpsc::channel::<Result<(), String>>();
+    let name = std::sync::Arc::new(std::sync::Mutex::new(id.clone())); // the zip's own name says what the project is called
+    let project: url::Url = format!("https://www.overleaf.com/project/{id}").parse().unwrap();
+    let page = format!("https://www.overleaf.com/login?redir=/project/{id}").parse().unwrap();
+    let (to, named, done) = (zip.clone(), name.clone(), tell.clone());
+    // a second click asks for the same zip again: that one is refused, and its failure is not the download's
+    let (taken, refused) = [(); 2].map(|_| std::sync::atomic::AtomicBool::new(false)).into();
+    let (wanted, opener, project_id) = (id.clone(), app.clone(), id.clone());
+    let window = tauri::WebviewWindowBuilder::new(&app, "overleaf-download", tauri::WebviewUrl::External(page))
+        .title(DOWNLOAD_TITLE)
+        .inner_size(1100.0, 800.0)
+        // on Linux all windows share one list of download handlers, and the main window's, which lets every download go to
+        // the Downloads folder, comes first. A private window has a list of its own; the price is signing in each time
+        .incognito(cfg!(target_os = "linux"))
+        // the site's download link asks for a tab of its own, which this window has none of: it is followed here
+        .on_new_window(move |url, _| {
+            if !is_source_zip(&url, &wanted) {
+                return tauri::webview::NewWindowResponse::Allow;
+            }
+            if let Some(w) = opener.get_webview_window("overleaf-download") {
+                let _ = w.navigate(url);
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_download(move |_, event| match event {
+            DownloadEvent::Requested { url, destination } => {
+                let ours = is_source_zip(&url, &id) && !taken.swap(true, SeqCst);
+                if !ours && is_source_zip(&url, &id) {
+                    refused.store(true, SeqCst);
+                }
+                if ours {
+                    if let Some(n) = destination.file_stem().filter(|_| destination.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"))) {
+                        *named.lock().unwrap_or_else(|e| e.into_inner()) = n.to_string_lossy().into_owned();
+                    }
+                    *destination = to.clone();
+                }
+                ours
+            }
+            DownloadEvent::Finished { url, success, .. } => {
+                if is_source_zip(&url, &id) && (success || !refused.swap(false, SeqCst)) {
+                    let _ = done.send(if success { Ok(()) } else { Err("the download from Overleaf failed".into()) });
+                }
+                true
+            }
+            _ => true,
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    window.on_window_event(move |e| {
+        if matches!(e, tauri::WindowEvent::Destroyed) {
+            let _ = tell.send(Err("CLOSED".into()));
+        }
+    });
+    tauri::async_runtime::spawn_blocking(move || {
+        let (mut there, mut google) = (false, false);
+        // the address is looked at, as in `overleaf_connect`: page events do not come for all of the site's redirects
+        let said = loop {
+            match told.recv_timeout(std::time::Duration::from_millis(400)) {
+                Ok(said) => break said,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err("CLOSED".into()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            let Ok(at) = window.url() else { continue };
+            if on_to_project(&at, &project_id, &mut there) {
+                let _ = window.navigate(project.clone());
+            }
+            // Google does not let people sign in inside other programs' windows; its page does not say what to do then
+            if google != (at.host_str() == Some("accounts.google.com")) {
+                google = !google;
+                let _ = window.set_title(if google { "If Google refuses here: close this window and use Open in the browser" } else { DOWNLOAD_TITLE });
+            }
+        };
+        let made = said.and_then(|_| {
+            let bytes = fs::read(&zip).map_err(|e| e.to_string())?;
+            let name = name.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            project_of_zip(&bytes, &parent, &name)
+        });
+        let _ = window.close();
+        let _ = fs::remove_dir_all(&tmp);
+        let (title, dir) = made?;
+        list_again(title, String::new(), dir, true)
     })
     .await
     .map_err(|e| e.to_string())?

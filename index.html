@@ -16,6 +16,7 @@
         <span class="muted">into</span>
         <button type="button" id="pick"></button>
         <button type="submit" id="clonebtn" class="primary spin">Clone</button>
+        <button type="button" id="newdoc" title="Choose or make a folder: an empty one gets a main.tex, one with .tex files is opened as it is. No server is needed.">New document</button>
       </form>
       <p id="msg" role="status"></p>
       <form id="token" class="card" hidden>
@@ -23,9 +24,20 @@
         <div class="row">
           <input id="tok" type="password" placeholder="Paste the access token" required />
           <button type="submit" class="primary">Save &amp; retry</button>
+          <button type="button" id="nogit" title="Overleaf gives git access only where the project's owner has a paid plan">No paid plan?</button>
           <button type="button" id="tokcancel" class="quiet">Cancel</button>
         </div>
       </form>
+      <div id="olcopy" class="card" hidden>
+        <p>Overleaf gives git access only where the project's owner has a paid plan. Without it, OverTree can make a project of a copy: Overleaf opens in a window, you sign in if it asks and choose <b>File → Download → Download as source (.zip)</b>, and the rest is done for you. Google may refuse to sign you in inside the window: then use <b>Open in the browser</b>, download the zip there, and <b>Choose the zip…</b></p>
+        <p class="muted">The copy is not linked to Overleaf: what co-authors change there later does not come here, and your edits do not go there. It works on this computer as it is; to write with others, publish it to GitHub or GitLab.</p>
+        <div class="row">
+          <button id="olget" class="primary">Download the project</button>
+          <button id="olbrowser" class="quiet" title="If the window does not work: download the zip in your own browser, then choose it here">Open in the browser</button>
+          <button id="olzip" class="quiet">Choose the zip…</button>
+          <button id="olcancel" class="quiet">Cancel</button>
+        </div>
+      </div>
 
       <div class="row">
         <h2>Projects</h2>
@@ -60,10 +72,17 @@
           <button id="gsync" class="spin" title="Commit what changed, merge your co-authors' commits from the server, then push: one step. A conflict stops it before anything is pushed.">Sync</button>
           <span id="autobadge" class="autobadge" hidden></span>
         </div>
+        <form id="srvform" class="group fill edit-only" hidden>
+          <input id="srvurl" placeholder="Paste a GitHub, GitLab or Overleaf link" title="The link of an empty repository, such as https://github.com/you/paper, or of a project on Overleaf (paid plan)" aria-label="Link of a repository on GitHub or GitLab, or of an Overleaf project" spellcheck="false" autocomplete="off" autocorrect="off" required />
+          <button class="primary" title="Send the project and its history there. From then on Sync keeps the two the same.">Publish</button>
+          <button type="button" id="srvnew" class="quiet" aria-haspopup="menu" title="Create a new repository or a new Overleaf project for this one. By hand opens the site's page: leave the repository empty, no README and no license">No link yet? ▾</button>
+          <button type="button" id="srvcancel" class="quiet">Cancel</button>
+        </form>
         <form id="gtokform" class="group fill edit-only" hidden>
           <input id="gtok" type="password" required />
           <button class="primary">Save &amp; sync</button>
           <button type="button" id="gtokhelp" class="quiet" title="Open the page where this server makes tokens">Get a token</button>
+          <button type="button" id="gnogit" class="quiet" title="Overleaf gives git access only where the project's owner has a paid plan">No paid plan?</button>
           <button type="button" id="gtokcancel" class="quiet">Cancel</button>
         </form>
         <form id="idform" class="group fill edit-only" hidden>

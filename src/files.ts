@@ -135,20 +135,75 @@ function rename(rel: string) {
   const folder = row.closest("details");
   const at = row.matches("summary") && !folder!.open ? folder! : row; // inside a closed folder the box would not be seen
   const put = (box: HTMLElement) => ((at.hidden = true), at.before(box));
-  ask(`New name of ${old}`, nameOf(rel), put, async (name) => {
-    const to = folderOf(old) + name;
-    const moved = movedBy(old, to);
-    leavesTex(moved);
-    const seen = asset;
-    await change(p, () => invoke("rename_entry", { path: p.path, from: old, to }), moved);
-    if (!isOpen(p)) return;
-    // a table's form holds the name it was opened by
-    if (seen && asset === moved(seen) && asset !== seen) await (SHOWN.test(asset) ? openAsset(asset) : openFile(asset));
-    if ((asset ?? file) === moved(rel)) view.focus();
-    else rowOf(moved(rel))?.focus();
-    status(`Renamed ${old} to ${to}. Lines that name it, such as \\input or \\includegraphics, still say the old name`);
-  }, () => (at.hidden = false));
+  ask(`New name of ${old}`, nameOf(rel), put, (name) => moveTo(p, rel, folderOf(old) + name), () => (at.hidden = false));
 }
+
+/** The file or folder `rel` becomes `to`: another name, another folder, or both. */
+async function moveTo(p: Project, rel: string, to: string) {
+  const old = bare(rel);
+  const moved = movedBy(old, to);
+  leavesTex(moved);
+  const seen = asset;
+  await change(p, () => invoke("rename_entry", { path: p.path, from: old, to }), moved);
+  if (!isOpen(p)) return;
+  // a table's form holds the name it was opened by
+  if (seen && asset === moved(seen) && asset !== seen) await (SHOWN.test(asset) ? openAsset(asset) : openFile(asset));
+  if ((asset ?? file) === moved(rel)) view.focus();
+  else showInFiles(moved(rel));
+  status(`${folderOf(old) === folderOf(to) ? "Renamed" : "Moved"} ${old} to ${to}. Lines that name it, such as \\input or \\includegraphics, still say the old ${folderOf(old) === folderOf(to) ? "name" : "place"}`);
+}
+
+/** Whether `rel` can go into `folder`: it is not there already, and a folder does not go into itself. */
+const fits = (rel: string, folder: string) => folderOf(bare(rel)) !== folder && !(rel.endsWith("/") && folder.startsWith(rel));
+function moveInto(rel: string, folder: string) {
+  const p = project!;
+  free(p, true);
+  return moveTo(p, rel, folder + nameOf(rel));
+}
+/** Every folder of the project that `rel` can go into, "" (the project itself) first. */
+const placesFor = (rel: string) => ["", ...new Set(listed().flatMap((f) => [...f.matchAll(/\//g)].map((m) => f.slice(0, m.index + 1))))].sort().filter((d) => fits(rel, d));
+
+// Dragging a row onto a folder moves it there; onto a file, into that file's folder; onto the free space, out of all
+// folders. Pointer events, as in the project list: the web view does not deliver HTML5's drag and drop here
+$("tree").addEventListener("pointerdown", (e) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>(".tfile, summary");
+  if (!row || e.button !== 0 || e.ctrlKey) return;
+  const [p, rel] = [project, entryOf(row)];
+  let moving = false;
+  let over: HTMLElement | null = null; // the folder under the pointer, or the whole tree
+  const mark = (to: HTMLElement | null) => {
+    over?.classList.remove("drop");
+    (over = to)?.classList.add("drop");
+  };
+  const move = (m: PointerEvent) => {
+    if (!moving && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 5) return; // a click, not a drag
+    moving = true;
+    document.body.classList.add("noselect");
+    row.classList.add("dragging");
+    const at = document.elementFromPoint(m.clientX, m.clientY);
+    const to = at?.closest<HTMLElement>("#tree details") ?? at?.closest<HTMLElement>("#tree") ?? null;
+    mark(to && fits(rel, to.dataset.dir ?? "") ? to : null);
+  };
+  const end = (drop: boolean) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", cancel);
+    window.removeEventListener("keydown", key, true);
+    document.body.classList.remove("noselect");
+    row.classList.remove("dragging");
+    const to = over?.dataset.dir ?? "";
+    const go = drop && over && p === project;
+    mark(null);
+    if (go) attempt(() => moveInto(rel, to));
+  };
+  const up = () => end(true);
+  const cancel = () => end(false);
+  const key = (k: KeyboardEvent) => k.key === "Escape" && moving && (k.preventDefault(), k.stopPropagation(), cancel());
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", cancel);
+  window.addEventListener("keydown", key, true);
+});
 
 async function remove(rel: string) {
   const p = project!;
@@ -195,6 +250,7 @@ $("tree").addEventListener("contextmenu", (e) => {
       : ([
           "-",
           { label: "Rename…", kbd: NEW.rename, run: () => attempt(() => rename(rel)) },
+          { label: "Move to…", disabled: !placesFor(rel).length, run: () => popup(e.clientX, e.clientY, placesFor(rel).map((d) => ({ label: d || "Out of all folders", run: () => attempt(() => moveInto(rel, d)) }))) },
           { label: "Delete…", kbd: NEW.remove, run: () => attempt(() => remove(rel)) },
         ] as const)),
   ]);

@@ -1,4 +1,3 @@
-use git2::{build::RepoBuilder, Cred, FetchOptions, RemoteCallbacks};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -9,6 +8,7 @@ use std::{
 
 mod backlog;
 mod files;
+mod github;
 mod overleaf;
 mod plugins;
 mod programs;
@@ -19,7 +19,7 @@ mod zotero;
 #[cfg(test)]
 mod tests;
 
-use {overleaf::*, sync::*, synctex::*, tex::*, zotero::*};
+use {github::*, overleaf::*, sync::*, synctex::*, tex::*, zotero::*};
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Project {
@@ -389,6 +389,120 @@ fn forget_git_tokens(host: Option<String>) -> Result<usize, String> {
     drop_tokens(&tokens_path()?, |k| is_git_host(k) && host.as_deref().is_none_or(|h| h == k))
 }
 
+/// Puts `project` in the list. `fresh`: its folder was made just now, so an entry of the same path is of a folder that
+/// is gone. Else that entry keeps its name, group and tags, unless it is of a project with another address.
+fn relist(projects: &mut Vec<Project>, project: Project, fresh: bool) -> Project {
+    if let Some(p) = projects.iter_mut().find(|p| p.path == project.path) {
+        if !fresh && (p.url == project.url || p.url.is_empty() || project.url.is_empty()) {
+            p.url = project.url;
+            return p.clone();
+        }
+    }
+    projects.retain(|p| p.path != project.path);
+    projects.push(project.clone());
+    project
+}
+
+/// `relist` in the saved list.
+fn list_again(name: String, url: String, path: PathBuf, fresh: bool) -> Result<Project, String> {
+    let _lock = config_lock();
+    let mut cfg = load_config()?;
+    let project = relist(&mut cfg.projects, Project { name, url, path, tags: vec![], seen: None, group: None }, fresh);
+    save_config(&cfg)?;
+    Ok(project)
+}
+
+/// Plain text as LaTeX source that prints it.
+fn tex_escape(s: &str) -> String {
+    s.chars().fold(String::new(), |out, c| match c {
+        '&' | '%' | '$' | '#' | '_' | '{' | '}' => out + "\\" + &c.to_string(),
+        '\\' => out + "\\textbackslash{}",
+        '~' => out + "\\textasciitilde{}",
+        '^' => out + "\\textasciicircum{}",
+        c => out + &c.to_string(),
+    })
+}
+
+/// The first main.tex of a project: its title is the folder's name.
+fn first_tex(path: &Path) -> String {
+    let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let author = git2::Repository::open(path).map(|r| me(&r).0).unwrap_or_default();
+    // pdfLaTeX prints Cyrillic only in this encoding; other titles don't need the fonts it brings
+    let cyrillic = format!("{title}{author}").chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c));
+    let fonts = if cyrillic { "\\usepackage[T2A]{fontenc}\n" } else { "" };
+    format!(
+        "\\documentclass{{article}}\n{fonts}\n\\title{{{}}}\n\\author{{{}}}\n\\date{{\\today}}\n\n\\begin{{document}}\n\\maketitle\n\n\\section{{Introduction}}\n\n\\end{{document}}\n",
+        tex_escape(&title),
+        tex_escape(&author)
+    )
+}
+
+/// Makes the folder `path` a project where it is. An empty one gets a main.tex; one without a git history gets one, whose
+/// first commit is what is in the folder. Gives the project's name and its server's address, if it has one. The error
+/// `HAS_FILES`: there are files in it, and the user was not asked yet (`sure`). Its .tex files may be in subfolders alone
+/// only if they are known to be a document (`document`): any folder of downloads has some somewhere.
+fn adopt(path: &Path, sure: bool, document: bool) -> Result<(String, String), String> {
+    let inside: Vec<PathBuf> = fs::read_dir(path).map_err(|e| format!("{}: {e}", path.display()))?.flatten().map(|e| e.path()).collect();
+    let empty = inside.iter().all(|f| f.file_name().is_some_and(|n| n == ".git" || n == ".DS_Store" || n == "desktop.ini"));
+    // a project already, such as one that was taken off the list: it has a history, and .tex files somewhere
+    let known = || path.join(".git").exists() && run_git(git(path).args(["rev-parse", "-q", "--verify", "HEAD"])).is_ok() && list_tex(path.to_path_buf()).files.iter().any(|f| f.ends_with(".tex"));
+    if !empty && !document && !inside.iter().any(|f| f.extension().is_some_and(|x| x == "tex")) && !known() {
+        return Err(format!("{} has other files in it and no .tex file: choose an empty folder, or the one your main .tex file is in", path.display()));
+    }
+    if !empty && !sure {
+        return Err("HAS_FILES".into());
+    }
+    let fresh = !path.join(".git").exists();
+    if empty && !fresh && run_git(git(path).args(["rev-list", "-n", "1", "--all"])).is_ok_and(|c| !c.is_empty()) && !run_git(git(path).args(["ls-tree", "HEAD"])).is_ok_and(|f| f.is_empty()) {
+        // a template there would look like everything else was deleted, and a sync would send that
+        return Err(format!("{} has a git history, but the files of it are gone: bring them back first (git restore .), or choose another folder", path.display()));
+    }
+    if fresh {
+        if run_git(git(path).args(["ls-files"])).is_ok_and(|f| !f.is_empty()) {
+            return Err(format!("{} is a part of a larger git repository: choose that one's folder", path.display()));
+        }
+        run_git(git(path).args(["init", "-q", "-b", "main"]))?;
+    }
+    if empty {
+        fs::write(path.join("main.tex"), first_tex(path)).map_err(|e| e.to_string())?;
+    }
+    if fresh {
+        // a folder TeX ran in has these, and a commit refuses them. Under an ending that data may have too, only the
+        // ones called as a .tex file: a commit names the others to the user
+        const DATA_TOO: [&str; 3] = ["log", "out", "idx"];
+        for x in TEX_BUILT.iter().filter(|x| !DATA_TOO.contains(x)) {
+            git_exclude(path, &format!("*.{x}"));
+        }
+        for f in ["texput.log", "missfont.log"] {
+            git_exclude(path, f); // TeX's own, whatever the document is called
+        }
+        for f in list_tex(path.to_path_buf()).files.iter().filter_map(|f| f.strip_suffix(".tex")) {
+            let stem: String = f.rsplit('/').next().unwrap_or(f).chars().flat_map(|c| if "\\*?[]!# ".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
+            for x in DATA_TOO {
+                git_exclude(path, &format!("{stem}.{x}"));
+            }
+        }
+    }
+    if fresh {
+        // no name for git yet, or a private-looking file: the project opens all the same, and the next commit says why
+        let _ = commit(path, "First version", &mut vec![]);
+    }
+    let url = run_git(git(path).args(["remote", "get-url", "origin"])).ok().and_then(|u| parse_url(&u).ok()).map(|(_, _, u)| u);
+    let folder = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok((project_title(path).unwrap_or(folder), url.unwrap_or_default()))
+}
+
+#[tauri::command]
+async fn open_folder(path: PathBuf, sure: bool) -> Result<Project, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let fresh = !path.join(".git").exists();
+        let (name, url) = adopt(&path, sure, false)?;
+        list_again(name, url, path, fresh)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Clones `url` into `parent/<repo name>`. Errors with `AUTH_REQUIRED:<host>` when the
 /// server wants credentials we don't have (or the stored token was rejected).
 #[tauri::command]
@@ -399,59 +513,36 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
         // a clone of this very project already there (e.g. after Forget): just list it again
         let origin = git2::Repository::open(&dest).ok().and_then(|r| Some(String::from_utf8_lossy(r.find_remote("origin").ok()?.url_bytes()).into_owned()));
         if origin.is_some_and(|o| parse_url(&o).is_ok_and(|(_, _, o)| o == url)) {
-            let _lock = config_lock();
-            let mut cfg = load_config()?;
-            if let Some(p) = cfg.projects.iter().find(|p| p.path == dest) {
-                return Ok(p.clone());
-            }
-            let project = Project { name, url, path: dest, tags: vec![], seen: None, group: None };
-            cfg.projects.push(project.clone());
-            save_config(&cfg)?;
-            return Ok(project);
+            return list_again(name, url, dest, false);
         }
         return Err(format!("{} already exists", dest.display()));
     }
-    let token = token_for(&host);
-    let had_token = token.is_some();
-    let (u, d) = (url.trim().to_string(), dest.clone());
-    let res = tauri::async_runtime::spawn_blocking(move || {
-        let mut tried = false;
-        let mut cb = RemoteCallbacks::new();
-        cb.credentials(move |_, _, _| {
-            // libgit2 retries forever on 401; give the token exactly one chance
-            match (&token, tried) {
-                (Some(t), false) => {
-                    tried = true;
-                    // "git" works as username for GitHub, GitLab and Overleaf tokens
-                    Cred::userpass_plaintext("git", t)
-                }
-                _ => Err(git2::Error::from_str("auth")),
-            }
-        });
-        let mut fo = FetchOptions::new();
-        fo.remote_callbacks(cb);
-        RepoBuilder::new().fetch_options(fo).clone(&u, &d).map(|_| ())
+    tauri::async_runtime::spawn_blocking(move || {
+        clone_into(&parent, &url, &dest).map_err(|e| clone_refused(&host, e, token_for(&host).is_some()))?;
+        list_again(name, url, dest, true)
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?
+}
 
-    if let Err(e) = res {
-        let _ = fs::remove_dir_all(&dest); // dest did not exist before, so this is only our partial clone
-        let auth = e.code() == git2::ErrorCode::Auth
-            || e.message().contains("auth")
-            || e.message().contains("401")
-            || e.message().contains("403");
-        eprintln!("clone failed (token found: {had_token}): {}", e.message());
-        return Err(if auth { format!("AUTH_REQUIRED:{host}:{}", refused(had_token, e.message().contains("403"))) } else { e.message().to_string() });
+/// Clones `url` to `dest`, a folder in `parent` that is not there yet, with the sign-ins a sync has (`git_with`).
+fn clone_into(parent: &Path, url: &str, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    git_with(parent, url, &["clone", "-q", "--", url, &dest.to_string_lossy()]).map(drop).inspect_err(|_| {
+        let _ = fs::remove_dir_all(dest); // it did not exist before, so this is only our partial clone
+    })
+}
+
+/// Why git could not clone from `host`. A server that does not know who asks, or knows them as someone else, says that a
+/// private project is not there: a token may open it. If one is saved (`token`), it is more likely the address that is
+/// wrong, and a form for another token would only lose a good one.
+fn clone_refused(host: &str, e: String, token: bool) -> String {
+    match e.starts_with("AUTH_REQUIRED:") {
+        true => e,
+        false if not_found(&e) && token => format!("{host} has no such repository, or the saved token does not reach it. Check the address first; if it is right, replace the token in Settings → Accounts"),
+        false if not_found(&e) => format!("AUTH_REQUIRED:{host}:notfound"),
+        false => brief(&e),
     }
-
-    let project = Project { name, url: url.trim().to_string(), path: dest, tags: vec![], seen: None, group: None };
-    let _lock = config_lock();
-    let mut cfg = load_config()?;
-    cfg.projects.retain(|p| p.path != project.path); // the folder was deleted by hand but the entry stayed
-    cfg.projects.push(project.clone());
-    save_config(&cfg)?;
-    Ok(project)
 }
 
 /// Why a server refused us, as the UI words it. A 403 with a token saved is not "rejected": the server knows the
@@ -670,7 +761,7 @@ async fn check_project(path: PathBuf) -> Result<Check, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // shortcut: a fetch that gets no bytes for five minutes is given up, so a dead connection cannot hold its
         // place in the queue forever; raise the limit if a huge project's first snapshot takes the server longer
-        let error = git_remote(&path, &["fetch", "--prune", "--quiet"]).err();
+        let error = if local_only(&path) { None } else { git_remote(&path, &["fetch", "--prune", "--quiet"]).err() };
         let p = load_config()?.projects.into_iter().find(|p| p.path == path).ok_or("unknown project")?;
         if let (None, Some(cookie)) = (&error, token_for(OVERLEAF_SESSION)) {
             let _ = read_overleaf(&p, &cookie, false); // an expired session is reported by `overleaf_people`
@@ -1219,8 +1310,10 @@ fn open_release(url: String) -> Result<(), String> {
 fn token_page(host: &str) -> &'static str {
     match host {
         "www.overleaf.com" | "git.overleaf.com" | "overleaf.com" => "https://www.overleaf.com/user/settings",
-        "github.com" => "https://github.com/settings/personal-access-tokens/new",
-        "gitlab.com" => "https://gitlab.com/-/user_settings/personal_access_tokens",
+        GITHUB => "https://github.com/settings/personal-access-tokens/new?name=OverTree&description=Sync+LaTeX+projects&expires_in=90&contents=write",
+        // for `github_create`: a repository is made with Administration, and filled with Contents
+        "github.com/create" => "https://github.com/settings/personal-access-tokens/new?name=OverTree&description=Create+private+repositories+and+sync+LaTeX+projects&expires_in=90&contents=write&administration=write",
+        "gitlab.com" => "https://gitlab.com/-/user_settings/personal_access_tokens?name=OverTree&description=Sync+LaTeX+projects&scopes=read_repository,write_repository",
         ZOTERO => "https://www.zotero.org/settings/keys/new",
         _ => "https://github.com/EdemBey/overtree#signing-in",
     }
@@ -1240,6 +1333,12 @@ fn web_link(raw: &str) -> Result<String, String> {
     let u = url::Url::parse(raw).map_err(|e| e.to_string())?;
     let ok = matches!(u.scheme(), "http" | "https") && u.username().is_empty() && u.password().is_none(); // https://bank.com@evil.com reads as the bank's
     if ok { Ok(u.to_string()) } else { Err("only http and https links can be opened".into()) } // the form that was checked, not the raw text
+}
+
+/// Opens the page where GitHub or GitLab makes a repository, private unless the user says otherwise.
+#[tauri::command]
+fn open_new_repo(gitlab: bool) -> Result<(), String> {
+    open_in_browser(if gitlab { "https://gitlab.com/projects/new#blank_project" } else { "https://github.com/new?visibility=private" })
 }
 
 fn open_in_browser(url: &str) -> Result<(), String> {
@@ -1531,6 +1630,7 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     let commit = ours("commit", "Save and &Commit", Some("CmdOrCtrl+S"))?;
     let message = ours("commitform", "Commit with a &Message…", None)?;
     let sync = ours("sync", "S&ync with the Server", Some("CmdOrCtrl+Shift+S"))?;
+    let server = ours("publish", "Publish to a Ser&ver…", None)?;
     let when = item("gitsettings", "Co&mmit and Sync by Itself…", None)?;
     let line = PredefinedMenuItem::separator(h)?;
     let settings = item("settings", "&Settings…", Some("CmdOrCtrl+,"))?;
@@ -1542,20 +1642,20 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
             own.insert_items(&[&about, &update, &PredefinedMenuItem::separator(h)?, &settings], 0)?;
         }
         if let Some(tauri::menu::MenuItemKind::Submenu(file)) = menu.items()?.into_iter().nth(1) {
-            file.insert_items(&[&commit, &message, &sync, &when, &line], 0)?;
+            file.insert_items(&[&commit, &message, &sync, &server, &when, &line], 0)?;
         }
         menu.insert(&tools, 4)?; // after overtree, File, Edit, View: before Window
         h.set_menu(menu)?;
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let file = Submenu::with_items(h, "&File", true, &[&commit, &message, &sync, &when, &line, &settings, &item("close", "&Close", None)?])?;
+        let file = Submenu::with_items(h, "&File", true, &[&commit, &message, &sync, &server, &when, &line, &settings, &item("close", "&Close", None)?])?;
         let help = Submenu::with_items(h, "&Help", true, &[&update, &about])?;
         if let Some(w) = h.get_webview_window("main") {
             w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
         }
     }
-    h.manage(Tools { of_project: vec![notes, commit, message, sync], menu: tools });
+    h.manage(Tools { of_project: vec![notes, commit, message, sync, server], menu: tools });
     Ok(())
 }
 
@@ -1611,6 +1711,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_projects,
             add_project,
+            open_folder,
+            publish_project,
+            send_to_overleaf,
+            overleaf_download,
+            add_from_zip,
+            overleaf_git,
+            github_login,
+            github_create,
+            open_new_repo,
             set_token,
             remove_project,
             list_tex,

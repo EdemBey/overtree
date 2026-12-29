@@ -53,7 +53,7 @@ const darkSlot = new Compartment(); // which of CodeMirror's built-in light/dark
 const vimSlot = new Compartment(); // whether codemirror-vim vim mode is on/off
 export let vimOn = localStorage.getItem("vim") === "1";
 export const engineSel = $<HTMLSelectElement>("engine");
-const mainSel = $<HTMLSelectElement>("mainsel");
+export const mainSel = $<HTMLSelectElement>("mainsel");
 export const mainKey = () => `main:${project!.path}`;
 const engineKey = () => `engine:${project!.path}`;
 /** Whether the project can be built with the engine it is set to. If not, and the user never chose one for it, asks in a
@@ -832,7 +832,8 @@ export async function openProject(p: Project) {
   $("psearch").hidden = $("zpanel").hidden = true;
   $("psl").replaceChildren();
   psRun++;
-  $("commitform").hidden = $("gtokform").hidden = $("ztokform").hidden = $("idform").hidden = true; // neither a message nor a token asked for in the last project
+  $("commitform").hidden = $("srvform").hidden = $("gtokform").hidden = $("ztokform").hidden = $("idform").hidden = true; // neither a message nor a token asked for in the last project
+  $<HTMLInputElement>("srvurl").value = ""; // the last project's server is none of this one's
   $("gitgroup").hidden = false;
   setGit(null);
   refreshGit(true);

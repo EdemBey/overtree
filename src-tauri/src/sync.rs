@@ -14,6 +14,8 @@ pub(crate) struct GitState {
     pub(crate) changed: u32,
     /// A merge with the co-authors' commits stopped at a conflict and waits to be finished.
     pub(crate) merging: bool,
+    /// There is no server to sync with: see `publish`.
+    pub(crate) local: bool,
 }
 
 pub(crate) fn parse_git_status(out: &str) -> GitState {
@@ -76,7 +78,7 @@ pub(crate) fn git_state(path: PathBuf) -> Result<GitState, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
-    Ok(GitState { merging: merging(&path), ..parse_git_status(&String::from_utf8_lossy(&out.stdout)) })
+    Ok(GitState { merging: merging(&path), local: local_only(&path), ..parse_git_status(&String::from_utf8_lossy(&out.stdout)) })
 }
 
 /// Whether a merge stopped half-way, at a conflict.
@@ -96,36 +98,103 @@ pub(crate) fn run_git(c: &mut Command) -> Result<String, String> {
     Err(if said.is_empty() { format!("git {} failed without a word ({})", c.get_args().last().unwrap_or_default().to_string_lossy(), out.status) } else { said })
 }
 
+/// A repository without any server: one made by `new_document`, until `publish` gives it one.
+pub(crate) fn local_only(path: &Path) -> bool {
+    run_git(git(path).arg("remote")).is_ok_and(|r| r.is_empty())
+}
+
 /// Git credential helper that answers only for `$OVERTREE_HOST` (git sends `host=name:port`, so the port is cut
 /// off before comparing). printf, not echo: a token with a backslash must survive.
 pub(crate) const CRED_HELPER: &str = r#"credential.helper=!f() { test "$1" = get || return 0; h=; while read -r l; do case "$l" in host=*) h="${l#host=}";; esac; done; h="${h%:*}"; test "$h" = "$OVERTREE_HOST" && printf '%s\n' username=git "password=$OVERTREE_TOKEN"; }; f"#;
 
 /// A git command that talks to origin, with the saved token for origin's host if there is one.
 pub(crate) fn git_remote(path: &Path, args: &[&str]) -> Result<String, String> {
-    let mut c = git(path);
-    // shortcut: a transfer that gets no bytes for five minutes is given up, so a dead connection (after sleep, say)
-    // cannot hold a project or a queue place forever; raise it if a huge project's first snapshot takes longer
-    c.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=300"]);
-    let url = run_git(git(path).args(["remote", "get-url", "origin"])).unwrap_or_default();
-    let host = parse_url(&url).ok().map(|(host, ..)| host);
-    if let Some((host, token)) = host.as_ref().and_then(|h| Some((h, token_for(h)?))) {
-        // the token reaches git through the environment, never the command line, and only
-        // for origin's host: another remote or a submodule elsewhere never sees it
-        c.env("OVERTREE_TOKEN", token).env("OVERTREE_HOST", host).args([
-            "-c",
-            "credential.helper=",
-            "-c",
-            CRED_HELPER,
-        ]);
+    git_with(path, &run_git(git(path).args(["remote", "get-url", "origin"])).unwrap_or_default(), args)
+}
+
+/// Git's setting in a project whose repository `gh` made: `gh`'s sign-in is the one to use there.
+pub(crate) const BY_GH: &str = "overtree.gh";
+
+/// Whether git's error `e` means that the server wants another sign-in, or one at all.
+fn unauthorized(e: &str) -> bool {
+    ["Authentication failed", "could not read Username", "returned error: 403", "returned error: 401"].iter().any(|m| e.contains(m))
+}
+
+/// Whether git's error `e` means that the server knows no such repository, or does not say that there is one.
+pub(crate) fn not_found(e: &str) -> bool {
+    e.contains("Repository not found") || e.contains("could not be found") || e.contains("returned error: 404") || (e.contains("fatal: repository '") && e.contains("' not found"))
+}
+
+/// The settings to run git with, one try after another: the token saved here, else git's own sign-in; for GitHub also
+/// `gh`'s, alone, which goes first where `gh` made the repository (`by_gh`). With a token git's own comes last: the
+/// token may be for other repositories than this one.
+pub(crate) fn sign_ins(token: bool, gh: Option<&str>, by_gh: bool) -> Vec<Vec<String>> {
+    let own = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut tries = vec![match (token, gh) {
+        (true, _) => own(&["credential.helper=", CRED_HELPER]),
+        (false, Some(gh)) => own(&[gh]),
+        (false, None) => vec![],
+    }];
+    if let Some(gh) = gh {
+        tries.insert(if by_gh { 0 } else { 1 }, own(&["credential.helper=", gh]));
     }
-    run_git(c.args(args)).map_err(|e| {
-        // the UI asks for a new token on this prefix (same as a failed clone)
-        let auth = ["Authentication failed", "could not read Username", "returned error: 403", "returned error: 401"].iter().any(|m| e.contains(m));
-        match (&host, auth) {
-            (Some(h), true) => format!("AUTH_REQUIRED:{h}:{}", refused(token_for(h).is_some(), e.contains("returned error: 403"))),
-            _ => e,
+    if token {
+        tries.push(vec![]);
+    }
+    tries
+}
+
+/// Runs git with each of `tries` until the server lets one in. If none is, the error that says most: a sign-in that was
+/// refused, then a repository that is not found, then that there was no sign-in to try.
+pub(crate) fn first_let_in(tries: &[Vec<String>], run: impl Fn(&[String]) -> Result<String, String>) -> Result<String, String> {
+    let says = |e: &str| if e.contains("could not read Username") { 1 } else if unauthorized(e) { 3 } else { 2 };
+    let mut refused = String::new();
+    for t in tries {
+        match run(t) {
+            Err(e) if unauthorized(&e) || not_found(&e) => {
+                if refused.is_empty() || says(&e) > says(&refused) {
+                    refused = e;
+                }
+            }
+            said => return said,
         }
-    })
+    }
+    Err(refused)
+}
+
+/// A git command that talks to the server at `url`, with a sign-in for this command only: see `sign_ins`.
+pub(crate) fn git_with(path: &Path, url: &str, args: &[&str]) -> Result<String, String> {
+    let host = parse_url(url).ok().map(|(host, ..)| host);
+    let token = host.as_ref().and_then(|h| token_for(h));
+    let gh = find_gh().filter(|_| host.as_deref() == Some(GITHUB)).map(|gh| gh_helper(&gh));
+    let by_gh = gh.is_some() && run_git(git(path).args(["config", "--local", "--get", BY_GH])).is_ok();
+    let ran = first_let_in(&sign_ins(token.is_some(), gh.as_deref(), by_gh), |settings| {
+        let mut c = git(path);
+        // shortcut: a transfer that gets no bytes for five minutes is given up, so a dead connection (after sleep, say)
+        // cannot hold a project or a queue place forever; raise it if a huge project's first snapshot takes longer
+        c.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=300"]);
+        if let (Some(host), Some(token), true) = (&host, &token, settings.iter().any(|s| s == CRED_HELPER)) {
+            // the token reaches git through the environment, never the command line, and only
+            // for that host: another remote or a submodule elsewhere never sees it
+            c.env("OVERTREE_TOKEN", token).env("OVERTREE_HOST", host);
+        }
+        if args.first() == Some(&"clone") || token.is_some() {
+            c.env("GCM_INTERACTIVE", "never").env("GIT_ASKPASS", ""); // no window of theirs: this app asks for a token
+        }
+        run_git(c.args(settings.iter().flat_map(|s| ["-c", s])).args(args))
+    });
+    ran.map_err(|e| server_said(host.as_deref(), e, token.is_some()))
+}
+
+/// Git's error `e` from `host` as the UI needs it: `AUTH_REQUIRED:` asks for a token (`token`: one is saved). Overleaf's
+/// "no git access" does not: the sign-in was good, but the project is not there or its owner's plan has no git. The UI
+/// offers the way without git on these words.
+pub(crate) fn server_said(host: Option<&str>, e: String, token: bool) -> String {
+    match host {
+        Some("git.overleaf.com") if e.contains("no git access") => "Overleaf gives no git access to this project. Check the link, and that the project opens in your Overleaf account. Git depends on the plan of the project's owner".into(),
+        Some(h) if unauthorized(&e) => format!("AUTH_REQUIRED:{h}:{}", refused(token, e.contains("returned error: 403"))),
+        _ => e,
+    }
 }
 
 /// The one line of git's complaint `e` that says why: what the server said, else git's first `fatal:` or `error:`.
@@ -213,6 +282,11 @@ pub(crate) fn finished(done: &[String]) -> String {
 /// server, `merge` commits what was typed meanwhile and merges, `push` pushes. Gives what has been done so far.
 pub(crate) fn sync_step(path: &Path, message: &str, step: &str, mut done: Vec<String>) -> Result<Vec<String>, String> {
     let ran = match step {
+        "fetch" | "merge" if local_only(path) => commit(path, message, &mut done),
+        "push" if local_only(path) => {
+            done.push("kept on this computer only: this project has no server".into());
+            Ok(())
+        }
         "fetch" => commit(path, message, &mut done).and_then(|_| git_remote(path, &["fetch", "--prune"]).map(drop)),
         "merge" => commit(path, message, &mut done).and_then(|_| merge(path, &mut done)),
         "push" => push(path, &mut done),
@@ -242,6 +316,9 @@ pub(crate) fn stage(path: &Path) -> Result<String, String> {
     run_git(git(path).args(["rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--"]).args(PRIVATE.map(|d| format!(":(top,icase){d}"))))
 }
 
+/// What a TeX run in a terminal leaves beside the source, by its ending.
+pub(crate) const TEX_BUILT: [&str; 15] = ["aux", "log", "fls", "fdb_latexmk", "blg", "out", "toc", "lof", "lot", "xdv", "bcf", "nav", "snm", "idx", "synctex.gz"];
+
 /// A new file Sync refuses to publish: keys and secrets, and what a TeX run in a terminal leaves beside the source.
 /// `file` is relative to the project `path`: a PDF is TeX's own when a main file of the same name stands beside it.
 pub(crate) fn not_to_publish(file: &str) -> bool {
@@ -254,10 +331,10 @@ pub(crate) fn not_to_publish(file: &str) -> bool {
         || name.starts_with("id_ecdsa")
         || name == ".netrc"
         || name == "tokens.toml"
-        || name.ends_with(".synctex.gz")
         || name.ends_with(".run.xml")
         // no PDF here: a standalone figure's PDF, or a main.pdf kept for a supervisor, is meant to be published
-        || ["pem", "key", "p12", "aux", "log", "fls", "fdb_latexmk", "blg", "out", "toc", "lof", "lot", "xdv", "bcf", "nav", "snm", "idx"].contains(&ext)
+        || ["pem", "key", "p12"].contains(&ext)
+        || TEX_BUILT.iter().any(|x| name.ends_with(&format!(".{x}")))
 }
 
 /// The autosaves: a line of commits that no branch has and no push sends, each on the one before it.
@@ -388,6 +465,79 @@ pub(crate) fn push(path: &Path, done: &mut Vec<String>) -> Result<(), String> {
         done.push("pushed".into());
     }
     Ok(())
+}
+
+/// Takes away origin's separate addresses for a push, if it has some, and gives them: with them a push would still go to the old server.
+pub(crate) fn drop_push_urls(path: &Path) -> Vec<String> {
+    let urls = run_git(git(path).args(["config", "--local", "--get-all", "remote.origin.pushurl"])).map(|u| u.lines().map(String::from).collect()).unwrap_or_default();
+    let _ = run_git(git(path).args(["config", "--local", "--unset-all", "remote.origin.pushurl"]));
+    urls
+}
+
+/// Gives the project the server at `url` and sends its history there: the first server of a project made here, or
+/// another one in the place of the old. The repository there must be empty, or have only what is here, so nothing is ever mixed or written over.
+/// If the push fails, the project keeps the server it had.
+pub(crate) fn publish(path: &Path, url: &str, message: &str) -> Result<String, String> {
+    if merging(path) {
+        return Err("Not published: finish or undo the merge first".into());
+    }
+    let why = |e: String| {
+        if e.starts_with("AUTH_REQUIRED:") || e == NO_IDENTITY {
+            return e;
+        }
+        // GitHub says this too of a repository that is there and that the token may not see
+        let hint = if not_found(&e) { " If the address is right, this computer's sign-in or token does not reach it. A token on GitHub needs All repositories, or this one" } else { "" };
+        format!("Not published: {}{hint}", brief(&e))
+    };
+    let there = git_with(path, url, &["ls-remote", "--heads", url]).map_err(why)?;
+    // a push that arrived, with the answer lost on the way: this branch alone, at a commit that is in the history here
+    let ours = || {
+        let on = run_git(git(path).args(["symbolic-ref", "-q", "HEAD"])).ok()?;
+        let sha = there.strip_suffix(&on)?.trim_end();
+        run_git(git(path).args(["merge-base", "--is-ancestor", sha, "HEAD"])).ok()
+    };
+    if !there.is_empty() && ours().is_none() {
+        return Err("Not published: that repository already has files in it. Make an empty one, without a README, a license or a .gitignore".into());
+    }
+    let mut done = vec![];
+    commit(path, message, &mut done).map_err(why)?;
+    let old = run_git(git(path).args(["config", "--get", "remote.origin.url"])).ok();
+    let set = |to: &str, verb: &str| run_git(git(path).args(["remote", verb, "origin", to]));
+    set(url, if old.is_some() { "set-url" } else { "add" }).map_err(why)?;
+    let push_urls = drop_push_urls(path);
+    if let Err(e) = git_remote(path, &["push", "-u", "origin", "HEAD"]) {
+        let _ = match &old {
+            Some(old) => set(old, "set-url"),
+            None => run_git(git(path).args(["remote", "remove", "origin"])),
+        };
+        for u in push_urls {
+            let _ = run_git(git(path).args(["config", "--local", "--add", "remote.origin.pushurl", &u]));
+        }
+        return Err(why(e));
+    }
+    done.push(format!("published to {url}"));
+    Ok(sentence(&done))
+}
+
+/// `publish`, and the list's entry gets the new address. Gives what was done, and that address.
+#[tauri::command]
+pub(crate) async fn publish_project(path: PathBuf, url: String, message: String, agreed: Option<String>, gh: bool) -> Result<(String, String), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        plugins::known_project(&path)?;
+        let (host, _, url) = parse_url(&url).map_err(|e| format!("Not published: {e}"))?;
+        if gh {
+            run_git(git(&path).args(["config", "--local", BY_GH, "true"]))?; // it stays if the push fails, for the next try
+        }
+        // Overleaf makes no empty repository: a new project there has files already
+        let said = if host == "git.overleaf.com" { join_overleaf(&path, &url, &message, agreed.as_deref())? } else { publish(&path, &url, &message)? };
+        let _lock = config_lock();
+        let mut cfg = load_config()?;
+        cfg.projects.iter_mut().find(|p| p.path == path).ok_or("unknown project")?.url = url.clone();
+        save_config(&cfg)?;
+        Ok((said, url))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Runs a fetch (with the saved token for origin's host), or one step of a sync (`sync_step`) with `message` for

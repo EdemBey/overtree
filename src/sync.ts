@@ -1,20 +1,22 @@
 // Git: Sync, the conflict screens' glue, restoring an old version, and Auto-sync.
 import { invoke } from "@tauri-apps/api/core";
 import { EditorState } from "@codemirror/state";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { confirm, save as saveAs } from "@tauri-apps/plugin-dialog";
 import { autoResolve, findConflicts } from "./conflicts";
 import { autosaveDue, autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
 import { commitMessage, type FileDiff, type Heading } from "./compare";
 import type { GitState, Project } from "./types";
 import { $, el, errorSeen, fail, FORBIDDEN, setErrorSeen, status } from "./util";
-import { HALF_HOUR, checkAll, checkedAt } from "./home";
-import { buildTree, compile, file, fromDisk, isOpen, jump, lockSlot, mainKey, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setMyName, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
+import { HALF_HOUR, checkAll, checkedAt, popup } from "./home";
+import { buildTree, compile, engineSel, file, fromDisk, isOpen, jump, lockSlot, mainKey, mainSel, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setMyName, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
 import { showCompare, toCommit } from "./compareView";
 import { agentBusy, unreviewedKey } from "./edits";
+import { confirmOverwrite, createOnGithub, explainNoGit, noGitHidden, type Overwrite } from "./move";
 
 // ---- git: one Sync commits what changed, merges the co-authors' commits and pushes ----
 const gitChip = $<HTMLButtonElement>("gitstate");
 const syncBtn = $<HTMLButtonElement>("gsync");
+const SYNC_TITLE = syncBtn.title;
 export let git: GitState | null = null; // as last read; null until then, and where the folder is no repository
 export const setGit = (v: typeof git) => (git = v);
 export let syncing = false;
@@ -35,6 +37,8 @@ function paintGit(s: GitState) {
   gitChip.replaceChildren(s.branch, ...(bits.length ? bits : ["up to date"]).flatMap((b) => [" · ", b]));
   gitChip.disabled = syncing || (!s.merging && !s.changed); // the commit message, or during a merge the way to undo it
   syncBtn.disabled = syncing;
+  syncBtn.textContent = s.local ? "Publish…" : "Sync";
+  syncBtn.title = s.local ? "This project is on this computer only. Give it a repository on GitHub, GitLab or another server, to have a copy there and to write with others." : SYNC_TITLE;
   gitChip.title = s.merging
     ? "The merge with your co-authors' commits stopped at a conflict. In each conflict choose Keep mine, Keep theirs or Keep both (or edit the text and delete its <<<<<<<, ======= and >>>>>>> lines), then Sync. Click here to undo the merge instead."
     : s.changed
@@ -159,20 +163,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
   } catch (e) {
     const err = String(e);
     if (err.startsWith("AUTH_REQUIRED:")) {
-      const [host, why] = err.slice("AUTH_REQUIRED:".length).split(":");
-      // the field names its host itself: a label beside it left the field 70 px wide in a 1000 pt window
-      Object.assign($<HTMLInputElement>("gtok"), { placeholder: `Token for ${host}`, title: `Token for ${host}` }).dataset.host = host;
-      $("gitgroup").hidden = true;
-      $("gtokform").hidden = false;
-      $("gtok").focus();
-      status(
-        why === "rejected"
-          ? "Not synced: the server rejected the saved token"
-          : why === "forbidden"
-            ? `Not synced: ${FORBIDDEN}`
-            : "Not synced: the server wants a token",
-        true,
-      );
+      askGitToken(err, "Not synced", () => sync()); // what there was to commit is committed by now: this fetches, merges and pushes
     } else if (err === NO_IDENTITY) {
       committed = false;
       if (isOpen(p)) askIdentity("Not synced", () => sync(message));
@@ -183,7 +174,10 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
         if (words?.note && !words.report.trim()) resume = words.note;
         else await showConflict(words?.note ? words.report : err.slice("CONFLICT:".length), words?.note).catch(fail);
       }
-    } else status(err, true);
+    } else {
+      status(err, true);
+      if (isOpen(p)) offerNoGit(err);
+    }
   } finally {
     syncing = false;
     if (committed) restored = null; // its commit was made by the first step
@@ -289,11 +283,28 @@ $("idform").onsubmit = async (e) => {
   await afterIdentity();
 };
 
+/** Overleaf has no git for the project: the window about the way without it, unless the user put it away or Auto-sync asked. */
+const offerNoGit = (err: string) => void (err.includes("no git access") && !autoRunning && !noGitHidden() && explainNoGit());
+
+let afterTok: () => unknown = () => {};
+/** The token form, for an `AUTH_REQUIRED:<host>:<why>` error; `then` is tried again with the token. */
+function askGitToken(err: string, what: string, then: () => unknown) {
+  const [host, why] = err.slice("AUTH_REQUIRED:".length).split(":");
+  afterTok = then;
+  // the field names its host itself: a label beside it left the field 70 px wide in a 1000 pt window
+  Object.assign($<HTMLInputElement>("gtok"), { placeholder: `Token for ${host}`, title: `Token for ${host}` }).dataset.host = host;
+  $("gitgroup").hidden = true;
+  $("gtokform").hidden = false;
+  $("gnogit").hidden = host !== "git.overleaf.com";
+  $("gtok").focus();
+  status(`${what}: ${why === "rejected" ? "the server rejected the saved token" : why === "forbidden" ? FORBIDDEN : "the server wants a token"}`, true);
+}
 const closeTok = () => {
   $("gtokform").hidden = true;
   $("gitgroup").hidden = false;
   $<HTMLInputElement>("gtok").value = "";
 };
+$("gnogit").onclick = () => (closeTok(), explainNoGit());
 $("gtokcancel").onclick = closeTok;
 $("gtokhelp").onclick = () => invoke("open_token_page", { host: $("gtok").dataset.host }).catch(fail);
 $("gtokform").onsubmit = async (e) => {
@@ -304,9 +315,120 @@ $("gtokform").onsubmit = async (e) => {
     return fail(err); // e.g. a broken tokens.toml: retrying would only hide this message
   }
   closeTok();
-  await sync(); // what there was to commit is committed by now: this fetches, merges and pushes
+  await afterTok();
 };
-syncBtn.onclick = () => sync();
+syncBtn.onclick = () => (git?.local ? askServer() : sync());
+
+// ---- a server for a project that has none, or another one ----
+const srvUrl = $<HTMLInputElement>("srvurl");
+export function askServer() {
+  if (!project || !$("cmp").hidden || $("gitgroup").hidden) return; // another form is open there
+  $("gitgroup").hidden = true;
+  $("srvform").hidden = false;
+  srvUrl.focus();
+  status(git?.local ? "Have a link? Paste it and press Publish. No link yet? creates a new repository or project" : "The project moves to another repository with its history. The old one stays as it is, and Sync no longer goes there");
+}
+const closeServer = () => {
+  $("srvform").hidden = true;
+  $("gitgroup").hidden = false;
+};
+$("srvcancel").onclick = () => (closeServer(), status(""));
+srvUrl.onkeydown = (e) => {
+  if (e.key === "Escape") $("srvcancel").click();
+};
+$("srvnew").onclick = () => {
+  const r = $("srvnew").getBoundingClientRect();
+  const page = (gitlab: boolean) => () => invoke("open_new_repo", { gitlab }).catch(fail);
+  popup(r.left, r.bottom, [{ label: "New GitHub repository…", run: () => (closeServer(), void createOnGithub()) }, { label: "New on GitHub, by hand", run: page(false) }, { label: "New on GitLab, by hand", run: page(true) }, "-", { label: "New Overleaf project (paid plan)…", run: () => void toOverleaf() }]);
+};
+$("srvform").onsubmit = (e) => (e.preventDefault(), closeServer(), void publish(srvUrl.value.trim()));
+
+/** A new project on Overleaf made of this one. The browser sends it; the form then waits for the link to connect the two. */
+async function toOverleaf() {
+  const p = project;
+  if (!p || syncing) return;
+  if (agentBusy(p.path)) return status("The agent is still working: publish when it is done, or stop it", true);
+  const sure = await confirm(
+    `Your browser opens, and all files of ${p.name} go to overleaf.com. Overleaf makes a new project of them in the account you are signed in to there.\n\nThen paste the new project's link here, and Sync goes there. That takes Overleaf's git, which only a paid plan has. Without one, choose GitHub or GitLab instead.`,
+    { title: "Send this project to Overleaf?", okLabel: "Send to Overleaf" },
+  ).catch(() => false);
+  if (!sure || !isOpen(p) || syncing) return;
+  syncing = true;
+  syncBtn.disabled = gitChip.disabled = true;
+  try {
+    await committing;
+    await save();
+    await fetching;
+    const s = await invoke<GitState>("git_state", { path: p.path });
+    const args = { path: p.path, message: s.changed ? await autoMessage(p, s.head) : "", main: mainSel.value, engine: engineSel.value };
+    const large = await invoke("send_to_overleaf", args).then(() => false, (e) => { if (e !== "TOO_LARGE") throw e; return true; });
+    if (large) {
+      const to = await saveAs({ title: "Too large to send by itself: save it as a zip, then upload that on Overleaf", defaultPath: `${p.name.replace(/[\\/:*?"<>|]/g, " ")}.zip` });
+      if (!to) return status("Not sent");
+      await invoke("send_to_overleaf", { ...args, save: to });
+    }
+    if (!isOpen(p)) return;
+    srvUrl.value = "";
+    if ($("srvform").hidden) askServer();
+    status(`${large ? "On Overleaf choose New project → Upload project, and give it the zip. Then" : "When Overleaf shows the new project,"} paste its link here to sync with it`);
+  } catch (e) {
+    if (!isOpen(p)) return;
+    if (e === NO_IDENTITY) (closeServer(), askIdentity("Not sent", toOverleaf));
+    else status(String(e), true);
+  } finally {
+    syncing = false;
+    syncBtn.disabled = false;
+    refreshGit();
+  }
+}
+
+/** `agreed`: what the user said may be replaced on Overleaf (`Overwrite.key`). `gh`: the program gh made the repository, so its sign-in fills it. */
+export async function publish(url: string, agreed?: string, gh = false): Promise<void> {
+  const p = project;
+  if (!p) return;
+  srvUrl.value = url; // kept for another try
+  if (syncing || agentBusy(p.path)) {
+    askServer();
+    return status(syncing ? "A sync is running: press Publish when it is done" : "The agent is still working: publish when it is done, or stop it", true);
+  }
+  syncing = true;
+  syncBtn.disabled = gitChip.disabled = true;
+  status("Publishing…");
+  let lost: Overwrite | undefined;
+  try {
+    await committing;
+    await save();
+    await fetching;
+    const s = await invoke<GitState>("git_state", { path: p.path });
+    const [said, at] = await invoke<[string, string]>("publish_project", { path: p.path, url, message: s.changed ? await autoMessage(p, s.head) : "", agreed, gh });
+    p.url = at;
+    if (!isOpen(p)) return; // the forms and the status line are another project's now
+    srvUrl.value = "";
+    closeServer();
+    status(said);
+  } catch (e) {
+    const err = String(e);
+    if (!isOpen(p)) return;
+    if (err.startsWith("AUTH_REQUIRED:")) {
+      askGitToken(err, "Not published", () => publish(url, agreed, gh));
+      if (err.startsWith("AUTH_REQUIRED:git.overleaf.com:")) status("Not connected: Overleaf's git wants a token, and gives one only with a paid plan. Without one, press Cancel and publish to GitHub or GitLab instead", true);
+    }
+    else if (err === NO_IDENTITY) askIdentity("Not published", () => publish(url, agreed, gh));
+    else if (err.startsWith("OVERWRITE:")) lost = JSON.parse(err.slice("OVERWRITE:".length));
+    else (askServer(), status(err, true), offerNoGit(err)); // the form again, with the address still in it
+  } finally {
+    syncing = false;
+    syncBtn.disabled = false;
+    refreshGit();
+  }
+  if (!lost) return;
+  status("Nothing is changed yet, here or on Overleaf");
+  const yes = await confirmOverwrite(lost, p.name);
+  if (!isOpen(p)) return;
+  if (yes) return publish(url, lost.key); // asked again if something changed there meanwhile
+  askServer();
+  status("Not connected. Nothing was changed, here or on Overleaf");
+}
 
 // ---- commits that stay on this computer (⌘S), and autosaves when typing pauses ----
 let committing: Promise<unknown> = Promise.resolve(); // a sync and a restore wait for it
@@ -451,7 +573,7 @@ const autoState = (): AutoState => ({
   unreviewed: !!project && localStorage.getItem(unreviewedKey(project.path)) !== null,
   hidden: document.hidden,
   offline: !navigator.onLine,
-  prompt: !$("gtokform").hidden || !$("commitform").hidden || !$("idform").hidden,
+  prompt: !$("gtokform").hidden || !$("srvform").hidden || !$("commitform").hidden || !$("idform").hidden,
   failures: syncFails,
   retryAt,
 });
