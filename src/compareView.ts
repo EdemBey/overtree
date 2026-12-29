@@ -57,7 +57,7 @@ export async function enterCompare(a?: string, b?: string) {
     // Overleaf projects these versions are the only history there is. Up to 5 slow requests: not waited for
     // when git alone has two versions; they join the menus when they arrive
     const fetching = invoke<OlVersion[]>("overleaf_versions", { url: p.url }).catch(() => [] as OlVersion[]);
-    const [commits, git] = await Promise.all([invoke<Commit[]>("list_commits", { path: p.path }), invoke<GitState>("git_state", { path: p.path })]);
+    const [commits, autosaves, git] = await Promise.all([invoke<Commit[]>("list_commits", { path: p.path }), invoke<Commit[]>("list_autosaves", { path: p.path }), invoke<GitState>("git_state", { path: p.path })]);
     headSha = git.head;
     // what is not committed yet is a version too, the newest one
     const dirty = git.changed > 0 && /^[0-9a-f]{40}$/.test(git.head);
@@ -74,6 +74,7 @@ export async function enterCompare(a?: string, b?: string) {
         const s = c.summary.length > 60 ? `${c.summary.slice(0, 60)}…` : c.summary; // keeps the menu a sane width
         return { time: c.time, label: `${when(c.time)} · ${c.author} · ${s} (${c.sha.slice(0, 7)})`, value: c.sha };
       }),
+      ...autosaves.map((c) => ({ time: c.time, label: `${when(c.time)} · Autosave`, value: c.sha })),
       ...versions.map(olEntry),
     ].sort((x, y) => y.time - x.time);
     const menus = (timeline: { time: number; label: string; value: string }[]) => {

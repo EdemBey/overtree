@@ -18,3 +18,4 @@
 .st-tables th { color: var(--muted); font-size: 12px; font-weight: 600; }
 .st-tables th, .st-tables td { padding: 4px var(--s2); border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
 .st-tables th:first-child, .st-tables td:first-child { width: 100%; padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.st-commits:not([hidden]) { display: grid; gap: var(--s2); }

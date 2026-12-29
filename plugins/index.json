@@ -40,6 +40,39 @@
       ]
     },
     {
+      "id": "text-format",
+      "name": "Text format",
+      "version": "1.0.0",
+      "api": 2,
+      "description": "A bar over the editor, as in a word processor: headings, text size, bold, italic, lists, footnotes, formulas and tables. It writes plain LaTeX.",
+      "author": "OverTree",
+      "homepage": "https://github.com/EdemBey/overtree/tree/master/plugins/text-format",
+      "main": "main.js",
+      "style": "style.css",
+      "place": "bar",
+      "permissions": [
+        "project:read",
+        "project:write"
+      ],
+      "files": [
+        {
+          "path": "main.js",
+          "size": 13421,
+          "sha256": "421b321ef32139ee74b99927e217cfc91d0cff0d53530c8f6279660462d80266"
+        },
+        {
+          "path": "plugin.json",
+          "size": 473,
+          "sha256": "eba1e83192a02232e1d674f8d6dd9ae6801e42d33ca47b8dea2bfcd869637a04"
+        },
+        {
+          "path": "style.css",
+          "size": 570,
+          "sha256": "6155cd6f1dcb35120c782003c3809b594929766c1fcf6ab5ad9e93c823fe4b27"
+        }
+      ]
+    },
+    {
       "id": "word-count",
       "name": "Word count",
       "version": "1.1.0",

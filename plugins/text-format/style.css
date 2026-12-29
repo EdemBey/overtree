@@ -1,0 +1,10 @@
+body { display: flex; gap: 4px; align-items: center; height: 34px; padding: 0 8px; box-sizing: border-box; overflow-x: auto; scrollbar-width: none; }
+body::-webkit-scrollbar { display: none; }
+select, button { flex: none; height: 24px; font-size: 12px; }
+select { max-width: 130px; padding: 0 4px; }
+button { min-width: 26px; padding: 0 6px; border-color: transparent; background: none; }
+.textbf { font-weight: 700; }
+.textit { font-style: italic; }
+.underline { text-decoration: underline; }
+.texttt { font-family: var(--mono); }
+.textsc { font-variant: small-caps; }

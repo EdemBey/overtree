@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { EditorState } from "@codemirror/state";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { autoResolve, findConflicts } from "./conflicts";
-import { autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
+import { autosaveDue, autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
 import { commitMessage, type FileDiff, type Heading } from "./compare";
 import type { GitState, Project } from "./types";
 import { $, el, errorSeen, fail, FORBIDDEN, setErrorSeen, status } from "./util";
@@ -96,7 +96,7 @@ export async function afterGit(p: Project) {
 
 let restored: { path: string; message: string } | null = null; // set by a restore, until the next sync has committed it
 
-/** The message a sync commits with when the user wrote none: made from what changed since the commit `head`. */
+/** The message a commit gets when the user wrote none: made from what changed since the commit `head`. */
 async function autoMessage(p: Project, head: string) {
   if (restored?.path === p.path) return restored.message; // the sync that commits a restore says so
   try {
@@ -129,6 +129,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
   let committed = true;
   let resume = ""; // set when a stopped merge was settled by merging words: sync again, which finishes it
   try {
+    await committing;
     await save();
     await fetching;
     const s = await invoke<GitState>("git_state", { path: p.path });
@@ -306,6 +307,74 @@ $("gtokform").onsubmit = async (e) => {
   await sync(); // what there was to commit is committed by now: this fetches, merges and pushes
 };
 syncBtn.onclick = () => sync();
+
+// ---- commits that stay on this computer (⌘S), and autosaves when typing pauses ----
+let committing: Promise<unknown> = Promise.resolve(); // a sync and a restore wait for it
+let byHand = false; // a commit is running
+let autosaving = false;
+let savedAt = 0; // the last keystroke that an autosave has
+let told = ""; // why the last autosave failed: said once, not at every pause
+/** What the user chose in Settings: autosaves on or off and after how many seconds, and Auto-sync's minutes. */
+export const habits = {
+  get autosave() { return localStorage.getItem("autosave") !== "0"; },
+  set autosave(on) { localStorage.setItem("autosave", on ? "1" : "0"); },
+  get seconds() { return Number(localStorage.getItem("autosave-s")) || 30; },
+  set seconds(n) { localStorage.setItem("autosave-s", String(n)); },
+  get minutes() { return Number(localStorage.getItem("autosync-min")) || 1; },
+  set minutes(n) { localStorage.setItem("autosync-min", String(n)); },
+};
+
+/** ⌘S: saves, and commits what changed since the last commit, with `message` or one made from the changes. */
+export function commitNow(message = "") {
+  const p = project;
+  if (!p || byHand) return; // the menu and the page may both hear one ⌘S
+  if (syncing) return void save().catch(fail); // the sync commits it
+  if (!git) return void save().then(() => status(`Saved ${file}`), fail); // no repository
+  if (agentBusy(p.path)) return void save().then(() => status(`Saved ${file}. It is not committed while the agent works`), fail);
+  if (git.merging || conflictFiles.size) return void save().then(() => status(`Saved ${file}. Settle the conflicts, then Sync finishes the merge`), fail);
+  byHand = true;
+  committing = committing.then(async () => {
+    try {
+      await save();
+      const s = await invoke<GitState>("git_state", { path: p.path });
+      const said = await invoke<string>("git_run", { path: p.path, action: "commit", message: message.trim() || (await autoMessage(p, s.head)) });
+      if (restored?.path === p.path) restored = null; // this commit has it
+      if (isOpen(p)) status(said.startsWith("Committed") && s.upstream ? `${said} · Sync sends it` : said);
+    } catch (e) {
+      if (String(e) !== NO_IDENTITY) fail(e);
+      else if (isOpen(p)) askIdentity("Not committed", () => commitNow(message));
+    } finally {
+      byHand = false;
+      refreshGit();
+    }
+  });
+}
+
+async function autosaveTick() {
+  const p = project;
+  const busy = !p || !git || git.merging || syncing || byHand || autosaving || agentBusy(p.path); // halfway through one of these is no state to come back to
+  if (!autosaveDue({ on: habits.autosave, now: Date.now(), typedAt, savedAt, idle: habits.seconds * 1000, busy })) return;
+  savedAt = typedAt;
+  autosaving = true;
+  try {
+    await save();
+    if (isOpen(p!)) await invoke("git_run", { path: p!.path, action: "autosave" });
+    told = "";
+  } catch (e) {
+    if (isOpen(p!) && told !== String(e)) status(`No autosave: ${(told = String(e))}`, true);
+  } finally {
+    autosaving = false;
+  }
+}
+setInterval(() => void autosaveTick(), 5000);
+
+/** The form for a message of the user's own. `local`: ↵ commits, and does not sync. */
+export async function commitForm(local = false) {
+  enterCommits = local;
+  showCompare(false);
+  await gitChip.onclick?.(new PointerEvent("click"));
+}
+let enterCommits = false;
 // the chip opens the message the changes would be committed with, to read or to rewrite; Sync alone never asks
 let autoBody = ""; // the lines under the subject: one per file, kept whatever the subject becomes
 const cmsg = $<HTMLInputElement>("cmsg");
@@ -334,6 +403,7 @@ gitChip.onclick = async () => {
   cmsg.select(); // typing replaces it, Enter takes it as it is
 };
 const closeCommit = () => {
+  enterCommits = false;
   $("commitform").hidden = true;
   $("gitgroup").hidden = false;
   refreshGit();
@@ -342,11 +412,10 @@ $("ccancel").onclick = closeCommit;
 cmsg.onkeydown = (e) => {
   if (e.key === "Escape") closeCommit(); // a block, not an expression: a handler that returns false swallows the key
 };
-$("commitform").onsubmit = async (e) => {
-  e.preventDefault();
-  closeCommit();
-  await sync(cmsg.value.trim() && `${cmsg.value.trim()}${autoBody}`);
-};
+const written = () => cmsg.value.trim() && `${cmsg.value.trim()}${autoBody}`;
+$("conly").onclick = () => (closeCommit(), commitNow(written()));
+$("csync").onclick = () => (closeCommit(), void sync(written()));
+$("commitform").onsubmit = (e) => (e.preventDefault(), $(enterCommits ? "conly" : "csync").click());
 // coming back to the window: a project shows its git state and the open file as they are now, and asks the
 // server again if the last time is a while ago; the list is checked again if its last round is old
 window.addEventListener("focus", () => (project ? (refreshGit(Date.now() - fetchedAt > FETCH_EVERY), fromDisk()) : checkedAt && Date.now() - checkedAt > HALF_HOUR && checkAll()));
@@ -373,6 +442,7 @@ const autoState = (): AutoState => ({
   on: autoBox.checked,
   now: Date.now(),
   typedAt,
+  idle: habits.minutes * 60_000,
   unsynced: !!git && (git.changed > 0 || git.ahead > 0),
   behind: git?.behind ?? 0,
   upstream: !!git?.upstream,
@@ -407,7 +477,7 @@ async function autoTick() {
   autoRunning = true;
   try {
     if (autoState().busy) return;
-    if (touched && Date.now() - typedAt >= 60_000) {
+    if (touched && Date.now() - typedAt >= habits.minutes * 60_000) {
       touched = false; // git is read again once, after the pause: it knows what was typed and saved by now
       await save();
       await refreshGit();
@@ -455,6 +525,7 @@ export async function restoreVersion(value: string, name: string, file?: string)
   syncing = true; // no sync, and no auto-sync, while the files are being replaced
   syncBtn.disabled = gitChip.disabled = true;
   try {
+    await committing;
     await save();
     const rev = await toCommit(value);
     const of = file ? `${file} from ${name}` : name;

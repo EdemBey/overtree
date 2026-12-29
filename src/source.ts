@@ -175,6 +175,39 @@ export function fileAt(line: string, at: number, main: string, names: string[]):
   return null;
 }
 
+/** The label or the source that the command at column `at` of `line` names: `\ref{fig:a}`, `\cite[p.~2]{key}`. Among
+ * several names the one at `at`, else the first. */
+export function nameAt(line: string, at: number): { kind: "label" | "source"; name: string } | null {
+  // \hyperref has its label in brackets; \crefrange{a}{b} and \autocites{a}{b} have several groups
+  for (const m of line.matchAll(/\\(hyperref)\[([^\][]*)\]|\\([a-zA-Z]{0,20}(?:refrange|cites))\*?(?:\[[^\]]*\]|\{[^{}]*\})+|\\([a-zA-Z]{0,20}(?:ref|cite)[a-zA-Z]{0,20})\*?(?:[ \t]*\[[^\]]*\])*[ \t]*\{[^{}]*\}/g)) {
+    const cmd = m[1] ?? m[3] ?? m[4];
+    if (/^(?:href|[cC]refname|crefalias|citetext|\w*format|\w*style)$/.test(cmd) || at < m.index || at > m.index + m[0].length) continue;
+    const groups = m[1] ? [{ text: m[2], from: m.index + m[0].length - 1 - m[2].length }] : [...m[0].matchAll(/\{([^{}]*)\}/g)].map((g) => ({ text: g[1], from: m.index + g.index + 1 }));
+    const names = groups.flatMap((g) => [...g.text.matchAll(/[^,]+/g)].map((n) => ({ name: n[0].trim(), from: g.from + n.index, len: n[0].length }))).filter((n) => n.name);
+    const name = (names.find((n) => at >= n.from && at <= n.from + n.len) ?? names[0])?.name;
+    return name ? { kind: /cite/i.test(cmd) ? "source" : "label", name } : null;
+  }
+  return null;
+}
+
+/** Where a label or a source is made: file, line, column and length. The files the document is made of go first: an old
+ * copy of a chapter has the same labels. */
+export function madeAt(what: { kind: "label" | "source"; name: string }, main: string, files: Map<string, string>): [string, number, number, number] | null {
+  const esc = what.name.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+  const made = what.kind === "label" ? new RegExp(`\\\\label\\{\\s*(${esc})\\s*\\}|\\blabel\\s*=\\s*\\{?(${esc})(?=[},\\]\\s])`) : new RegExp(`^\\s*@\\w+\\s*\\{\\s*(${esc})\\s*,|\\\\bibitem(?:\\[[^\\]]*\\])?\\{(${esc})\\}`);
+  const first = reached(main, files);
+  for (const f of new Set([...first, ...files.keys()])) {
+    const text = files.get(f)!;
+    if (!text.includes(what.name)) continue;
+    const lines = (f.endsWith(".bib") ? text : uncommented(text)).split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].includes(what.name) && made.exec(lines[i]);
+      if (m) return [f, i + 1, m.index + m[0].lastIndexOf(what.name), what.name.length];
+    }
+  }
+  return null;
+}
+
 /** Every place that uses the file `rel`: those that load it and, for a file of drawings, those that draw them. */
 export function usesOfFile(rel: string, main: string, files: Map<string, string>, names: string[]): [string, number, string][] {
   const uses = loadsOf(rel, main, files, names);

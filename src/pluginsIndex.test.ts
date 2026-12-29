@@ -42,7 +42,8 @@ test("the folder's files go into the index with their size and checksum", () => 
 test("what the app would refuse is refused here first", () => {
   fails({}, manifest({ id: "other" }), /folder is called/);
   fails({}, manifest({ version: "1.0" }), /version/);
-  fails({}, manifest({ api: 2 }), /api must be 1/);
+  fails({}, manifest({ api: 3 }), /api must be 1 or 2/);
+  fails({}, manifest({ place: "bar" }), /with api 2/);
   fails({}, manifest({ permissions: ["network"] }), /network/);
   fails({}, manifest({ permissions: ["run:/bin/sh"] }), /unknown permission/);
   fails({}, manifest({ permissions: ["run:a..b"] }), /bare program/);

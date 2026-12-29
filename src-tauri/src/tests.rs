@@ -771,6 +771,80 @@ fn sync_commits_merges_and_pushes() {
 }
 
 #[test]
+fn autosaves_keep_the_files_and_leave_git_alone() {
+    let (d, me, _) = server_and_clones("autosave");
+    let state = || (g(&me, &["rev-parse", "HEAD"]), g(&me, &["status", "--porcelain"]), g(&me, &["diff", "--cached"]));
+    let kept = |file: &str| run_git(git(&me).args(["show", &format!("{AUTOSAVES}:{file}")])).ok();
+    assert!(!autosave(&me).unwrap(), "all is committed");
+    // staged by hand, edited on, a new file, one that is private, and a repository inside
+    fs::write(me.join("main.tex"), "staged\n").unwrap();
+    g(&me, &["add", "main.tex"]);
+    fs::write(me.join("main.tex"), "typed\n").unwrap();
+    fs::write(me.join("new é.tex"), "new\n").unwrap();
+    fs::write(me.join("id_rsa"), "key\n").unwrap();
+    fs::write(me.join("main.aux"), "aux\n").unwrap();
+    fs::create_dir_all(me.join(".overtree")).unwrap();
+    fs::write(me.join(".overtree/notes.json"), "[]").unwrap();
+    g(&me, &["init", "-q", "inner"]);
+    fs::write(me.join("inner/x.tex"), "x\n").unwrap();
+    for hook in ["pre-commit", "prepare-commit-msg", "post-commit"] {
+        fs::write(me.join(".git/hooks").join(hook), "#!/bin/sh\ntouch hook-ran\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(me.join(".git/hooks").join(hook), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let before = state();
+    assert!(autosave(&me).unwrap());
+    assert_eq!(state(), before);
+    assert!(!me.join("hook-ran").exists());
+    assert_eq!([kept("main.tex").as_deref(), kept("new é.tex").as_deref()], [Some("typed"), Some("new")]);
+    for not in ["id_rsa", "main.aux", ".overtree/notes.json", "inner", "inner/x.tex"] {
+        assert!(kept(not).is_none(), "{not}");
+    }
+    assert!(!autosave(&me).unwrap(), "nothing new");
+    fs::write(me.join("main.tex"), "typed on\n").unwrap();
+    assert!(autosave(&me).unwrap());
+    assert_eq!(list_autosaves(me.clone()).len(), 2);
+    // neither a push of the user's own nor a sync sends them, and a commit leaves them there
+    for f in ["id_rsa", "main.aux"] {
+        fs::remove_file(me.join(f)).unwrap();
+    }
+    fs::remove_dir_all(me.join("inner")).unwrap();
+    fs::remove_dir_all(me.join(".git/hooks")).unwrap();
+    g(&me, &["push", "-q"]);
+    assert_eq!(sync(&me, "Intro").unwrap(), "Committed “Intro” · pushed");
+    assert_eq!(g(&d.0.join("server"), &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
+    assert_eq!(list_autosaves(me.clone()).len(), 2);
+    assert!(!autosave(&me).unwrap(), "all is committed again");
+    // one of them can be restored, and a file it lacks but the user made since stays
+    let first = list_autosaves(me.clone())[1].sha.clone();
+    fs::write(me.join("later.tex"), "later\n").unwrap();
+    autosave(&me).unwrap();
+    restore(&me, &first, None, "Before").unwrap();
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "typed\n");
+    assert!(me.join("later.tex").exists());
+}
+
+#[test]
+fn autosave_before_the_first_commit_and_conflict_marks_outside_a_merge() {
+    let d = Tmp::new("autosave-first");
+    g(&d.0, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "me"), ("user.email", "x@example.org"), ("commit.gpgsign", "false")] {
+        g(&d.0, &["config", key, value]);
+    }
+    fs::write(d.0.join("main.tex"), "one\n").unwrap();
+    let _ = autosave(&d.0); // there may be no index to copy yet
+    assert!(run_git(git(&d.0).args(["rev-parse", "-q", "--verify", "HEAD"])).is_err(), "the user has not committed");
+    commit(&d.0, "one", &mut vec![]).unwrap();
+    fs::write(d.0.join("main.tex"), "two\n").unwrap();
+    g(&d.0, &["stash", "-q"]);
+    fs::write(d.0.join("main.tex"), "three\n").unwrap();
+    commit(&d.0, "three", &mut vec![]).unwrap();
+    assert!(run_git(git(&d.0).args(["stash", "pop"])).is_err());
+    assert!(commit(&d.0, "x", &mut vec![]).unwrap_err().contains("conflict marks"));
+    assert_eq!(g(&d.0, &["log", "-1", "--format=%s"]), "three");
+}
+
+#[test]
 fn sync_asks_for_a_name_and_email_when_git_has_none() {
     let (_d, me, them) = server_and_clones("identity");
     let forget = || for key in ["user.name", "user.email"] {

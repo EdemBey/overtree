@@ -432,6 +432,7 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
     },
 
     git_state: ({ path }) => statusOf(real(path)),
+    list_autosaves: ({ path }) => (sh("git", ["-C", real(path), "rev-parse", "-q", "--verify", "refs/overtree/autosaves"]).status ? [] : commits(real(path), "refs/overtree/autosaves")),
     list_commits: ({ path }) => commits(real(path), "HEAD", "@{upstream}").sort((a, b) => b.time - a.time),
     commits_between: ({ path, a, b }) => commits(real(path), b === "work" ? "HEAD" : b, `^${a}`),
     diff_tex: ({ path, a, b }) => {
@@ -473,6 +474,18 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
           if (!did.some((d) => d.startsWith("committed"))) did.push(`committed “${m.split("\n")[0]}”`);
         }
       };
+      if (action === "autosave") {
+        const env = { ...process.env, GIT_INDEX_FILE: join(dir, ".git/autosave-index") };
+        const run = (...a) => execFileSync("git", ["-C", dir, ...a], { env, encoding: "utf8" }).trim();
+        run("add", "-A");
+        const last = sh("git", ["-C", dir, "rev-parse", "-q", "--verify", "refs/overtree/autosaves"]).stdout.trim();
+        git(dir, "update-ref", "refs/overtree/autosaves", run("commit-tree", run("write-tree"), "-m", "Autosave", ...(last ? ["-p", last] : [])));
+        return "";
+      }
+      if (action === "commit") {
+        commitStep();
+        return did.length ? did[0][0].toUpperCase() + did[0].slice(1) : "Nothing to commit: it is all in the last commit";
+      }
       if (step === "fetch") (commitStep(), git(dir, "fetch", "--prune"));
       else if (step === "merge") {
         commitStep();

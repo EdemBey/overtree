@@ -11,17 +11,17 @@ import { enterCompare } from "./compareView";
 import { editRun } from "./edits";
 import { editSplit } from "./layout";
 import { refitPdfs } from "./pdf";
-import { dirty, file, openFile, project, save, view } from "./editor";
+import { asset, dirty, file, openFile, project, save, view } from "./editor";
 import { openAsset, SHOWN } from "./viewer";
 import { afterGit, refreshGit } from "./sync";
 import { frameDoc, themeCss } from "./pluginFrame";
 import { allow, API } from "./pluginRpc";
 
-export type Manifest = { id: string; name: string; version: string; api: number; description: string; author: string; homepage?: string; main: string; style?: string; permissions: string[]; env: string[] };
+export type Manifest = { id: string; name: string; version: string; api: number; description: string; author: string; homepage?: string; main: string; style?: string; place?: string; permissions: string[]; env: string[] };
 export type Installed = { id: string; manifest: Manifest | null; enabled: boolean; granted: string[]; dev: boolean; path: string | null; error: string | null };
 type Source = { manifest: Manifest; main: string; style: string | null };
 /** One running plugin. */
-type Live = { id: string; name: string; version: string; granted: string[]; frame: HTMLIFrameElement; port?: MessagePort; calls: number; storing: Promise<unknown> };
+type Live = { id: string; name: string; version: string; granted: string[]; frame: HTMLIFrameElement; bar: boolean; doc?: unknown; port?: MessagePort; calls: number; storing: Promise<unknown> };
 
 const live = new Map<string, Live>();
 let installed: Installed[] = [];
@@ -108,6 +108,26 @@ async function dispatch(L: Live, rid: number, m: string, a: any[]): Promise<unkn
     case "editor.open":
       need(project);
       return (SHOWN.test(a[0]) ? openAsset(a[0]) : openFile(a[0], a[1])).then(() => null);
+    case "editor.get": {
+      if (!project || !file || asset) return null;
+      L.doc = view.state.doc;
+      const { from, to } = view.state.selection.main;
+      return { file, text: view.state.doc.toString(), from, to };
+    }
+    case "editor.replace": {
+      const [from, to, insert, select] = a as [number, number, string, [number, number]?];
+      if (!project || !file || asset) throw new Error("No text is open");
+      if (view.state.readOnly) throw new Error("A sync is merging this file: try again in a moment");
+      if (L.doc !== view.state.doc) throw new Error("The text has changed since editor.get: get it again"); // the places are of that text
+      if (to > view.state.doc.length) throw new Error("That place is after the end of the text");
+      const text = view.state.toText(insert);
+      const end = view.state.doc.length - (to - from) + text.length;
+      const [anchor, head] = (select ?? [from + text.length, from + text.length]).map((n) => Math.min(n, end));
+      view.dispatch({ changes: { from, to, insert: text }, selection: { anchor, head }, scrollIntoView: true, userEvent: "input" });
+      L.doc = view.state.doc;
+      view.focus(); // the typing goes on there
+      return null;
+    }
     case "status": {
       const s = $("status"); // not util's status(): an error there would count as a failed sync for Auto-sync
       s.textContent = s.title = `${L.name}: ${a[0]}`;
@@ -202,9 +222,9 @@ async function start(p: Installed): Promise<Live> {
   frame.srcdoc = await frameDoc(src.main, src.style, theme(), (text) => invoke<string>("sha256_hex", { text }));
   const other = live.get(p.id);
   if (other) return other; // started meanwhile
-  const L: Live = { id: p.id, name: src.manifest.name, version: src.manifest.version, granted: p.granted, frame, calls: 0, storing: Promise.resolve() };
+  const L: Live = { id: p.id, name: src.manifest.name, version: src.manifest.version, granted: p.granted, frame, bar: p.manifest?.place === "bar", calls: 0, storing: Promise.resolve() };
   live.set(p.id, L);
-  $("pluginframes").append(frame);
+  $(L.bar ? "pluginbar" : "pluginframes").append(frame);
   return L;
 }
 
@@ -222,7 +242,7 @@ function stop(id: string) {
 
 function paint() {
   const [pane, shown] = [$("pluginpane"), active !== null];
-  for (const [id, L] of live) L.frame.hidden = id !== active;
+  for (const [id, L] of live) L.frame.hidden = !L.bar && id !== active;
   $("plugintitle").textContent = (active && live.get(active)?.name) || "Plugin";
   for (const b of $("pluginbtns").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.id === active));
   if (pane.hidden === shown) {
@@ -239,6 +259,11 @@ export function closePane() {
 
 /** The toolbar button of a plugin: opens its pane, or closes it. */
 async function toggle(p: Installed) {
+  if (p.manifest?.place === "bar") {
+    const shown = live.has(p.id);
+    localStorage.setItem(barKey(p.id), shown ? "off" : "on");
+    return shown ? stop(p.id) : showBar(p);
+  }
   if (active === p.id) return closePane();
   try {
     await start(p);
@@ -253,11 +278,17 @@ async function toggle(p: Installed) {
   }
 }
 
+const barKey = (id: string) => `plugin-bar:${id}`;
+/** A plugin whose place is the bar over the editor: it is there until it is closed in the Tools menu. */
+const showBar = (p: Installed) => start(p).then(() => {}, (e) => oops(`${p.manifest?.name ?? p.id}: ${e}`));
+
 /** Starts the plugin again from its files. */
 export async function reload(id: string) {
   const p = installed.find((x) => x.id === id);
   const was = active === id;
+  const bar = live.get(id)?.bar;
   stop(id);
+  if (p && bar) return showBar(p);
   if (p && was) await toggle(p);
 }
 
@@ -277,6 +308,7 @@ export async function sync(): Promise<Installed[]> {
       return b;
     }),
   );
+  for (const p of on) if (p.manifest!.place === "bar" && localStorage.getItem(barKey(p.id)) !== "off") await showBar(p);
   paint();
   toolsMenu();
   return installed;

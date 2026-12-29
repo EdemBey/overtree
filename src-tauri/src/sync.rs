@@ -260,6 +260,35 @@ pub(crate) fn not_to_publish(file: &str) -> bool {
         || ["pem", "key", "p12", "aux", "log", "fls", "fdb_latexmk", "blg", "out", "toc", "lof", "lot", "xdv", "bcf", "nav", "snm", "idx"].contains(&ext)
 }
 
+/// The autosaves: a line of commits that no branch has and no push sends, each on the one before it.
+pub(crate) const AUTOSAVES: &str = "refs/overtree/autosaves";
+
+/// Keeps the files as they are now, for the user to come back to: an autosave, on this computer only. The branch, what
+/// is staged and the hooks are left alone. New files that look private or built are left out. Says whether there was
+/// anything new to keep.
+pub(crate) fn autosave(path: &Path) -> Result<bool, String> {
+    let new = run_git(git(path).args(["ls-files", "--others", "--exclude-standard", "-z"]))?;
+    let mut add: Vec<String> = ["add", "-A", "--", "."].map(String::from).into();
+    // "folder/": it holds a repository of its own
+    add.extend(new.split('\0').filter(|f| f.ends_with('/') || not_to_publish(f)).map(|f| format!(":(exclude,top,literal){}", f.trim_end_matches('/'))));
+    let of = |rev: &str| run_git(git(path).args(["rev-parse", "-q", "--verify", rev])).ok();
+    programs::apart(path, "overtree-autosave-index", |on_copy| {
+        on_copy(&add.iter().map(String::as_str).collect::<Vec<_>>())?;
+        // as `stage` does; named among the paths above they would be an error where git ignores them already
+        let private = PRIVATE.map(|d| format!(":(top,icase){d}"));
+        on_copy(&[&["rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--"][..], &private.each_ref().map(String::as_str)].concat())?;
+        let tree = on_copy(&["write-tree"])?;
+        if [format!("{AUTOSAVES}^{{tree}}"), "HEAD^{tree}".into()].iter().any(|t| of(t).as_deref() == Some(&tree)) {
+            return Ok(false);
+        }
+        let last = of(AUTOSAVES);
+        // shortcut: after 500 a new line is begun, and git drops the old one in time; thin the old ones out instead if someone misses them
+        let on = last.as_deref().filter(|_| count(path, AUTOSAVES).is_ok_and(|n| n < 500));
+        let made = on_copy(&[&["commit-tree", &tree, "-m", "Autosave"][..], &on.map_or(vec![], |l| vec!["-p", l])].concat())?;
+        run_git(git(path).args(["update-ref", AUTOSAVES, &made, last.as_deref().unwrap_or("")])).map(|_| true)
+    })
+}
+
 /// The first step of a sync, and again at the start of the next: finishes a merge whose marks are gone, or commits
 /// what changed. Never a key, a password file or TeX's own output from a terminal build.
 pub(crate) fn commit(path: &Path, message: &str, done: &mut Vec<String>) -> Result<(), String> {
@@ -290,6 +319,10 @@ pub(crate) fn commit(path: &Path, message: &str, done: &mut Vec<String>) -> Resu
         run_git(git(path).args(["commit", "--no-edit", "--cleanup=strip"]))?;
         done.push("finished the merge".into());
     } else {
+        // a cherry-pick or a stash that stopped in a terminal: its marks are no text to commit
+        if let Some(f) = unmerged(path)?.iter().find(|f| has_marks(path, f)) {
+            return Err(format!("{f} still holds git's conflict marks: settle them first"));
+        }
         stage(path)?;
         if run_git(git(path).args(["diff", "--cached", "--quiet"])).is_err() {
             need_identity(path)?;
@@ -370,6 +403,16 @@ pub(crate) async fn git_run(path: PathBuf, action: String, message: Option<Strin
             let after = sync_step(&path, message.as_deref().unwrap_or_default(), &action[5..], before)?;
             Ok(if action == "sync-push" { finished(&after) } else { after.join("\n") })
         }
+        "commit" => {
+            let mut done = vec![];
+            match commit(&path, message.as_deref().unwrap_or_default(), &mut done) {
+                Ok(()) if done.is_empty() => Ok("Nothing to commit: it is all in the last commit".into()),
+                Ok(()) => Ok(sentence(&done)),
+                Err(e) if e.starts_with("CONFLICT:") || e == NO_IDENTITY => Err(e),
+                Err(e) => Err(format!("Not committed: {}", brief(&e))),
+            }
+        }
+        "autosave" => autosave(&path).map(|_| String::new()),
         "abort" => run_git(git(&path).args(["merge", "--abort"]))
             .map(|_| "Merge undone: your files are as they were before the sync".into())
             .map_err(|e| undo_refused(&e)),
