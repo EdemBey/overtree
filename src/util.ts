@@ -20,6 +20,9 @@ export function say(text: string, error = false) {
 }
 export const oops = (e: unknown) => say(String(e), true);
 
+/** What a 403 means when a token is saved: the server knows it and says no. */
+export const FORBIDDEN = "the server refused access (403). The project may be read-only for you, or the token may not have the rights it needs";
+
 export let errorSeen = ""; // the last error shown, so that Auto-sync can tell a failed sync from a good one
 export const setErrorSeen = (v: typeof errorSeen) => (errorSeen = v);
 export function status(text: string, error = false) {

@@ -222,11 +222,8 @@ fn project_title(path: &Path) -> Option<String> {
 /// Text of `\title{…}`. A title that holds a whole title block (logo, course, date) gives its
 /// biggest line: the text after its largest font size command.
 fn title_of(t: &str) -> Option<String> {
-    let i = t.find("\\title")?;
-    let rest = t[i + 6..].trim_start();
-    if !rest.starts_with(['{', '[']) {
-        return None; // \titleformat, \titlespacing…
-    }
+    // not \titleformat, \titlespacing…, which often stand before it
+    let rest = t.match_indices("\\title").map(|(i, m)| t[i + m.len()..].trim_start()).find(|r| r.starts_with(['{', '[']))?;
     let rest = if rest.starts_with('[') { rest.split_once(']')?.1.trim_start() } else { rest };
     // the whole {…} group: a \par inside a title block doesn't end the title
     let body = rest.strip_prefix('{')?;
@@ -445,8 +442,7 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
             || e.message().contains("401")
             || e.message().contains("403");
         eprintln!("clone failed (token found: {had_token}): {}", e.message());
-        // the UI says "token rejected" vs "token needed" based on the extra flag
-        return Err(if auth { format!("AUTH_REQUIRED:{host}:{}", if had_token { "rejected" } else { "missing" }) } else { e.message().to_string() });
+        return Err(if auth { format!("AUTH_REQUIRED:{host}:{}", refused(had_token, e.message().contains("403"))) } else { e.message().to_string() });
     }
 
     let project = Project { name, url: url.trim().to_string(), path: dest, tags: vec![], seen: None, group: None };
@@ -456,6 +452,16 @@ async fn add_project(url: String, parent: PathBuf) -> Result<Project, String> {
     cfg.projects.push(project.clone());
     save_config(&cfg)?;
     Ok(project)
+}
+
+/// Why a server refused us, as the UI words it. A 403 with a token saved is not "rejected": the server knows the
+/// token and says no, as it does to read-only access.
+fn refused(had_token: bool, is_403: bool) -> &'static str {
+    match (had_token, is_403) {
+        (false, _) => "missing",
+        (true, true) => "forbidden",
+        (true, false) => "rejected",
+    }
 }
 
 /// Forgets the project; files on disk are left alone.
@@ -1590,6 +1596,7 @@ pub fn run() {
             save_notes,
             synctex_edit,
             git_state,
+            set_identity,
             git_run,
             restore_version,
             set_tags,

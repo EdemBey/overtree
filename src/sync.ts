@@ -6,9 +6,9 @@ import { autoResolve, findConflicts } from "./conflicts";
 import { autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
 import { commitMessage, type FileDiff, type Heading } from "./compare";
 import type { GitState, Project } from "./types";
-import { $, el, errorSeen, fail, setErrorSeen, status } from "./util";
+import { $, el, errorSeen, fail, FORBIDDEN, setErrorSeen, status } from "./util";
 import { HALF_HOUR, checkAll, checkedAt } from "./home";
-import { buildTree, compile, file, fromDisk, isOpen, jump, lockSlot, mainKey, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
+import { buildTree, compile, file, fromDisk, isOpen, jump, lockSlot, mainKey, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setMyName, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
 import { showCompare, toCommit } from "./compareView";
 import { agentBusy, unreviewedKey } from "./edits";
 
@@ -24,6 +24,7 @@ const FETCH_EVERY = 5 * 60_000; // back in the window after this long, the serve
 
 /** The chip beside Sync: the branch, then what a sync would do. Nothing to do is not spelled out in zeros. */
 function paintGit(s: GitState) {
+  if (!s.merging && !syncing) conflictFiles.clear(); // the merge is over, wherever its conflicts were settled
   git = s;
   const arrows = el("span");
   if (s.ahead) arrows.append(`↑${s.ahead}`);
@@ -125,6 +126,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
   const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(setLocked(on) || !file)) });
   const step = (action: string, done: string) => invoke<string>("git_run", { path: p.path, action, message, done });
   let said = ""; // what the sync did, shown again when the build after it has nothing to say
+  let committed = true;
   let resume = ""; // set when a stopped merge was settled by merging words: sync again, which finishes it
   try {
     await save();
@@ -166,10 +168,13 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
         why === "rejected"
           ? "Not synced: the server rejected the saved token"
           : why === "forbidden"
-            ? "Not synced: the server refused access (403). The project may be read-only for you, or the token may not be allowed to write"
+            ? `Not synced: ${FORBIDDEN}`
             : "Not synced: the server wants a token",
         true,
       );
+    } else if (err === NO_IDENTITY) {
+      committed = false;
+      if (isOpen(p)) askIdentity("Not synced", () => sync(message));
     } else if (err.startsWith("CONFLICT:")) {
       if (isOpen(p)) {
         // the blocks whose words merge cleanly are settled here; only the rest is left to the user. Once, not again after the sync it starts
@@ -180,7 +185,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
     } else status(err, true);
   } finally {
     syncing = false;
-    restored = null; // its commit was made by the first step
+    if (committed) restored = null; // its commit was made by the first step
     syncBtn.disabled = false;
     refreshGit();
     // what the sync brought in is in the PDF at once; when nothing came, the build cache answers without TeX
@@ -248,6 +253,40 @@ export function settled() {
   if (!conflictFiles.delete(file) && !git?.merging) return;
   status(conflictFiles.size ? `Conflict settled in ${file}. Still to settle: ${[...conflictFiles].join(", ")}` : `Conflict settled in ${file}: you can Sync now`);
 }
+
+// git signs every commit with a name and an email; who never set git up is asked for them once per project
+const NO_IDENTITY = "IDENTITY_NEEDED";
+let afterIdentity: () => unknown = () => {};
+function askIdentity(what: string, then: () => unknown) {
+  afterIdentity = then;
+  $<HTMLInputElement>("idname").value = localStorage.getItem("git-name") ?? ""; // as given for another project
+  $<HTMLInputElement>("idmail").value = localStorage.getItem("git-email") ?? "";
+  $("gitgroup").hidden = true;
+  $("idform").hidden = false;
+  $("idname").focus();
+  status(`${what}: git needs your name and email to sign your changes. Co-authors see them`, true);
+}
+const closeIdentity = () => {
+  $("idform").hidden = true;
+  $("gitgroup").hidden = false;
+};
+$("idcancel").onclick = closeIdentity;
+$("idform").onsubmit = async (e) => {
+  e.preventDefault();
+  const p = project!;
+  const [name, email] = ["idname", "idmail"].map((id) => $<HTMLInputElement>(id).value.trim());
+  try {
+    await invoke("set_identity", { path: p.path, name, email });
+  } catch (err) {
+    return fail(err);
+  }
+  localStorage.setItem("git-name", name);
+  localStorage.setItem("git-email", email);
+  if (!isOpen(p)) return; // the user opened another project meanwhile
+  setMyName(name);
+  closeIdentity();
+  await afterIdentity();
+};
 
 const closeTok = () => {
   $("gtokform").hidden = true;
@@ -342,7 +381,7 @@ const autoState = (): AutoState => ({
   unreviewed: !!project && localStorage.getItem(unreviewedKey(project.path)) !== null,
   hidden: document.hidden,
   offline: !navigator.onLine,
-  prompt: !$("gtokform").hidden || !$("commitform").hidden,
+  prompt: !$("gtokform").hidden || !$("commitform").hidden || !$("idform").hidden,
   failures: syncFails,
   retryAt,
 });
@@ -428,7 +467,11 @@ export async function restoreVersion(value: string, name: string, file?: string)
     status(said, !!note);
     compile(false, said).catch(() => {});
   } catch (e) {
-    fail(e);
+    if (String(e) !== NO_IDENTITY) fail(e);
+    else if (isOpen(p)) {
+      showCompare(false); // the form is in the editor's toolbar
+      askIdentity("Nothing was restored", () => status("Saved. Now restore the version again"));
+    }
   } finally {
     syncing = false;
     syncBtn.disabled = false;

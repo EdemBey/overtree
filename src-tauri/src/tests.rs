@@ -342,6 +342,23 @@ fn defined_pictures_alone() {
     }
 }
 
+/// A quick pass, then its edit undone: latexmk knows that source as built, and the .aux is the same, but the PDF is the quick pass's.
+#[test]
+fn a_full_build_replaces_an_undone_quick_one() {
+    if !have_latexmk() {
+        return;
+    }
+    let d = Tmp::new("undone-quick");
+    let build = |text: &str, fast: bool| {
+        fs::write(d.0.join("main.tex"), format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\n\\end{{document}}\n")).unwrap();
+        tauri::async_runtime::block_on(compile(d.0.clone(), "main.tex".into(), "pdflatex".into(), fast)).unwrap().pdf.unwrap();
+        fs::read_to_string(d.0.join(".cache/build/main.log")).unwrap().contains("EDITED")
+    };
+    assert!(!build("One", false));
+    assert!(build("Two\\typeout{EDITED}", true));
+    assert!(!build("One", false), "the full build kept the quick one's PDF");
+}
+
 /// One file alone has the project's preamble and the last build's numbers, and leaves that build as it was.
 #[test]
 fn one_file_alone() {
@@ -747,6 +764,35 @@ fn sync_commits_merges_and_pushes() {
     assert_eq!(sync(&them, "").unwrap(), "Got 2 commits from the server");
     fs::write(them.join("main.tex"), "one\ntwo\n").unwrap();
     assert_eq!(sync(&them, " ").unwrap(), "Committed “Update” · pushed");
+}
+
+#[test]
+fn sync_asks_for_a_name_and_email_when_git_has_none() {
+    let (_d, me, them) = server_and_clones("identity");
+    let forget = || for key in ["user.name", "user.email"] {
+        g(&me, &["config", "--unset", key]);
+    };
+    forget();
+    g(&me, &["config", "user.useConfigOnly", "true"]); // git guesses nothing from the machine's name
+    fs::write(me.join("main.tex"), "typed\n").unwrap();
+    // the machine that runs the tests may have an identity of its own
+    if need_identity(&me).is_err() {
+        assert_eq!(sync(&me, "mine").unwrap_err(), NO_IDENTITY);
+        assert_eq!(restore(&me, "HEAD", None, "x").unwrap_err(), NO_IDENTITY);
+    }
+    assert!(save_identity(&me, " ", "a@b.c").is_err());
+    save_identity(&me, "Ann Lee", "a@b.c").unwrap();
+    assert_eq!(sync(&me, "mine").unwrap(), "Committed “mine” · pushed");
+    assert_eq!(g(&me, &["log", "-1", "--format=%an <%ae>"]), "Ann Lee <a@b.c>");
+    // nothing to commit, but both sides have commits: the merge needs a name too
+    fs::write(them.join("refs.bib"), "@book{a}\n").unwrap();
+    sync(&them, "refs").unwrap();
+    fs::write(me.join("main.tex"), "more\n").unwrap();
+    g(&me, &["commit", "-qam", "by hand"]);
+    forget();
+    if need_identity(&me).is_err() {
+        assert_eq!(sync(&me, "").unwrap_err(), NO_IDENTITY);
+    }
 }
 
 #[test]
@@ -1250,6 +1296,7 @@ fn titles_from_title_blocks() {
     assert_eq!(title_of(tex).as_deref(), Some("Mini-project 3: Track A"));
     assert_eq!(title_of("\\title{\\textbf{Computer Simulation Assignment}}").as_deref(), Some("Computer Simulation Assignment"));
     assert_eq!(title_of("\\titleformat{x}"), None);
+    assert_eq!(title_of("\\titleformat{\\chapter}{\\Huge}\n\\title{My Thesis}").as_deref(), Some("My Thesis"));
     assert_eq!(clean_tex("\\vspace{-2cm} \\includegraphics[width=0.8\\textwidth]{ruc.png} Hello"), "Hello");
     assert_eq!(clean_tex("\\textcolor{gray}{Teacher: Ann}"), "Teacher: Ann");
 }
