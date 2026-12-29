@@ -23,7 +23,7 @@ import { agentMarks, lastEdited } from "./edits";
 import { stopNaming } from "./files";
 import { renameBib } from "./zotero";
 import { dropAsset, openAsset, SHOWN } from "./viewer";
-import { neededEngines, preambleFiles } from "./source";
+import { inputOf, neededEngines, preambleFiles } from "./source";
 import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
 import { besideMain, columnName, parseCsv, unreadable } from "./csv";
 import dataSty from "./overtree-data.sty?raw";
@@ -915,6 +915,19 @@ export async function compile(full = false, after = "") {
     say(b.cached ? `Nothing changed since the last build · showing it${errors.length ? ` · ${plural(errors.length)}` : ""}` : `${what} · TeX ${texSecs}s · shown ${shown}s`, failed);
   } catch (e) {
     const err = String(e);
+    // a drawing in a macro prints where it is used: that file is shown instead, or the whole document
+    if (only && err.includes("prints nothing by itself")) {
+      const texts = await Promise.all(texFiles.filter((f) => f.endsWith(".tex")).map(async (f): Promise<[string, string]> => [f, await invoke<string>("read_file", { path: p.path, rel: f }).catch(() => "")]));
+      if (p !== project || only !== part) return;
+      const use = inputOf(only, main, new Map(texts));
+      if (use) {
+        const from = use[0] === main ? null : use[0];
+        setPart(from);
+        await compile(false, `${after ? `${after} · ` : ""}${only} prints nothing by itself: this is ${from ?? "the whole document"}`);
+        if (from && p === project && partShown === from && part === from && previewPdf) await findInPdf(...use).catch(() => {}); // the pages are there either way
+        return;
+      }
+    }
     if (only === part && p === project) setPart(partShown); // the pane still shows what it did
     say(err.startsWith("cannot run") ? `${err} — is TeX installed (MacTeX, TeX Live or MiKTeX)?` : err, true);
   } finally {
