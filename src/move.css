@@ -1,0 +1,9 @@
+/* The windows for moving to GitHub; the frame is the Plugins window's (plugins.css). */
+.move p, .move ul, .move ol { margin: 0; }
+.move ul, .move ol { display: grid; gap: var(--s1); padding-left: 1.4em; }
+.move form input { flex: 1; min-width: 0; }
+.mv-must { padding: var(--s2) var(--s3); border: 2px solid var(--accent); border-radius: var(--radius); font-size: 15px; font-weight: 600; }
+.mv-private { padding: 0 6px; border: 1px solid var(--border); border-radius: 9px; color: var(--muted); font-size: 12px; }
+.mv-danger { border-color: var(--danger); }
+.move ul.mv-files { max-height: 9em; overflow: auto; font: 12px var(--mono); overflow-wrap: anywhere; }
+.move button.danger { border-color: var(--danger); color: var(--danger); }

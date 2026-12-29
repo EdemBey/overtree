@@ -8,6 +8,7 @@ import { money, short, since, tally, until, type Row, type Used } from "./usage"
 import type { Project } from "./types";
 import { el } from "./util";
 import { project } from "./editor";
+import { explainNoGit } from "./move";
 import { armAuto, autoBox, habits } from "./sync";
 
 type Limits = { name: string; windows: { label: string; percent: number; resets: string | number | null }[]; note: string };
@@ -150,11 +151,12 @@ async function accounts() {
   if (mine !== round) return;
   const connect = (label: string) => button(label, act(async () => (await invoke("overleaf_connect"), "")));
   const signOut = button("Sign out…", act(overleafSignOut));
+  const noGit = () => button("No paid plan?", () => (dlg!.close(), explainNoGit()), "What works without Overleaf's git access, and how to move to GitHub");
   const overleaf = overleafOn()
-    ? account("Overleaf", true, "Connected", "Reads who edited each project, and Overleaf's own versions for Compare.", signOut)
+    ? account("Overleaf", true, "Connected", "Reads who edited each project, and Overleaf's own versions for Compare.", noGit(), signOut)
     : signedIn
-      ? account("Overleaf", null, "Sign-in saved", "Overleaf has not confirmed it since OverTree started.", connect("Sign in again"), signOut)
-      : account("Overleaf", false, "Not connected", "Optional: shows who edited each project, and Overleaf's own versions in Compare.", connect("Connect"));
+      ? account("Overleaf", null, "Sign-in saved", "Overleaf has not confirmed it since OverTree started.", connect("Sign in again"), noGit(), signOut)
+      : account("Overleaf", false, "Not connected", "Optional: shows who edited each project, and Overleaf's own versions in Compare.", connect("Connect"), noGit());
 
   const hosts = [...new Set([...saved, ...projects.map((p) => hostOf(p.url)).filter(Boolean)])].sort();
   const git = hosts.map((h) => {

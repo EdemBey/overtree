@@ -8,6 +8,7 @@ import { drawGraph } from "./graph";
 import { openProject, project } from "./editor";
 import { enterCompare } from "./compareView";
 import { readOverleafHistory } from "./account";
+import { explainNoGit, noGitHidden, offerServer, publishMoved } from "./move";
 
 let parent = localStorage.getItem("parent"); // the folder the last clone went into
 /** The folder button of the clone bar names the folder itself: a long path by its last two folders, which are
@@ -327,7 +328,7 @@ export async function refresh() {
   $("filter").hidden = !tagFilter;
   $("ftag").textContent = tagFilter ?? "";
   $("empty").hidden = shown.length > 0;
-  $("empty").textContent = tagFilter ? "No project has this tag." : "No projects yet. Paste an Overleaf project link or a git URL above to clone your first one.";
+  $("empty").textContent = tagFilter ? "No project has this tag." : "No projects yet. Paste an Overleaf project link or a git URL above to clone your first one, or start a new document.";
   // a chip filters the list; pressing the active one clears the filter
   const filterChip = (t: string, cls: string) => {
     const on = tagFilter !== null && fold(tagFilter) === fold(t);
@@ -572,12 +573,18 @@ async function pickFolder() {
   }
 }
 
-async function clone() {
+/** Asks for the folder that projects go into, if it was never chosen. Says so where there is none. */
+async function haveParent() {
   if (!parent) await pickFolder();
-  if (!parent) return say("Choose a folder to clone into", true);
+  if (!parent) say("Choose a folder for your projects first", true);
+  return !!parent;
+}
+
+async function clone() {
+  if (!(await haveParent())) return;
   const btn = $<HTMLButtonElement>("clonebtn");
   btn.disabled = true;
-  $("token").hidden = true;
+  $("token").hidden = $("olcopy").hidden = true;
   say("Cloning…");
   try {
     const p = await invoke<Project>("add_project", { url: $<HTMLInputElement>("url").value, parent });
@@ -588,12 +595,30 @@ async function clone() {
     const err = String(e);
     if (err.startsWith("AUTH_REQUIRED:")) {
       askToken(err, () => clone().catch(oops));
+      $("nogit").hidden = $("host").textContent !== "git.overleaf.com";
       $("tok").focus();
-    } else say(`Could not clone: ${err}`, true);
+    } else {
+      if (err.includes("no git access")) showCopy(); // the way without Overleaf's git
+      say(`Could not clone: ${err}`, true);
+    }
   } finally {
     btn.disabled = false;
   }
 }
+
+/** A document in the folder the user picks: an empty one gets a main.tex, one with .tex files is opened as it is. */
+async function newDocument() {
+  const path = await open({ directory: true, title: "Choose or make a folder for the document", defaultPath: parent ?? undefined });
+  if (typeof path !== "string") return;
+  const make = (sure: boolean) => invoke<Project>("open_folder", { path, sure });
+  const p = await make(false).catch(async (e) => {
+    if (e !== "HAS_FILES") throw e;
+    const sure = await confirm(`Everything in ${tilde(path)} becomes the project. If the folder has no git history yet, one is started in it, on this computer only.\n\nOpen only a folder you trust: the git settings in it can start programs.`, { title: "There are .tex files in this folder. Open it?", okLabel: "Open" });
+    return sure ? make(true) : null;
+  });
+  if (p) await openProject(p);
+}
+$("newdoc").onclick = () => newDocument().catch(oops);
 
 let afterToken: () => unknown = () => {}; // what the token form tries again once the token is saved
 /** Shows the token form for the host that refused us; `err` is an `AUTH_REQUIRED:<host>:<why>` error. */
@@ -602,8 +627,52 @@ function askToken(err: string, retry: () => unknown) {
   afterToken = retry;
   $("host").textContent = host;
   $("token").hidden = false;
-  say(reason === "rejected" ? "Server rejected the saved token — paste a new one" : reason === "forbidden" ? `Not cloned: ${FORBIDDEN}` : "Repository needs a token (saved locally)", true);
+  $("nogit").hidden = true; // only for a clone
+  say(reason === "notfound" ? `${host} knows no such repository, or does not show it to this computer's sign-in. Check the address; if it is right, paste a token that may read it` : reason === "rejected" ? "Server rejected the saved token — paste a new one" : reason === "forbidden" ? `Not cloned: ${FORBIDDEN}` : `Repository needs a token (saved locally)${host === "github.com" ? ". Get a token fits your own repositories: choose this one there. For one you were invited to, make a classic token with the “repo” right" : ""}`, true);
 }
+
+// ---- a copy of an Overleaf project without its git: the user downloads the zip, the app does the rest ----
+$("nogit").onclick = () => (noGitHidden() ? showCopy() : explainNoGit());
+/** The card that makes a project of an Overleaf project's zip. */
+export function showCopy() {
+  $("token").hidden = true;
+  $("olcopy").hidden = false;
+  $<HTMLInputElement>("url").focus();
+  say(askedUrl() ? "" : "Paste the link of your Overleaf project above, then press Download the project");
+}
+$("olcancel").onclick = () => ($("olcopy").hidden = true);
+/** Opens the project that `get` makes of the zip, and offers a server for it. */
+async function openCopy(get: () => Promise<Project>) {
+  const btn = $<HTMLButtonElement>("olget");
+  btn.disabled = true;
+  try {
+    const p = await get();
+    $("olcopy").hidden = true;
+    $<HTMLInputElement>("url").value = "";
+    say("");
+    const server = await offerServer(p.name);
+    await openProject(p);
+    if (server) publishMoved();
+  } catch (e) {
+    if (e === "CLOSED") say("The window was closed before the zip was downloaded. If you could not sign in there, or the download did not start, use Open in the browser, then Choose the zip… If your browser unpacked the zip, use New document and choose that folder", true);
+    else say(`No project was made: ${e}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+const askedUrl = () => $<HTMLInputElement>("url").value;
+$("olget").onclick = async () => {
+  if (!askedUrl().trim()) return showCopy();
+  if (!(await haveParent().catch(oops))) return;
+  say("Waiting for the download in the Overleaf window…");
+  void openCopy(() => invoke<Project>("overleaf_download", { url: askedUrl(), parent }));
+};
+$("olbrowser").onclick = () => !askedUrl().trim() ? showCopy() : invoke("open_link", { url: `https://www.overleaf.com/project/${/overleaf\.com\/(?:project\/)?([0-9a-z]+)/i.exec(askedUrl())?.[1] ?? ""}` }).catch(oops);
+$("olzip").onclick = async () => {
+  if (!(await haveParent().catch(oops))) return;
+  const zip = await open({ title: "Choose the zip from Overleaf", filters: [{ name: "Zip", extensions: ["zip"] }] }).catch(oops);
+  if (typeof zip === "string") void openCopy(() => invoke<Project>("add_from_zip", { zip, parent }));
+};
 
 $("pick").onclick = () => pickFolder().catch(oops);
 $("add").onsubmit = (e) => (e.preventDefault(), clone().catch(oops));
