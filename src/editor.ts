@@ -835,6 +835,8 @@ export async function openProject(p: Project) {
   $("commitform").hidden = $("srvform").hidden = $("gtokform").hidden = $("ztokform").hidden = $("idform").hidden = true; // neither a message nor a token asked for in the last project
   $<HTMLInputElement>("srvurl").value = ""; // the last project's server is none of this one's
   $("gitgroup").hidden = false;
+  $("gfetch").hidden = $("seenew").hidden = true; // until its own state is read
+  $<HTMLButtonElement>("gfetch").disabled = false;
   setGit(null);
   refreshGit(true);
   autoBox.checked = localStorage.getItem(autoKey()) === "1";

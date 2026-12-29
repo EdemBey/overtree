@@ -308,7 +308,7 @@ pub(crate) const AGENT_FILES: [&str; 7] = [".mcp.json", "opencode.json", "openco
 
 /// The user's own: the notes, and the cache with co-authors' addresses. .git/info/exclude hides them, but a line in a
 /// co-author's .gitignore can undo that, and it does not count for a file that a co-author committed.
-const PRIVATE: [&str; 2] = [".overtree", ".cache"];
+pub(crate) const PRIVATE: [&str; 2] = [".overtree", ".cache"];
 
 /// Stages everything but `PRIVATE`, which leaves git if it got there; the files stay on the disk.
 pub(crate) fn stage(path: &Path) -> Result<String, String> {
@@ -340,30 +340,41 @@ pub(crate) fn not_to_publish(file: &str) -> bool {
 /// The autosaves: a line of commits that no branch has and no push sends, each on the one before it.
 pub(crate) const AUTOSAVES: &str = "refs/overtree/autosaves";
 
-/// Keeps the files as they are now, for the user to come back to: an autosave, on this computer only. The branch, what
-/// is staged and the hooks are left alone. New files that look private or built are left out. Says whether there was
-/// anything new to keep.
-pub(crate) fn autosave(path: &Path) -> Result<bool, String> {
+/// The files as they are now, as a tree of git's. The branch, what is staged and the hooks are left alone. New files
+/// that look private or built are left out.
+pub(crate) fn files_tree(path: &Path) -> Result<String, String> {
     let new = run_git(git(path).args(["ls-files", "--others", "--exclude-standard", "-z"]))?;
     let mut add: Vec<String> = ["add", "-A", "--", "."].map(String::from).into();
     // "folder/": it holds a repository of its own
     add.extend(new.split('\0').filter(|f| f.ends_with('/') || not_to_publish(f)).map(|f| format!(":(exclude,top,literal){}", f.trim_end_matches('/'))));
-    let of = |rev: &str| run_git(git(path).args(["rev-parse", "-q", "--verify", rev])).ok();
     programs::apart(path, "overtree-autosave-index", |on_copy| {
         on_copy(&add.iter().map(String::as_str).collect::<Vec<_>>())?;
         // as `stage` does; named among the paths above they would be an error where git ignores them already
         let private = PRIVATE.map(|d| format!(":(top,icase){d}"));
         on_copy(&[&["rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--"][..], &private.each_ref().map(String::as_str)].concat())?;
-        let tree = on_copy(&["write-tree"])?;
-        if [format!("{AUTOSAVES}^{{tree}}"), "HEAD^{tree}".into()].iter().any(|t| of(t).as_deref() == Some(&tree)) {
-            return Ok(false);
-        }
-        let last = of(AUTOSAVES);
-        // shortcut: after 500 a new line is begun, and git drops the old one in time; thin the old ones out instead if someone misses them
-        let on = last.as_deref().filter(|_| count(path, AUTOSAVES).is_ok_and(|n| n < 500));
-        let made = on_copy(&[&["commit-tree", &tree, "-m", "Autosave"][..], &on.map_or(vec![], |l| vec!["-p", l])].concat())?;
-        run_git(git(path).args(["update-ref", AUTOSAVES, &made, last.as_deref().unwrap_or("")])).map(|_| true)
+        on_copy(&["write-tree"])
     })
+}
+
+/// A commit of `tree` after `parents` in OverTree's name, which is on no branch.
+pub(crate) fn keep_tree(path: &Path, tree: &str, message: &str, parents: &[&str]) -> Result<String, String> {
+    let after = parents.iter().flat_map(|p| ["-p", p]);
+    run_git(git(path).args(["-c", "user.name=overtree", "-c", "user.email=overtree@localhost", "commit-tree", tree, "-m", message]).args(after))
+}
+
+/// Keeps the files as they are now, for the user to come back to: an autosave, on this computer only (`files_tree`).
+/// Says whether there was anything new to keep.
+pub(crate) fn autosave(path: &Path) -> Result<bool, String> {
+    let of = |rev: &str| run_git(git(path).args(["rev-parse", "-q", "--verify", rev])).ok();
+    let tree = files_tree(path)?;
+    if [format!("{AUTOSAVES}^{{tree}}"), "HEAD^{tree}".into()].iter().any(|t| of(t).as_deref() == Some(&tree)) {
+        return Ok(false);
+    }
+    let last = of(AUTOSAVES);
+    // shortcut: after 500 a new line is begun, and git drops the old one in time; thin the old ones out instead if someone misses them
+    let on = last.as_deref().filter(|_| count(path, AUTOSAVES).is_ok_and(|n| n < 500));
+    let made = keep_tree(path, &tree, "Autosave", &on.into_iter().collect::<Vec<_>>())?;
+    run_git(git(path).args(["update-ref", AUTOSAVES, &made, last.as_deref().unwrap_or("")])).map(|_| true)
 }
 
 /// The first step of a sync, and again at the start of the next: finishes a merge whose marks are gone, or commits

@@ -5,23 +5,33 @@ import { confirm, save as saveAs } from "@tauri-apps/plugin-dialog";
 import { autoResolve, findConflicts } from "./conflicts";
 import { autosaveDue, autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
 import { commitMessage, type FileDiff, type Heading } from "./compare";
-import type { GitState, Project } from "./types";
+import type { Discard, GitState, Incoming, Project } from "./types";
 import { $, el, errorSeen, fail, FORBIDDEN, setErrorSeen, status } from "./util";
 import { HALF_HOUR, checkAll, checkedAt, popup } from "./home";
 import { buildTree, compile, engineSel, file, fromDisk, isOpen, jump, lockSlot, mainKey, mainSel, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setMyName, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
-import { showCompare, toCommit } from "./compareView";
+import { enterCompare, showCompare, toCommit } from "./compareView";
 import { agentBusy, unreviewedKey } from "./edits";
-import { confirmOverwrite, createOnGithub, explainNoGit, noGitHidden, type Overwrite } from "./move";
+import { confirmDiscard, confirmOverwrite, createOnGithub, explainNoGit, noGitHidden, type Overwrite } from "./move";
 
 // ---- git: one Sync commits what changed, merges the co-authors' commits and pushes ----
 const gitChip = $<HTMLButtonElement>("gitstate");
 const syncBtn = $<HTMLButtonElement>("gsync");
 const SYNC_TITLE = syncBtn.title;
+const fetchBtn = $<HTMLButtonElement>("gfetch");
+const seeNew = $<HTMLButtonElement>("seenew");
 export let git: GitState | null = null; // as last read; null until then, and where the folder is no repository
 export const setGit = (v: typeof git) => (git = v);
 export let syncing = false;
 let fetching: Promise<unknown> = Promise.resolve(); // the fetch in the background; a sync waits for it, two would fight over the same refs
+let fetchingIn = ""; // the project it is for
 let fetchedAt = 0;
+/** Asks the server of `p` what is new, after the fetch that is under way there. The files stay as they are. */
+function fetchFrom(p: Project) {
+  const run = (fetchingIn === p.path ? fetching : Promise.resolve()).then(() => invoke("git_run", { path: p.path, action: "fetch" }));
+  fetchingIn = p.path;
+  fetching = run.catch(() => {});
+  return run;
+}
 const FETCH_EVERY = 5 * 60_000; // back in the window after this long, the server is asked again: there is no Fetch button
 
 /** The chip beside Sync: the branch, then what a sync would do. Nothing to do is not spelled out in zeros. */
@@ -37,6 +47,9 @@ function paintGit(s: GitState) {
   gitChip.replaceChildren(s.branch, ...(bits.length ? bits : ["up to date"]).flatMap((b) => [" · ", b]));
   gitChip.disabled = syncing || (!s.merging && !s.changed); // the commit message, or during a merge the way to undo it
   syncBtn.disabled = syncing;
+  fetchBtn.hidden = s.local;
+  seeNew.hidden = !s.behind || s.merging;
+  seeNew.textContent = `See ${s.behind} new`;
   syncBtn.textContent = s.local ? "Publish…" : "Sync";
   syncBtn.title = s.local ? "This project is on this computer only. Give it a repository on GitHub, GitLab or another server, to have a copy there and to write with others." : SYNC_TITLE;
   gitChip.title = s.merging
@@ -55,7 +68,7 @@ export async function refreshGit(fetchFirst = false) {
     if (fetchFirst && !syncing) {
       fetchedAt = Date.now();
       if (!git) gitChip.textContent = "checking…";
-      await (fetching = invoke("git_run", { path: p.path, action: "fetch" }).catch(() => {})); // offline is fine
+      await fetchFrom(p).catch(() => {}); // offline is fine
     }
     if (!isOpen(p)) return; // left during the fetch: its number would drop the open project's answer
     run = ++gitRun;
@@ -69,6 +82,46 @@ export async function refreshGit(fetchFirst = false) {
     gitChip.disabled = syncBtn.disabled = true;
   }
 }
+
+/** Fetch: gets the co-authors' commits and says what came. An error is shown here, where the fetches in the background are silent. */
+async function fetchNow() {
+  const p = project;
+  if (!p || fetchBtn.disabled) return;
+  if (syncing) return status("Wait until this is done: it asks the server too", true);
+  fetchBtn.disabled = true;
+  status("Asking the server…");
+  try {
+    await fetchFrom(p);
+    fetchedAt = Date.now();
+    const news = await invoke<Incoming | null>("incoming", { path: p.path });
+    if (!isOpen(p)) return;
+    await refreshGit();
+    if (!isOpen(p)) return;
+    const n = news?.commits.length ?? 0;
+    const who = [...new Set(news?.commits.map((c) => c.author))].join(", ");
+    status(!news ? "This branch is not on the server" : n ? `${n} new commit${n === 1 ? "" : "s"} on the server, by ${who}. Sync merges ${n === 1 ? "it" : "them"} into your text` : "Nothing new on the server");
+  } catch (e) {
+    const err = String(e);
+    if (!isOpen(p)) return;
+    if (err.startsWith("AUTH_REQUIRED:")) askGitToken(err, "Not fetched", fetchNow);
+    else {
+      status(`Not fetched: ${why(err)}`, true);
+      offerNoGit(err);
+    }
+  } finally {
+    fetchBtn.disabled = false;
+  }
+}
+fetchBtn.onclick = fetchNow;
+/** Git's complaint without its own words before the reason. */
+const why = (err: string) => err.trim().split("\n").find((l) => /^(fatal|error): /.test(l))?.replace(/^\w+: (unable to access '[^']*': )?/, "") ?? err;
+
+/** Compare, with what the co-authors did since the last common version: the user's own work is on neither side. */
+async function seeTheirs(p: Project) {
+  const news = await invoke<Incoming | null>("incoming", { path: p.path });
+  if (news && isOpen(p)) await enterCompare(news.base, news.to);
+}
+seeNew.onclick = () => project && seeTheirs(project).catch(fail);
 
 /** A sync or an agent can delete the open file. Left in the editor, the next keystroke would save it back: show the main file instead (or nothing).
  * Says what it did, or nothing. */
@@ -114,6 +167,9 @@ async function autoMessage(p: Project, head: string) {
   }
 }
 
+/** While files are rewritten: what is typed then would be saved over them. */
+const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(setLocked(on) || !file)) });
+
 /** Sync: saves, commits what changed (with `message`, or one made from the changes), merges what the co-authors
  * pushed, pushes. The backend does it in three steps: the editor is held only for the middle one, which rewrites
  * files; the wait for the server, before and after it, leaves it free. */
@@ -127,7 +183,6 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
   syncing = true;
   syncBtn.disabled = gitChip.disabled = true;
   status("Syncing…");
-  const hold = (on: boolean) => view.dispatch({ effects: lockSlot.reconfigure(EditorState.readOnly.of(setLocked(on) || !file)) });
   const step = (action: string, done: string) => invoke<string>("git_run", { path: p.path, action, message, done });
   let said = ""; // what the sync did, shown again when the build after it has nothing to say
   let committed = true;
@@ -170,7 +225,7 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
     } else if (err.startsWith("CONFLICT:")) {
       if (isOpen(p)) {
         // the blocks whose words merge cleanly are settled here; only the rest is left to the user. Once, not again after the sync it starts
-        const words = settled ? null : await mergeWords(p, err.slice("CONFLICT:".length), hold).catch(() => null);
+        const words = settled ? null : await mergeWords(p, err.slice("CONFLICT:".length)).catch(() => null);
         if (words?.note && !words.report.trim()) resume = words.note;
         else await showConflict(words?.note ? words.report : err.slice("CONFLICT:".length), words?.note).catch(fail);
       }
@@ -193,9 +248,9 @@ async function sync(message?: string, settled = "") { // `settled`: the words of
  * changed different words of it collide. Each file with marks is read, every block whose words merge cleanly
  * (`autoResolve`) is settled, the others lose their base section and stay for Keep mine / theirs / both, and the file
  * is written back (the disk guard and the line ends as in `save`). A file that cannot be read as text, or changed
- * on disk meanwhile, stays as git left it. The editor is held (`hold`) while the files are rewritten.
+ * on disk meanwhile, stays as git left it. The editor is held while the files are rewritten.
  * Gives what the status line says of it (empty if no block merged) and the report of what is left to settle. */
-async function mergeWords(p: Project, report: string, hold: (on: boolean) => void) {
+async function mergeWords(p: Project, report: string) {
   const [marked, plain] = report.split("\n\n");
   const [merged, left] = [[] as string[], [] as string[]];
   let wrote = false;
@@ -488,7 +543,8 @@ async function autosaveTick() {
     autosaving = false;
   }
 }
-setInterval(() => void autosaveTick(), 5000);
+let autosaved: Promise<unknown> = Promise.resolve(); // the autosave under way
+setInterval(() => !autosaving && (autosaved = autosaveTick()), 5000);
 
 /** The form for a message of the user's own. `local`: ↵ commits, and does not sync. */
 export async function commitForm(local = false) {
@@ -535,6 +591,7 @@ cmsg.onkeydown = (e) => {
   if (e.key === "Escape") closeCommit(); // a block, not an expression: a handler that returns false swallows the key
 };
 const written = () => cmsg.value.trim() && `${cmsg.value.trim()}${autoBody}`;
+$("cdiscard").onclick = () => (closeCommit(), void discardChanges());
 $("conly").onclick = () => (closeCommit(), commitNow(written()));
 $("csync").onclick = () => (closeCommit(), void sync(written()));
 $("commitform").onsubmit = (e) => (e.preventDefault(), $(enterCommits ? "conly" : "csync").click());
@@ -669,5 +726,70 @@ export async function restoreVersion(value: string, name: string, file?: string)
     syncing = false;
     syncBtn.disabled = false;
     refreshGit();
+  }
+}
+
+/** Discard my changes: the files and the branch become what the server has, or the last commit where there is no server.
+ * The backend keeps what was here first (Compare lists it), and does nothing if anything is not as the user saw it. */
+export async function discardChanges() {
+  const p = project;
+  if (!p) return;
+  const busy = () =>
+    agentBusy(p.path) ? "The agent is still working: discard when it is done, or stop it"
+      : git?.merging || conflictFiles.size ? "Finish or undo the unfinished merge first"
+        : "";
+  if (syncing) return status("Wait until this is done, then discard", true);
+  if (busy()) return status(busy(), true);
+  syncing = true; // no sync, commit, autosave or auto-sync from here to the end, the question too
+  syncBtn.disabled = gitChip.disabled = true;
+  status("Asking the server…");
+  let see = false;
+  let said = "";
+  try {
+    await committing;
+    await autosaved;
+    await save();
+    let note = "";
+    if (!git?.local) await fetchFrom(p).catch((e) => {
+      const err = String(e);
+      note = `The server could not be asked (${err.startsWith("AUTH_REQUIRED:") ? "it wants a token" : why(err)}). This goes back to what was last fetched from it; there may be newer work.`;
+    });
+    for (;;) {
+      if (!isOpen(p)) return;
+      const d = await invoke<Discard>("discard_look", { path: p.path });
+      if (!isOpen(p)) return;
+      if (!d.files.length && !d.commits.length) return status("There is nothing of yours to discard");
+      status("Nothing is changed yet");
+      const choice = await confirmDiscard(d, note);
+      if (!isOpen(p)) return;
+      if (choice === "see") return void (see = true);
+      if (!choice) return status("Nothing was discarded");
+      if (busy()) return status(busy(), true);
+      hold(true);
+      try {
+        const left = await invoke<string[]>("discard_changes", { path: p.path, key: d.key });
+        if (restored?.path === p.path) restored = null;
+        localStorage.removeItem(unreviewedKey(p.path)); // the agent's edits went with the rest
+        if (!isOpen(p)) return;
+        showCompare(false);
+        const gone = await afterGit(p);
+        const n = d.server?.commits.length ?? 0;
+        said = `Discarded: the project is ${d.server ? `as on the server${n ? `, with ${n} new commit${n === 1 ? "" : "s"}` : ""}` : "as in your last commit"}. What you had is in Compare, as “Before discarding my changes”${gone ? `. ${gone}` : ""}${left.length ? `. Could not be removed, so delete them yourself or the next Sync sends them: ${left.join(", ")}` : ""}`;
+        return status(said, !!left.length);
+      } catch (e) {
+        if (String(e) !== "CHANGED") throw e;
+        note = "Something changed while you were reading. This is how it is now.";
+      } finally {
+        hold(false);
+      }
+    }
+  } catch (e) {
+    if (isOpen(p)) (await afterGit(p), fail(e)); // a failure half-way is on the disk
+  } finally {
+    syncing = false;
+    syncBtn.disabled = false;
+    refreshGit();
+    if (said && isOpen(p)) compile(false, said).catch(() => {});
+    if (see) seeTheirs(p).catch(fail);
   }
 }

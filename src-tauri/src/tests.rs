@@ -1,5 +1,6 @@
 //! Tests of the crate root and of `overleaf`, `sync`, `synctex` and `tex`.
 use super::*;
+use std::collections::HashSet;
 
 #[test]
 fn inputs_hash_sees_only_what_tex_reads() {
@@ -1460,6 +1461,189 @@ fn sync_commits_merges_and_pushes() {
     assert_eq!(sync(&them, "").unwrap(), "Got 2 commits from the server");
     fs::write(them.join("main.tex"), "one\ntwo\n").unwrap();
     assert_eq!(sync(&them, " ").unwrap(), "Committed “Update” · pushed");
+}
+
+/// A project with work of mine and news on the server: a commit that is not sent, a changed file, a new one, a deleted one.
+fn mine_and_theirs(name: &str) -> (Tmp, PathBuf, PathBuf) {
+    let (d, me, them) = server_and_clones(name);
+    fs::write(me.join("old.tex"), "old\n").unwrap();
+    sync(&me, "Old").unwrap();
+    g(&them, &["pull", "-q"]);
+    fs::write(them.join("main.tex"), "one\ntwo\nthree\ntheirs\n").unwrap();
+    fs::write(them.join("their.tex"), "their\n").unwrap();
+    sync(&them, "Their news").unwrap();
+    fs::write(me.join("main.tex"), "one, bad\ntwo\nthree\n").unwrap();
+    commit(&me, "Bad idea", &mut vec![]).unwrap();
+    fs::write(me.join("main.tex"), "one, worse\ntwo\nthree\n").unwrap();
+    fs::create_dir(me.join("ch")).unwrap();
+    fs::write(me.join("ch/new é.tex"), "new\n").unwrap();
+    fs::remove_file(me.join("old.tex")).unwrap();
+    g(&me, &["fetch", "-q"]);
+    (d, me, them)
+}
+
+/// Everything a discard must leave alone when it does not happen.
+fn whole(p: &Path) -> (String, String, Vec<(String, Vec<u8>)>) {
+    let mut files: Vec<String> = g(p, &["ls-files", "--cached", "--others"]).lines().map(String::from).collect();
+    files.sort();
+    let read = files.into_iter().filter_map(|f| Some((f.clone(), fs::read(p.join(f)).ok()?))).collect();
+    (g(p, &["rev-parse", "HEAD"]), g(p, &["status", "--porcelain"]), read)
+}
+
+#[test]
+fn a_discard_takes_the_servers_side_and_keeps_everything_that_was_here() {
+    let (d, me, _) = mine_and_theirs("discard");
+    let server = g(&d.0.join("server"), &["rev-parse", "main"]);
+    let last = g(&me, &["rev-parse", "HEAD"]);
+    fs::write(me.join("id_rsa"), "key\n").unwrap();
+    fs::write(me.join("main.aux"), "aux\n").unwrap();
+    let before = whole(&me);
+    let (see, _) = look(&me).unwrap();
+    assert_eq!(whole(&me), before, "looking changes nothing");
+    assert_eq!(see.files, [("ch/new é.tex".into(), "removed"), ("main.tex".into(), "back"), ("old.tex".into(), "returned")]);
+    let of = |c: &[Commit]| c.iter().map(|c| (c.author.clone(), c.summary.clone())).collect::<Vec<_>>();
+    assert_eq!(of(&see.commits), [("me".into(), "Bad idea".into())]);
+    assert_eq!(of(&see.server.as_ref().unwrap().commits), [("them".into(), "Their news".into())]);
+    assert_eq!(see.stay, ["id_rsa", "main.aux"]);
+
+    let (was, left) = discard(&me, &see.key).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(g(&me, &["rev-parse", "HEAD"]), server);
+    assert_eq!(g(&d.0.join("server"), &["rev-parse", "main"]), server);
+    assert_eq!(g(&me, &["status", "--porcelain"]), "?? id_rsa\n?? main.aux");
+    assert!(!me.join("ch").exists() && me.join("old.tex").exists() && me.join("their.tex").exists());
+    let st = git_state(me.clone()).unwrap();
+    assert_eq!((st.ahead, st.behind), (0, 0)); // the next sync has nothing of it to send
+    // Compare lists the files as they were, and the commit that is on no branch now, and nothing of the shared history
+    let kept = list_autosaves(me.clone());
+    assert_eq!(kept.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), ["Before discarding my changes", "Bad idea"]);
+    assert_eq!((kept[0].sha.clone(), kept[1].sha.clone()), (was.clone(), last));
+    run_git(git(&me).args(["-c", "gc.reflogExpire=now", "-c", "gc.reflogExpireUnreachable=now", "gc", "-q", "--prune=now"])).unwrap();
+    // and a restore brings it back, the new file too (it commits first, which private files stop, as ever)
+    fs::remove_file(me.join("id_rsa")).unwrap();
+    fs::remove_file(me.join("main.aux")).unwrap();
+    restore(&me, &was, None, "Before restoring").unwrap();
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one, worse\ntwo\nthree\n");
+    assert!(me.join("ch/new é.tex").exists() && !me.join("old.tex").exists());
+}
+
+#[test]
+fn a_discard_keeps_what_was_all_committed_and_no_autosave_would_have() {
+    let (_d, me, _) = mine_and_theirs("discard-committed");
+    commit(&me, "And worse", &mut vec![]).unwrap();
+    assert!(!autosave(&me).unwrap()); // the files are those of the last commit
+    let (see, _) = look(&me).unwrap();
+    assert_eq!(see.commits.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>().len(), 2);
+    let (was, left) = discard(&me, &see.key).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(g(&me, &["show", &format!("{was}:main.tex")]), "one, worse\ntwo\nthree");
+    let kept: HashSet<String> = list_autosaves(me.clone()).into_iter().map(|c| c.summary).collect();
+    assert_eq!(kept, ["Before discarding my changes", "Bad idea", "And worse"].map(String::from).into());
+}
+
+#[test]
+fn a_discard_is_only_of_what_was_shown() {
+    let (_d, me, them) = mine_and_theirs("discard-stale");
+    let stale = |key: &str| {
+        let before = whole(&me);
+        assert_eq!(discard(&me, key).unwrap_err(), "CHANGED");
+        assert_eq!(whole(&me), before);
+        assert!(list_autosaves(me.clone()).is_empty());
+    };
+    let key = || look(&me).unwrap().0.key;
+    let k = key();
+    fs::write(me.join("main.tex"), "typed since\n").unwrap();
+    stale(&k);
+    let k = key();
+    commit(&me, "Since", &mut vec![]).unwrap();
+    stale(&k);
+    let k = key();
+    fs::write(them.join("their.tex"), "more\n").unwrap();
+    sync(&them, "More news").unwrap();
+    g(&me, &["fetch", "-q"]);
+    stale(&k);
+    discard(&me, &key()).unwrap();
+}
+
+#[test]
+fn a_discard_never_writes_over_a_file_that_is_not_kept() {
+    // mine is ignored, private or built; theirs has a file in its place, a folder there, or a file where my folder is
+    for (n, (mine, theirs)) in [("data/run.log", "data/run.log"), ("Notes.LOG", "notes.log"), (".overtree/notes.json", ".overtree/notes.json"), ("x.aux", "x.aux/a.tex"), ("out/a.key", "out"), ("secret.txt", "secret.txt")].into_iter().enumerate() {
+        let (_d, me, them) = mine_and_theirs(&format!("discard-over{n}"));
+        fs::write(me.join(".git/info/exclude"), "secret.txt\n").unwrap();
+        for (p, f, text) in [(&me, mine, "mine, kept nowhere\n"), (&them, theirs, "theirs\n")] {
+            fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+            fs::write(p.join(f), text).unwrap();
+        }
+        g(&them, &["add", "-f", theirs]);
+        g(&them, &["commit", "-q", "-m", "In the way"]);
+        g(&them, &["push", "-q"]);
+        g(&me, &["fetch", "-q"]);
+        let before = whole(&me);
+        let said = look(&me).unwrap_err();
+        assert!(said.contains(mine), "{said}");
+        assert!(discard(&me, "any").is_err());
+        assert_eq!(whole(&me), before);
+        assert_eq!(fs::read_to_string(me.join(mine)).unwrap(), "mine, kept nowhere\n");
+    }
+}
+
+#[test]
+fn a_discard_that_cannot_keep_or_cannot_finish_loses_nothing() {
+    let (_d, me, _) = mine_and_theirs("discard-fails");
+    let before = whole(&me);
+    let key = look(&me).unwrap().0.key;
+    g(&me, &["update-ref", DISCARDED, "HEAD"]); // a ref where the folder of refs should be: nothing can be kept
+    assert!(discard(&me, &key).unwrap_err().starts_with("Nothing was discarded"));
+    assert_eq!(whole(&me), before);
+    g(&me, &["update-ref", "-d", DISCARDED]);
+    #[cfg(unix)]
+    {
+        let lock = |dir: &Path, mode| fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        // a file that has to change and cannot: git stops half-way, and all is put back
+        lock(&me, 0o555);
+        let said = discard(&me, &key);
+        lock(&me, 0o755);
+        assert!(said.as_ref().unwrap_err().contains("is in Compare"), "{said:?}");
+        assert_eq!(whole(&me), before);
+        // a new file that cannot be removed: git goes on, and the user is told
+        lock(&me.join("ch"), 0o555);
+        let said = discard(&me, &look(&me).unwrap().0.key);
+        lock(&me.join("ch"), 0o755);
+        assert_eq!(said.unwrap().1, ["ch/new é.tex"]);
+    }
+}
+
+#[test]
+fn without_a_server_a_discard_goes_back_to_the_last_commit_and_leaves_the_commits() {
+    let (_d, me, _) = mine_and_theirs("discard-local");
+    g(&me, &["remote", "remove", "origin"]);
+    let head = g(&me, &["rev-parse", "HEAD"]);
+    let (see, _) = look(&me).unwrap();
+    assert!(see.server.is_none() && see.commits.is_empty() && see.files.len() == 3);
+    discard(&me, &see.key).unwrap();
+    assert_eq!((g(&me, &["rev-parse", "HEAD"]), g(&me, &["status", "--porcelain"])), (head, String::new()));
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one, bad\ntwo\nthree\n");
+    assert_eq!(list_autosaves(me.clone()).len(), 1);
+    // nothing to go back to, and no branch
+    g(&me, &["checkout", "-q", "--detach"]);
+    assert!(look(&me).unwrap_err().contains("no branch"));
+    g(&me, &["checkout", "-q", "--orphan", "fresh"]);
+    assert!(look(&me).unwrap_err().contains("no commit yet"));
+}
+
+#[test]
+fn a_discard_waits_for_a_merge_to_end_and_news_are_their_work_alone() {
+    let (_d, me, _) = mine_and_theirs("discard-merge");
+    let news = incoming(me.clone()).unwrap().unwrap();
+    // from the last common version: my own line is on neither side
+    let diff = g(&me, &["diff", &news.base, &news.to]);
+    assert!(diff.contains("+theirs") && !diff.contains("bad") && news.commits.len() == 1, "{diff}");
+    fs::write(me.join("main.tex"), "one\ntwo\nthree\nmine\n").unwrap();
+    assert!(sync(&me, "Mine").unwrap_err().starts_with("CONFLICT:"));
+    let before = whole(&me);
+    assert!(look(&me).unwrap_err().contains("unfinished merge"));
+    assert_eq!(whole(&me), before);
 }
 
 #[test]

@@ -70,6 +70,7 @@
         <div class="group edit-only" id="gitgroup">
           <button id="gitstate" class="quiet gitstate"></button>
           <button id="gsync" class="spin" title="Commit what changed, merge your co-authors' commits from the server, then push: one step. A conflict stops it before anything is pushed.">Sync</button>
+          <button id="gfetch" class="quiet spin" hidden title="Get your co-authors' new commits from the server, to look at them. Only that: nothing is committed or merged, and your files and text stay as they are.">Fetch</button>
           <span id="autobadge" class="autobadge" hidden></span>
         </div>
         <form id="srvform" class="group fill edit-only" hidden>
@@ -80,7 +81,7 @@
         </form>
         <form id="gtokform" class="group fill edit-only" hidden>
           <input id="gtok" type="password" required />
-          <button class="primary">Save &amp; sync</button>
+          <button class="primary">Save &amp; retry</button>
           <button type="button" id="gtokhelp" class="quiet" title="Open the page where this server makes tokens">Get a token</button>
           <button type="button" id="gnogit" class="quiet" title="Overleaf gives git access only where the project's owner has a paid plan">No paid plan?</button>
           <button type="button" id="gtokcancel" class="quiet">Cancel</button>
@@ -101,6 +102,7 @@
           <input id="cmsg" placeholder="Commit message (empty: the one written for you)" aria-label="Commit message" spellcheck="true" autocomplete="off" />
           <button type="button" id="conly" title="Commit on this computer only: the next Sync sends it">Commit</button>
           <button type="button" id="csync" class="primary" title="Commit, get your co-authors' work, and send yours">Sync</button>
+          <button type="button" id="cdiscard" class="quiet" title="Go back to what the server has, without your changes. What you have now is kept in Compare.">Discard…</button>
           <button type="button" id="ccancel" class="quiet">Cancel</button>
         </form>
         <div class="group vers cmp-only">
@@ -222,6 +224,7 @@
 
       <div class="statusbar">
         <span id="status" role="status"></span>
+        <button id="seenew" class="edit-only" hidden title="Compare shows what your co-authors changed since your last common version. Your own changes are not in it."></button>
         <button id="zotero" class="quiet spin edit-only" aria-haspopup="menu" title="Bring the papers of a Zotero collection into this project's .bib. Your co-authors' entries stay as they are.">Zotero</button>
         <label class="edit-only" title="Syncs with Overleaf by itself when you pause typing and when co-authors push. Your unfinished text is published too, as on Overleaf."><input type="checkbox" id="autosync" /> Auto-sync</label>
         <label title="The root document that Compile and Compare build">Main file <select id="mainsel"></select></label>

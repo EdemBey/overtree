@@ -7,6 +7,7 @@ use std::{
 };
 
 mod backlog;
+mod discard;
 mod files;
 mod github;
 mod overleaf;
@@ -19,7 +20,7 @@ mod zotero;
 #[cfg(test)]
 mod tests;
 
-use {github::*, overleaf::*, sync::*, synctex::*, tex::*, zotero::*};
+use {discard::*, github::*, overleaf::*, sync::*, synctex::*, tex::*, zotero::*};
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Project {
@@ -1385,7 +1386,7 @@ fn ymd(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 struct Commit {
     sha: String,
     summary: String,
@@ -1414,16 +1415,17 @@ struct FileDiff {
     lines: Vec<(char, Option<u32>, Option<u32>, String)>,
 }
 
-/// The last autosaves, the newest first (`sync::autosave`); a project may have none.
+/// The last autosaves, the newest first (`sync::autosave`), then what was discarded; a project may have none.
 #[tauri::command(async)]
 fn list_autosaves(path: PathBuf) -> Vec<Commit> {
     let list = || {
         let repo = git2::Repository::open(&path).ok()?;
         let mut walk = repo.revwalk().ok()?;
         walk.push_ref(AUTOSAVES).ok()?;
-        Some(walk.take(200).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect())
+        Some(walk.take(200).filter_map(|id| repo.find_commit(id.ok()?).ok()).map(|c| commit_info(&c)).collect::<Vec<_>>())
     };
-    list().unwrap_or_default()
+    let before = git2::Repository::open(&path).and_then(|r| discarded(&r)).unwrap_or_default();
+    list().unwrap_or_default().into_iter().chain(before).collect()
 }
 
 /// Line diff of the .tex and .bib files between commit `a` (old) and `b` (new). `b` may be
@@ -1631,6 +1633,7 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     let message = ours("commitform", "Commit with a &Message…", None)?;
     let sync = ours("sync", "S&ync with the Server", Some("CmdOrCtrl+Shift+S"))?;
     let server = ours("publish", "Publish to a Ser&ver…", None)?;
+    let drop = ours("discard", "&Discard My Changes…", None)?;
     let when = item("gitsettings", "Co&mmit and Sync by Itself…", None)?;
     let line = PredefinedMenuItem::separator(h)?;
     let settings = item("settings", "&Settings…", Some("CmdOrCtrl+,"))?;
@@ -1642,20 +1645,20 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
             own.insert_items(&[&about, &update, &PredefinedMenuItem::separator(h)?, &settings], 0)?;
         }
         if let Some(tauri::menu::MenuItemKind::Submenu(file)) = menu.items()?.into_iter().nth(1) {
-            file.insert_items(&[&commit, &message, &sync, &server, &when, &line], 0)?;
+            file.insert_items(&[&commit, &message, &sync, &server, &drop, &when, &line], 0)?;
         }
         menu.insert(&tools, 4)?; // after overtree, File, Edit, View: before Window
         h.set_menu(menu)?;
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let file = Submenu::with_items(h, "&File", true, &[&commit, &message, &sync, &server, &when, &line, &settings, &item("close", "&Close", None)?])?;
+        let file = Submenu::with_items(h, "&File", true, &[&commit, &message, &sync, &server, &drop, &when, &line, &settings, &item("close", "&Close", None)?])?;
         let help = Submenu::with_items(h, "&Help", true, &[&update, &about])?;
         if let Some(w) = h.get_webview_window("main") {
             w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
         }
     }
-    h.manage(Tools { of_project: vec![notes, commit, message, sync, server], menu: tools });
+    h.manage(Tools { of_project: vec![notes, commit, message, sync, server, drop], menu: tools });
     Ok(())
 }
 
@@ -1718,6 +1721,9 @@ pub fn run() {
             add_from_zip,
             overleaf_git,
             github_login,
+            incoming,
+            discard_look,
+            discard_changes,
             github_create,
             open_new_repo,
             set_token,
