@@ -75,9 +75,9 @@ function inputs(main: string, files: Map<string, string>) {
   const dir = main.slice(0, main.lastIndexOf("/") + 1);
   const out = new Map<string, [string, number] | null>([[main, null]]);
   for (const f of out.keys()) { // grows while it is walked
-    const text = (files.get(f) ?? "").replace(/(^|[^\\])%.*$/gm, "$1");
-    for (const m of text.matchAll(/\\(?:input|include|subfile)[ \t]{0,20}\{([^{}]{1,500})\}/g)) {
-      const name = dir + m[1].trim().replace(/^\.\//, "");
+    const text = uncommented(files.get(f) ?? "");
+    for (const m of text.matchAll(/\\(?:input|include|subfile|(?:sub)?import[ \t]{0,20}\{([^{}]{0,500})\})[ \t]{0,20}\{([^{}]{1,500})\}/g)) {
+      const name = dir + ((m[1] ?? "") + m[2]).trim().replace(/^\.\//, "");
       for (const n of [name, `${name}.tex`]) if (files.has(n) && !out.has(n)) out.set(n, [f, text.slice(0, m.index).split("\n").length]);
     }
   }
@@ -93,6 +93,97 @@ export function inputOf(part: string, main: string, files: Map<string, string>):
   const preamble = (files.get(main) ?? "").split(/^[ \t]*\\begin\{document\}/m)[0];
   if (inputs(main, new Map(files).set(main, preamble)).has(part)) return [main, 1];
   return inputs(main, files).get(part) ?? null;
+}
+
+const uncommented = (text: string) => text.replace(/(^|[^\\])%.*$/gm, "$1");
+
+/** The commands (`\scene`) and TikZ pictures (`car top`) a file defines, with their lines. */
+function defined(text: string) {
+  text = uncommented(text);
+  return [...text.matchAll(/\\(?:new|renew|provide)command\*?[ \t]*\{?[ \t]*(\\[a-zA-Z]+)|pics\/([^/{},\n]+)\/\.style|([^/{},\n]{1,80})\/\.pic\b/g)].map((m) => ({ name: (m[1] ?? m[2] ?? m[3]).trim(), line: text.slice(0, m.index).split("\n").length }));
+}
+
+/** What the file defines at `line` or last before it, else first. */
+export function definedAt(text: string, line: number): string | null {
+  const defs = defined(text);
+  return (defs.filter((d) => d.line <= line).pop() ?? defs[0])?.name ?? null;
+}
+
+/** The lines that use what `defined` names: `[file, line, the name]`. A command where it is defined is no use of it. */
+export function usesOf(names: string[], files: Map<string, string>): [string, number, string][] {
+  const uses = names.map((name) => {
+    const esc = name.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+    return { name, is: new RegExp(name.startsWith("\\") ? `(?<!command\\*?[ \\t]*\\{?[ \\t]*)${esc}(?![a-zA-Z])` : `(?<![a-zA-Z])pic(?![a-zA-Z])[^;]*\\{[ \\t]*${esc}[ \\t]*[}=]`) };
+  });
+  return [...files].flatMap(([f, text]) => {
+    const here = uses.filter((u) => text.includes(u.name));
+    if (!here.length) return [];
+    return uncommented(text).split("\n").flatMap((l, i) => here.filter((u) => l.includes(u.name) && u.is.test(l)).map((u): [string, number, string] => [f, i + 1, u.name]));
+  });
+}
+
+/** Every place that loads the file `rel`: `[file, line, the words that do]`. Its name counts in any command, the project's
+ * own too, when it has a folder or an ending (`img/a.png`, `img/a`); a bare `a` only in a command that loads files.
+ * `names`: every file of the project. */
+export function loadsOf(rel: string, main: string, files: Map<string, string>, names: string[]): [string, number, string][] {
+  const esc = (t: string) => t.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+  const stem = (f: string) => f.replace(/\.[^./]+$/, "");
+  const dir = main.slice(0, main.lastIndexOf("/") + 1);
+  const isTex = rel.endsWith(".tex");
+  // from the root, the main file's folder, or one that \graphicspath or \subfile looks in
+  const paths = [rel, ...[...rel.matchAll(/\//g)].map((m) => rel.slice(m.index + 1))].flatMap((p) => [p, stem(p)]);
+  const named = new RegExp(`(?<![^{,=\\s"[])(?:\\.{1,2}/)*(${paths.map(esc).join("|")})(?![^},\\]\\s"])`, "g");
+  const uses: [string, number, string][] = [];
+  for (const [f, text] of files) {
+    uncommented(text).split("\n").forEach((l, i, lines) => {
+      const hit = [...l.matchAll(named)].find((m) => {
+        // the command may have begun a few lines above
+        const before = `${lines.slice(Math.max(0, i - 3), i).join(" ")} ${l.slice(0, m.index)}`.slice(-2000);
+        const cmd = /\\([a-zA-Z]+)\*?\s*(?:(?:\[[^\]]*\]|\{[^{}]*\})\s*)*\{[^{}]*$/.exec(before)?.[1] ?? "";
+        if (cmd === "includeonly") return false; // it picks among the chapters, and loads none
+        const whole = m[1] !== stem(m[1]); // with its ending
+        if (!whole && (isTex ? /graphics|pdf|svg/i.test(cmd) : /^(input|include|subfile)$/.test(cmd))) return false; // that command loads another kind
+        if (!whole && !m[1].includes("/") && !/input|include|subfile|graphics|package|class|bibliography|import|standalone/i.test(cmd)) return false; // a word
+        return m[1] === rel || stem(rel) === m[1] || !names.some((n) => n !== rel && (n === dir + m[1] || (!whole && stem(n) === dir + m[1]))); // not a file that is really there
+      });
+      if (hit) uses.push([f, i + 1, hit[0]]);
+    });
+  }
+  return uses;
+}
+
+/** The project's file that the command at column `at` of `line` names: `\input{ch/one}`, `\includegraphics[…]{img/a}`.
+ * Anywhere in the command counts; among several names (`\bibliography{a,b}`) the one at `at`, else the first. */
+export function fileAt(line: string, at: number, main: string, names: string[]): string | null {
+  const dir = main.slice(0, main.lastIndexOf("/") + 1);
+  const stem = (f: string) => f.replace(/\.[^./]+$/, "");
+  const files = names.filter((n) => !n.endsWith("/"));
+  for (const m of line.matchAll(/\\([a-zA-Z]+)\*?(?:[ \t]*\[[^\]]*\])*(?:[ \t]*\{[^{}]*\})+/g)) {
+    if (at < m.index || at > m.index + m[0].length) continue;
+    const graphics = /graphics|pdf|svg/i.test(m[1]);
+    const found: [boolean, string][] = [];
+    for (const g of m[0].matchAll(/[^{},]+(?=[^{}]*\})/g)) {
+      const p = g[0].trim().replace(/^(\.{1,2}\/)+/, "");
+      const from = m.index + g.index;
+      if (!p) continue;
+      // as TeX looks for it, then in a folder that \graphicspath or \subfile looks in
+      const hits = [(n: string) => n === dir + p || stem(n) === dir + p, (n: string) => n.endsWith(`/${p}`) || stem(n).endsWith(`/${p}`)].map((is) => files.filter(is)).find((h) => h.length);
+      if (hits) found.push([at >= from && at <= from + g[0].length, hits.find((n) => graphics !== /\.(tex|sty|cls|bib)$/.test(n)) ?? hits[0]]);
+    }
+    return (found.find(([here]) => here) ?? found[0])?.[1] ?? null;
+  }
+  return null;
+}
+
+/** Every place that uses the file `rel`: those that load it and, for a file of drawings, those that draw them. */
+export function usesOfFile(rel: string, main: string, files: Map<string, string>, names: string[]): [string, number, string][] {
+  const uses = loadsOf(rel, main, files, names);
+  const own = files.get(rel) ?? "";
+  // of its commands those that draw: a preamble has a hundred others
+  const lines = own.split("\n");
+  const drawn = defined(own).filter((d, i, all) => !d.name.startsWith("\\") || /\{tikzpicture\}|\\includegraphics/.test(lines.slice(d.line - 1, Math.max(d.line, (all[i + 1]?.line ?? Infinity) - 1)).join("\n")));
+  uses.push(...usesOf([...new Set(drawn.map((d) => d.name))], files));
+  return [...new Map(uses.map((u): [string, typeof u] => [`${u[0]}:${u[1]}`, u]).reverse()).values()].reverse(); // a line once, by its first
 }
 
 /** Where in the project's files `word` stands between the words printed around it (`ctx`): the file and line whose

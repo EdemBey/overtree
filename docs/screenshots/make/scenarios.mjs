@@ -347,7 +347,7 @@ export const SHOTS = [
     open: { plugins: ["word-count"] },
     async run({ page, file }) {
       await openPaper(page, { file: "sections/method.tex" });
-      await page.click('#pluginbtns [data-id="word-count"]');
+      await page.evaluate(() => import("/src/pluginHost.ts").then((m) => m.openPlugin("word-count"))); // as from the menu bar's Tools
       await page.waitForTimeout(1500);
       await page.screenshot({ path: file("word-count") });
     },
@@ -437,6 +437,7 @@ export const SHOTS = [
     async run({ page, file }) {
       await openPaper(page, { file: "sections/results.tex" });
       await page.click("#partbtn");
+      await page.click("#compile");
       await page.waitForFunction(() => /alone/.test(document.querySelector("#status").textContent), null, { timeout: 60000 });
       await page.waitForTimeout(900);
       await page.screenshot({ path: file("one-file") });

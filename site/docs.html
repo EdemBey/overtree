@@ -210,7 +210,7 @@
     <tr><th>Menu</th><th>Items</th></tr>
     <tr><td>Mac: <b>OverTree</b></td><td><b>About OverTree</b>, <b>Check for Updates…</b>, <b>Settings…</b> (<kbd>⌘,</kbd>)</td></tr>
     <tr><td>Windows, Linux: <b>File</b></td><td><b>Settings…</b> (<kbd>Ctrl+,</kbd>), <b>Close</b></td></tr>
-    <tr><td><b>Tools</b></td><td><b>Project notes</b> (<kbd>⇧⌘B</kbd>), grey until a project is open. <b>Plugins…</b> (<kbd>⇧⌘X</kbd>)</td></tr>
+    <tr><td><b>Tools</b></td><td><b>Project notes</b> (<kbd>⇧⌘B</kbd>) and your plugins, such as <b>Word count</b>, grey until a project is open. <b>Plugins…</b> (<kbd>⇧⌘X</kbd>)</td></tr>
     <tr><td>Windows, Linux: <b>Help</b></td><td><b>Check for Updates…</b>, <b>About OverTree</b></td></tr>
   </table>
   <p>The <b>⋯</b> button on the project list opens a small menu with <b>Settings…</b>, <b>Plugins…</b> and <b>Check for updates</b>. See <a href="#settings">Settings</a>.</p>
@@ -399,10 +399,10 @@
 <p>Right-click a file, a folder or the empty space of the list to change the files:</p>
 <ul>
   <li><b>New file…</b> (<kbd>⌘N</kbd>) and <b>New folder…</b> (<kbd>⇧⌘N</kbd>). A box appears in the list. Type the name and press <kbd>↵</kbd>. <kbd>Esc</kbd> cancels. The new one goes into the folder you clicked, or next to the file you clicked.</li>
-  <li><b>Rename…</b> (<kbd>F2</kbd>). The open file, the main file and your notes follow the new name. The text of your paper does not change: lines such as <code>\input{old-name}</code> still say the old name, so correct them yourself. <a href="#search-project">Search</a> finds them.</li>
-  <li><b>Delete…</b> (<kbd>⇧⌘⌫</kbd>, on Windows and Linux Ctrl+Shift+Backspace). OverTree asks first, then moves the file or the folder to the Trash (the Recycle Bin on Windows). You can get it back from there. Where the system has no Trash, for example on some network drives, nothing is deleted and OverTree says so.</li>
+  <li><b>Rename…</b> (<kbd>↵</kbd> in the list, on Windows and Linux <kbd>F2</kbd>). The open file, the main file and your notes follow the new name. The text of your paper does not change: lines such as <code>\input{old-name}</code> still say the old name, so correct them yourself. <a href="#search-project">Search</a> finds them.</li>
+  <li><b>Delete…</b> (<kbd>⌘⌫</kbd> in the list, on Windows and Linux <kbd>Delete</kbd>). OverTree asks first, then moves the file or the folder to the Trash (the Recycle Bin on Windows). You can get it back from there. Where the system has no Trash, for example on some network drives, nothing is deleted and OverTree says so.</li>
 </ul>
-<p>The keys work on the file or folder that has the focus in the list, and otherwise on the open file. In the list, <kbd>Delete</kbd> or <kbd>⌘⌫</kbd> also deletes. An existing file is never replaced. A name cannot start with a dot, and cannot have a character that Windows refuses (<code>\ : * ? " &lt; &gt; |</code>), because your co-authors may use Windows. Names that the list hides (<code>.log</code>, <code>.out</code> and so on) are refused too. A project always keeps at least one <code>.tex</code> file.</p>
+<p>Click a file or a folder in the list first: the keys work on it. A double click on a file puts the cursor in its text. On a Mac, <kbd>Space</kbd> opens the file that has the focus, because <kbd>↵</kbd> renames it, as in Finder. From the text, <kbd>F2</kbd> renames and <kbd>⇧⌘⌫</kbd> deletes the open file. An existing file is never replaced. A name cannot start with a dot, and cannot have a character that Windows refuses (<code>\ : * ? " &lt; &gt; |</code>), because your co-authors may use Windows. Names that the list hides (<code>.log</code>, <code>.out</code> and so on) are refused too. A project always keeps at least one <code>.tex</code> file.</p>
 <p>While a sync, an <a href="#assistant">agent</a> or an unfinished merge is at work, you cannot change files here. During a build or a Zotero update you can make new files, but not rename or delete. OverTree says what it waits for.</p>
 <p>Git keeps no empty folders. A new folder reaches your co-authors when there is a file in it.</p>
 <p>When you change files in another program, the list updates after a <a href="#sync">sync</a>, when an agent finishes, or when you open the project again.</p>
@@ -483,16 +483,19 @@
 <p>In a long paper you can build one file alone. There are two ways:</p>
 <figure class="shot"><a class="shot-light" href="shots/light/one-file.png"><img loading="lazy" src="shots/light/one-file.png" alt="One section of the paper, built and shown alone" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/one-file.png"><img loading="lazy" src="shots/dark/one-file.png" alt="One section of the paper, built and shown alone" width="2880" height="1800"></a><figcaption aria-hidden="true">One section of the paper, built and shown alone</figcaption></figure>
 <ul>
-  <li>Open a <code>.tex</code> file that is not the main file, and press <b>This file only</b> in the switch beside <b>Compile</b>.</li>
-  <li>Right-click a <code>.tex</code> file in the file list and choose <b>Show only this file in the PDF</b>.</li>
+  <li>Turn the switch beside <b>Compile</b> to <b>This file only</b>, open a <code>.tex</code> file and press <b>Compile</b>.</li>
+  <li>Right-click a <code>.tex</code> file in the file list and choose <b>Show only this file in the PDF</b>. This opens the file, turns the switch and builds.</li>
 </ul>
-<p>The switch then names the file, for example <b>Only intro.tex</b>, and <b>Compile</b> builds that file, also when you open another one. To change to the open file, press this side of the switch again. OverTree builds the preamble of the main file and then your file, so it is much faster.</p>
+<p>The switch only chooses what <b>Compile</b> builds; it builds nothing itself. While it stands on <b>This file only</b>, <b>Compile</b> builds the file that is open at that moment: open another one and press <b>Compile</b> to see it. The title over the PDF names the file that is shown. OverTree builds the preamble of the main file and then your file, so it is much faster.</p>
 <ul>
   <li>Numbers of references come from your last whole build. Chapters and pages count from 1.</li>
-  <li>Press <b>Whole document</b> in the switch to go back, or right-click the main file. A <b>Full</b> build also goes back.</li>
+  <li>To go back, turn the switch to <b>Whole document</b> and press <b>Compile</b>, or right-click the main file. <b>Full</b> always builds the whole document and leaves the switch as it is.</li>
+  <li>With the main file open, <b>Compile</b> builds the whole document. With a <code>.bib</code> file or a picture open, it builds again what the PDF shows.</li>
+  <li>A build that starts by itself, after a sync for example, builds again what you last asked for.</li>
   <li>It works with pdfLaTeX, XeLaTeX and LuaLaTeX. With LaTeX you get "A single file can be shown with pdfLaTeX, XeLaTeX or LuaLaTeX, not with LaTeX".</li>
   <li>A file that has its own <code>\documentclass</code> is built as a document, in any engine.</li>
-  <li>A file that only defines commands, such as a drawing in a macro, prints nothing by itself. OverTree then shows the file that inputs it, at that place, or the whole document if the preamble does, and says so.</li>
+  <li>A file that only defines drawings is shown as a sheet of them, each with its name. The drawings are TikZ pictures (<code>pics/car/.style={code=…}</code> or <code>car/.pic={…}</code>), and commands such as <code>\newcommand{\scene}[1]{\begin{tikzpicture}…}</code>, drawn once for each way your text calls them.</li>
+  <li>A file that only defines other commands prints nothing by itself. OverTree then shows the file that inputs it, at that place, or the whole document if the preamble does, and says so.</li>
   <li>A file name with one of <code>% # $ &amp; ^ ~ \ { } "</code> is refused.</li>
 </ul>
 
@@ -547,7 +550,7 @@
   <tr><td><kbd>⌘S</kbd></td><td>Save now.</td></tr>
 </table>
 <p>The full list of keys is in <a href="#keys">Keyboard shortcuts</a>.</p>
-<p>Right-click in the text to get a menu with <b>Comment for co-authors</b>, <b>Comment out</b>, <b>Show in PDF</b>, <b>Cut</b>, <b>Copy</b> and <b>Paste</b>. On Linux, and in Vim mode on Windows, you get the system menu. Hold <kbd>⇧</kbd> while you right-click to get the system menu anywhere, for example to see spelling suggestions.</p>
+<p>Right-click in the text to get a menu with <b>Comment for co-authors</b>, <b>Comment out</b>, <b>Show in PDF</b>, <b>Cut</b>, <b>Copy</b> and <b>Paste</b>. On a command that names a file of the project, such as <code>\input{…}</code> or <code>\includegraphics{…}</code>, there is also <b>Show … in Files</b>: it goes to that file in the list on the left. <kbd>Space</kbd> then opens it. On Linux, and in Vim mode on Windows, you get the system menu. Hold <kbd>⇧</kbd> while you right-click to get the system menu anywhere, for example to see spelling suggestions.</p>
 
 <h3 id="editor-comment">Comments for co-authors</h3>
 <p>Press <kbd>⇧⌘C</kbd> (or use the right-click menu). OverTree adds a line above the cursor line:</p>
@@ -568,7 +571,7 @@
 <h3 id="jump-forward">From the source to the PDF</h3>
 <ul>
   <li><b>By selecting.</b> Select some text in the editor. About a quarter of a second later, the same words are marked in the PDF.</li>
-  <li><b>With a key.</b> Put the cursor in a line and press <kbd>⌥⌘J</kbd>, or use the <b>Show in PDF</b> button or the right-click menu. The PDF scrolls to the place and flashes it for one and a half seconds.</li>
+  <li><b>With a key.</b> Put the cursor in a line and press <kbd>⌥⌘J</kbd>, or use the <b>Show in PDF</b> button or the right-click menu. The PDF scrolls to the place and flashes it for one and a half seconds. In a file that only defines drawings or commands, it goes to the place that uses the one under the cursor, or lists the places if there are more.</li>
 </ul>
 <p>Two messages can appear. "Compile first: there is no PDF to find the line in" means you have not built yet. "Line N of &lt;file&gt; prints nothing in the PDF" means the line has no text that shows, for example a comment.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/selection.png"><img loading="lazy" src="shots/light/selection.png" alt="A sentence selected in the text, and marked in the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/selection.png"><img loading="lazy" src="shots/dark/selection.png" alt="A sentence selected in the text, and marked in the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">A sentence selected in the text, and marked in the PDF</figcaption></figure>
@@ -630,6 +633,15 @@
   <li>The count says "No matches" or "N lines in M files".</li>
 </ul>
 <p>It shows at most 500 lines ("First 500 matches; more are not shown"). It skips files over 4 MB, files that are not text in UTF-8, and the folders the file list hides.</p>
+
+<h3 id="search-uses">Where a file is used</h3>
+<p>Right-click a file in the list and choose <b>Show where it is used</b>. For an open picture, PDF or table there is also the button <b>Where used</b> over it. The lines that use the file appear in the place of the search results; click one to open it. The list closes when you open another file yourself. If there are none, it says "No use of … found".</p>
+<ul>
+  <li>Commands of your own count too, when they are given the name with its folder or its ending. Lines that are commented out do not count.</li>
+  <li>For a file that defines drawings, the lines that draw them are listed as well.</li>
+  <li>Lines marked "(not in the document)" are in files that the main file does not load, such as an old chapter.</li>
+  <li>With a picture open, <b>Show in PDF</b> goes to the place where it is printed. If a picture or a drawing is used in more than one place, it lists them: click one to see it in the PDF.</li>
+</ul>
 
 <h3 id="search-pdf">Search in the PDF</h3>
 <p>Click in the PDF and press <kbd>⌘F</kbd>. A bar "Find in PDF" opens. Pointing at the PDF is enough when the cursor is not in the editor.</p>
@@ -1216,7 +1228,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 </ul>
 
 <h2 id="plugins">Plugins</h2>
-<p>A plugin adds a button and a pane to the project window. Plugins are small programs written by people. OverTree includes none by default. You can install the ones from the official list, or load your own. The two official ones are <b>AI assistant</b> (see <a href="#assistant">AI assistant</a>) and <b>Word count</b>.</p>
+<p>A plugin adds a pane to the project window. Open it from the <b>Tools</b> menu, and choose it there again to close it. The AI assistant has a button in the bar instead. Plugins are small programs written by people. OverTree includes none by default. You can install the ones from the official list, or load your own. The two official ones are <b>AI assistant</b> (see <a href="#assistant">AI assistant</a>) and <b>Word count</b>.</p>
 <p>To write one yourself, see <a href="plugins.html">Writing a plugin</a>.</p>
 
 <h3 id="plugins-manage">Install and manage</h3>
@@ -1260,12 +1272,12 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 <p>The keys <kbd>⇧⌘B</kbd>, <kbd>⇧⌘X</kbd> and <kbd>⌘,</kbd> work also while a plugin has the focus.</p>
 
 <h3 id="plugins-wordcount">Word count</h3>
-<p>The <b>Word count</b> plugin counts the words in your paper, one count for each section. It only reads files and asks for no other right.</p>
+<p>The <b>Word count</b> plugin counts the words in your paper, one count for each section. Choose <b>Tools</b>, then <b>Word count</b>. It only reads files and asks for no other right.</p>
 <ul>
   <li>It starts at the main file and follows <code>\input</code> and <code>\include</code>.</li>
   <li>It counts the words of the text. It does not count comments, the names of commands, headings or the preamble. Words in braces are counted, also the keys in <code>\cite{…}</code> and <code>\ref{…}</code>. Words in math are counted.</li>
-  <li>A row is made for each <code>\chapter</code>, <code>\section</code> and <code>\subsection</code>, and a row "Total". A row "Before the first heading" appears only if there are words there.</li>
-  <li>Click a row to open the file at that line. <b>Count again</b> counts again. It also counts again by itself when the project or the main file changes.</li>
+  <li>The list follows the headings: parts, chapters, sections, subsections and subsubsections, each set in under the one that holds it. The number of a heading includes all that is under it. The arrow folds it. The last row is "Total". A row "Before the first heading" appears only if there are words there.</li>
+  <li>Click a title to open the file at that line. <b>Count again</b> counts again. It also counts again by itself when the project or the main file changes.</li>
 </ul>
 <p class="note">This is a rough count made by reading the source. A journal's own counter can give another number.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/word-count.png"><img loading="lazy" src="shots/light/word-count.png" alt="The words of each section, beside the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/word-count.png"><img loading="lazy" src="shots/dark/word-count.png" alt="The words of each section, beside the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">The words of each section, beside the PDF</figcaption></figure>
@@ -1315,8 +1327,8 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <tr><td><kbd>⌘F</kbd></td><td>With the cursor in the editor: search in the open file. After a click in the PDF: search in the PDF</td></tr>
   <tr><td><kbd>⇧⌘F</kbd></td><td>Search in all files</td></tr>
   <tr><td><kbd>⌘N</kbd> <kbd>⇧⌘N</kbd></td><td>New file, new folder. In Vim mode on Windows and Linux, Ctrl+N in the text is Vim's own key</td></tr>
-  <tr><td><kbd>F2</kbd></td><td>Rename the file, or the folder that has the focus in the <a href="#files-tree">list</a></td></tr>
-  <tr><td><kbd>⇧⌘⌫</kbd></td><td>Delete it: move it to the Trash (asks first). In the list also <kbd>Delete</kbd></td></tr>
+  <tr><td><kbd>↵</kbd></td><td>In the <a href="#files-tree">list</a> of files, on a Mac: rename the file or the folder. On Windows and Linux: <kbd>F2</kbd></td></tr>
+  <tr><td><kbd>⌘⌫</kbd></td><td>In the list of files: move it to the Trash (asks first). On Windows and Linux: <kbd>Delete</kbd></td></tr>
   <tr><td><kbd>⌥⌘J</kbd></td><td>Show the line in the PDF, or show the selected PDF text in the source</td></tr>
   <tr><td><kbd>⌥⌘1</kbd> <kbd>⌥⌘2</kbd> <kbd>⌥⌘3</kbd></td><td>Fold or open the files, the editor and the PDF</td></tr>
   <tr><td><kbd>⇧⌘B</kbd></td><td>Project notes</td></tr>

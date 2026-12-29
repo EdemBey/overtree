@@ -309,6 +309,43 @@ fn a_file_is_named_from_the_main_files_folder() {
     }
 }
 
+#[test]
+fn pictures_a_file_defines() {
+    let tex = "\\tikzset{\n  dim/.style={thin},\n  % pics/old/.style={code={}},\n  pics/car top/.style={code={\n    \\fill (0,0) circle (1);}},\n  pics/car top/.default=red,\n  bird/.pic={\\draw (0,0) -- (1,1);}, #1/.pic={}, pics/two/.style 2 args={code={}}}";
+    assert_eq!(pics_in(tex), ["car top", "bird"]);
+}
+
+#[test]
+fn drawings_a_file_defines_as_commands() {
+    let tex = "% \\newcommand{\\old}{\\begin{tikzpicture}\\end{tikzpicture}}\n\\providecommand{\\scene}[1]{%\n\\begin{tikzpicture}\\ifnum#1=1 \\{\\fi\\end{tikzpicture}}\n\\newcommand\\logo{\\includegraphics{a}}\\newcommand{\\car}[2][red]{\\begin{tikzpicture}\\end{tikzpicture}}\\newcommand{\\R}{\\mathbb{R}}";
+    let texts = ["\\scene{1} \\scene{0} \\scene{1} \\scenery{2} \\R \\old", "\\newcommand{\\two}[1]{\\scene{#1}} \\logo \\car[blue]{a} \\car{b\n{c}} \\scene"].map(String::from);
+    assert_eq!(drawings_in(tex, &texts), ["\\scene{1}", "\\scene{0}", "\\logo", "\\car[blue]{a}", "\\car{b {c}}"]);
+}
+
+/// A file that only defines drawings, as TikZ pictures or as commands, is shown as a sheet of them.
+#[test]
+fn defined_pictures_alone() {
+    if !have_latexmk() {
+        return;
+    }
+    for engine in ["pdflatex", "xelatex", "lualatex"] {
+        let d = Tmp::new(&format!("pics-{engine}"));
+        fs::write(d.0.join("main.tex"), "\\documentclass{article}\n\\usepackage{tikz}\n\\input{pics}\n\\begin{document}\nText\n\\end{document}\n").unwrap();
+        fs::write(d.0.join("pics.tex"), "\\tikzset{pics/car_top/.style={code={\\fill[#1] (0,0) circle (1);\\typeout{DRAWN}}}, pics/car_top/.default=red}\n").unwrap();
+        let b = tauri::async_runtime::block_on(compile_part(d.0.clone(), "main.tex".into(), engine.into(), "pics.tex".into())).unwrap();
+        let log = fs::read_to_string(b.pdf.expect(engine).with_extension("log")).unwrap();
+        assert!(b.errors.is_empty() && log.contains("DRAWN") && log.contains("(1 page"), "{engine}: {log}");
+        fs::write(d.0.join("scene.tex"), "\\providecommand{\\scene}[1]{\\begin{tikzpicture}\\fill (0,0) circle (1);\\end{tikzpicture}\\typeout{SCENE #1}}%\n").unwrap();
+        fs::write(d.0.join("ch.tex"), "\\input{scene}\\scene{7}\n").unwrap();
+        let b = tauri::async_runtime::block_on(compile_part(d.0.clone(), "main.tex".into(), engine.into(), "scene.tex".into())).unwrap();
+        assert!(b.errors.is_empty() && fs::read_to_string(b.pdf.expect(engine).with_extension("log")).unwrap().contains("SCENE 7"), "{engine}");
+        // by \newcommand, and loaded by the preamble already
+        fs::write(d.0.join("pics.tex"), "\\newcommand{\\scene}[1]{\\begin{tikzpicture}\\fill (0,0) circle (1);\\end{tikzpicture}\\typeout{NEW #1}}\n").unwrap();
+        let b = tauri::async_runtime::block_on(compile_part(d.0.clone(), "main.tex".into(), engine.into(), "pics.tex".into())).unwrap();
+        assert!(b.errors.is_empty() && fs::read_to_string(b.pdf.expect(engine).with_extension("log")).unwrap().contains("NEW 7"), "{engine}");
+    }
+}
+
 /// A quick pass, then its edit undone: latexmk knows that source as built, and the .aux is the same, but the PDF is the quick pass's.
 #[test]
 fn a_full_build_replaces_an_undone_quick_one() {

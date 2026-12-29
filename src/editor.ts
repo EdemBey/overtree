@@ -16,14 +16,14 @@ import { $, dark, el, fail, oops, say, status } from "./util";
 import { home, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
 import { closeFinds, pdfDocs, renderPdf } from "./pdf";
-import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, renameInNotes, setPreviewMain, setPreviewPdf } from "./preview";
+import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, readAll, renameInNotes, setPreviewMain, setPreviewPdf, showInPdf } from "./preview";
 import { afterGit, armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
 import { agentMarks, lastEdited } from "./edits";
-import { stopNaming } from "./files";
+import { showInFiles, stopNaming } from "./files";
 import { renameBib } from "./zotero";
 import { dropAsset, openAsset, SHOWN } from "./viewer";
-import { inputOf, neededEngines, preambleFiles } from "./source";
+import { definedAt, fileAt, inputOf, loadsOf, neededEngines, preambleFiles, reached, usesOf, usesOfFile } from "./source";
 import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
 import { besideMain, columnName, parseCsv, unreadable } from "./csv";
 import dataSty from "./overtree-data.sty?raw";
@@ -100,34 +100,34 @@ export function setMain(rel: string) {
 }
 
 type Dir = { dirs: Map<string, Dir>; files: string[] };
+let clicked: Event; // the last click on a file of the tree
 
-export let part: string | null = null; // the one file the PDF pane is to show, or none: the whole document
+export let part: string | null = null; // the one file the last build was asked for, or none: the whole document
 let partShown: string | null = null; // the same of the pages that are there
 export function setPart(rel: string | null) {
   part = rel;
   $("pdftitle").textContent = rel ? `PDF · only ${rel.slice(rel.lastIndexOf("/") + 1)}` : "PDF";
-  offerPart();
 }
 export const isPart = (rel: string) => rel.endsWith(".tex") && rel !== mainSel.value;
-/** The switch beside Compile. It names the file shown alone, which stays when another one is opened; a click then takes that one. */
-function offerPart() {
-  const other = !asset && isPart(file) && file !== part;
-  const b = $<HTMLButtonElement>("partbtn");
-  b.textContent = part ? `Only ${part.slice(part.lastIndexOf("/") + 1)}` : "This file only";
-  b.disabled = !part && !other;
-  b.title = other
-    ? `Build and show only ${file}, with the project's preamble. References take their numbers from the last build of the whole document; chapters and pages count from 1 here.`
-    : part
-      ? `Compile builds and shows only ${part}`
-      : "Open a .tex file other than the main one, to build and show it alone";
-  b.setAttribute("aria-pressed", String(!!part));
-  $("wholebtn").setAttribute("aria-pressed", String(!part));
+let one = false; // the switch beside Compile: the open file alone, or the whole document. It only chooses; Compile builds
+function setOne(on: boolean) {
+  one = on;
+  $("partbtn").setAttribute("aria-pressed", String(on));
+  $("wholebtn").setAttribute("aria-pressed", String(!on));
 }
-export const showOnly = (rel: string | null) => {
-  if (rel !== part) (setPart(rel), compile());
-};
-$("partbtn").onclick = () => !asset && isPart(file) && showOnly(file);
-$("wholebtn").onclick = () => showOnly(null);
+$("partbtn").onclick = () => setOne(true);
+$("wholebtn").onclick = () => setOne(false);
+/** What Compile is to show: the open file or, by null, the whole document. What is no part of its own (a .bib file, a picture) goes with the pages that are there. */
+function wanted() {
+  const rel = asset ?? file;
+  return !one || rel === mainSel.value ? null : isPart(rel) ? rel : partShown;
+}
+/** Shows `rel` alone, or by null the whole document, and turns the switch to it. */
+export async function showOnly(rel: string | null) {
+  if (rel && rel !== (asset ?? file)) await openFile(rel); // Compile goes on with the open file
+  setOne(!!rel);
+  await compile();
+}
 
 /** Folder tree on the left: folders collapse, the open file is highlighted, ★ marks main. */
 export function buildTree(files: string[]) {
@@ -156,6 +156,7 @@ export function setAsset(rel: string | null) {
   $("viewer").hidden = !rel;
   $("editpane").classList.toggle("viewing", !!rel);
   if (!rel) $("viewer").replaceChildren();
+  leaveUses();
   nameFile();
   markActive();
 }
@@ -204,7 +205,13 @@ function drawTree(files: string[]) {
       const b = Object.assign(document.createElement("button"), { className: "tfile", textContent: f.split("/").pop()!, title: f });
       b.dataset.file = f;
       b.classList.toggle("other", !files.includes(f));
-      b.onclick = () => (SHOWN.test(f) ? openAsset(f) : openFile(f)).catch(fail);
+      // as in VS Code: one click leaves the keys with the list (rename, delete), a second one takes them to the text
+      b.onclick = (e) => {
+        clicked = e;
+        if (e.detail === 1) b.focus(); // WebKit gives a clicked button none
+        if (SHOWN.test(f)) openAsset(f).catch(fail);
+        else openFile(f).then(() => clicked === e && e.detail === 1 && b.focus()).catch(fail); // back from the text, which it goes to
+      };
       return b;
     }),
   ];
@@ -215,7 +222,6 @@ function drawTree(files: string[]) {
 
 export function markActive() {
   const main = project ? localStorage.getItem(mainKey()) : null;
-  offerPart();
   for (const b of $("tree").querySelectorAll<HTMLElement>(".tfile")) {
     const on = b.dataset.file === (asset ?? file);
     b.classList.toggle("active", on);
@@ -348,7 +354,7 @@ const keys = Prec.high(
     { key: "Mod-b", run: wrap("textbf") },
     { key: "Mod-i", run: wrap("textit") },
     { key: "Shift-Mod-c", run: () => addComment() },
-    { key: "Alt-Mod-j", run: () => (findInPdf().catch(fail), true) },
+    { key: "Alt-Mod-j", run: () => (showInPdf().catch(fail), true) },
     { any: (v, e) => (e.key === "/" || (e.code === "Slash" && !e.shiftKey && !/^[ -~]$/.test(e.key))) && (e.metaKey || e.ctrlKey) && !e.altKey && toggleComment(v) }, // a Russian layout has another sign there; a German one has - in its place, and / elsewhere
   ]),
 );
@@ -376,12 +382,15 @@ view.contentDOM.addEventListener("contextmenu", (e) => {
   const { from, to } = view.state.selection.main;
   if (pos !== null && (pos < from || pos > to)) view.dispatch({ selection: { anchor: pos } });
   view.focus();
-  const does = (text: string, accelerator: string, run: () => unknown) => ({ text, accelerator, action: () => void run() });
+  const does = (text: string, accelerator: string | undefined, run: () => unknown) => ({ text, accelerator, action: () => void run() });
+  const line = view.state.doc.lineAt(pos ?? from);
+  const named = fileAt(line.text, (pos ?? from) - line.from, mainFile(), listed());
   Menu.new({
     items: [
       does("Comment for co-authors", "CmdOrCtrl+Shift+C", () => addComment()),
       does("Comment out", "CmdOrCtrl+/", () => toggleComment(view)),
-      does("Show in PDF", "CmdOrCtrl+Alt+J", () => findInPdf().catch(fail)),
+      does("Show in PDF", "CmdOrCtrl+Alt+J", () => showInPdf().catch(fail)),
+      ...(named ? [does(`Show ${named.slice(named.lastIndexOf("/") + 1)} in Files`, undefined, () => showInFiles(named))] : []),
       { item: "Separator" },
       { item: "Cut" },
       { item: "Copy" },
@@ -738,6 +747,7 @@ export async function openFile(rel: string, line?: number, col?: number, len?: n
     show(rel, text);
   }
   if (asset) setAsset(null);
+  leaveUses();
   showDiagnostics();
   jump(line, col, len);
   view.focus();
@@ -763,6 +773,7 @@ export async function openProject(p: Project) {
   $("pdf").replaceChildren();
   $("pdf").dataset.empty = NO_PDF;
   setPart((partShown = null));
+  setOne(false);
   $("agentmarks").hidden = $("enginebar").hidden = true;
   setPreviewPdf(null);
   setPreviewMain(null);
@@ -865,15 +876,17 @@ export async function compileEdited(p: Project) {
 }
 
 /** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle.
- * `after` is what a sync just did: it stays in front of the build's own line, which would replace it. */
-export async function compile(full = false, after = "") {
+ * `after` is what a sync just did: it stays in front of the build's own line, which would replace it. Such a build,
+ * which nobody pressed Compile for, shows again what was asked for last (`only`: one file, or null for the whole
+ * document). */
+export async function compile(full = false, after = "", only = full ? null : after ? part : wanted()) {
   const p = project;
   if (!p) return;
   const say = (text: string, error = false) => status(after ? `${after} · ${text}` : text, error);
   if (engineAsked()) return say(PICK_ENGINE);
-  if (full) setPart(null);
-  const only = part;
   const main = localStorage.getItem(mainKey())!;
+  if (only === main) only = null; // the file shown alone was made the main one
+  setPart(only);
   const btns = [$<HTMLButtonElement>("compile"), $<HTMLButtonElement>("fullbuild")];
   btns.forEach((x) => (x.disabled = true));
   say(full ? `Full build of ${main}…` : `Compiling ${only ?? main}…`);
@@ -922,8 +935,7 @@ export async function compile(full = false, after = "") {
       const use = inputOf(only, main, new Map(texts));
       if (use) {
         const from = use[0] === main ? null : use[0];
-        setPart(from);
-        await compile(false, `${after ? `${after} · ` : ""}${only} prints nothing by itself: this is ${from ?? "the whole document"}`);
+        await compile(false, `${after ? `${after} · ` : ""}${only} prints nothing by itself: this is ${from ?? "the whole document"}`, from);
         if (from && p === project && partShown === from && part === from && previewPdf) await findInPdf(...use).catch(() => {}); // the pages are there either way
         return;
       }
@@ -1014,6 +1026,7 @@ function closeSearch() {
   view.focus();
 }
 async function findAll() {
+  usesBeside = null;
   const [run, p, q] = [++psRun, project, psq.value];
   const list = $("psl");
   if (!p || !q) return void (list.replaceChildren(), ($("psn").textContent = ""));
@@ -1022,17 +1035,69 @@ async function findAll() {
   if (run !== psRun) return;
   const files = new Set(r.hits.map((h) => h.file)).size;
   $("psn").textContent = !r.hits.length ? "No matches" : r.capped ? `First ${r.hits.length} matches; more are not shown` : `${r.hits.length} line${r.hits.length === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"}`;
-  list.replaceChildren(
-    ...r.hits.map((h, i) => {
+  showLines(r.hits);
+}
+function showLines(hits: FoundLine[], go = (h: FoundLine): Promise<void> => openFile(h.file, h.line, h.col, h.hit.length)) {
+  $("psl").replaceChildren(
+    ...hits.map((h, i) => {
       const b = el("button", i ? "hit" : "hit on");
       const snip = el("span", "snip");
       snip.append(h.before, Object.assign(document.createElement("mark"), { textContent: h.hit }), h.after);
       b.append(el("span", "where", `${h.file}:${h.line}`), snip);
-      b.onclick = () => openFile(h.file, h.line, h.col, h.hit.length).catch(fail);
+      b.onclick = () => {
+        $("psl").querySelector(".on")?.classList.remove("on");
+        b.classList.add("on");
+        go(h).catch(fail);
+      };
       return b;
     }),
   );
 }
+const MOST = 500; // rows, as in a search
+let usesBeside: string | null = null; // the file on screen that a list of uses goes with; a search's results go with any
+/** Another file was opened, and not from the list: the list of uses goes. */
+function leaveUses() {
+  if (!usesBeside || usesBeside === (asset ?? file)) return;
+  usesBeside = null;
+  psRun++;
+  $("psearch").hidden = true;
+}
+/** Lists the lines that use a file, in the place of a search's results. With `inPdf`, for "Show in PDF": the places of
+ * the document where the file, or what it defines at that line of it, is used; a click shows one in the PDF. False, and
+ * no list, when there is no choice to make. */
+export async function showUses(rel: string, inPdf?: number) {
+  const [run, p] = [++psRun, project];
+  if (!p) return false;
+  await save().catch(() => {});
+  const texts = await readAll(/\.(tex|sty|cls)$/);
+  if (run !== psRun || p !== project) return true; // something newer was asked for
+  const main = mainFile();
+  const doc = new Set(reached(main, texts));
+  const outside = (f: string) => f.endsWith(".tex") && !doc.has(f); // an old chapter that nothing loads uses it for nothing
+  const drawn = inPdf ? definedAt(texts.get(rel) ?? "", inPdf) : null;
+  const uses = drawn ? usesOf([drawn], texts) : (inPdf ? loadsOf : usesOfFile)(rel, main, texts, listed());
+  if (inPdf) uses.splice(0, uses.length, ...uses.filter(([f]) => !outside(f)));
+  if (inPdf && uses.length < 2) return false;
+  uses.sort((a, b) => Number(outside(a[0])) - Number(outside(b[0])));
+  const idle = uses.filter(([f]) => outside(f)).length;
+  editSplit.reveal($("editpane"));
+  usesBeside = asset ?? file;
+  psq.value = "";
+  $("psearch").hidden = false;
+  const name = drawn ?? rel.slice(rel.lastIndexOf("/") + 1);
+  $("psn").textContent = !uses.length ? `No use of ${name} found` : `${name}: ${uses.length > MOST ? `the first ${MOST} of ` : ""}${uses.length} place${uses.length === 1 ? "" : "s"}${idle ? `, ${idle === uses.length ? "all" : idle} in files that ${main} does not load` : ""}`;
+  showLines(
+    uses.slice(0, MOST).map(([f, line, hit]) => {
+      const text = texts.get(f)!.split("\n")[line - 1];
+      const col = Math.max(0, text.indexOf(hit));
+      return { file: f, line, col, hit, before: col > 24 ? `…${text.slice(col - 20, col)}` : text.slice(0, col).trimStart(), after: text.slice(col + hit.length, col + 200) + (outside(f) ? "   (not in the document)" : "") };
+    }),
+    (h) => (inPdf ? findInPdf(h.file, h.line) : openFile((usesBeside = h.file), h.line, h.col, h.hit.length)),
+  );
+  psq.focus(); // the arrows and ↵ walk the list from there
+  return true;
+}
+$("uses").onclick = () => showUses(asset ?? file).catch(fail);
 psq.oninput = () => {
   clearTimeout(psTimer);
   psTimer = window.setTimeout(() => findAll().catch(fail), 200);

@@ -2,10 +2,21 @@
    them for text and buttons, so a plugin only styles what is its own. */
 body { padding: 12px; }
 h1 { margin: 0 0 8px; font-size: 13px; }
-table { width: 100%; border-collapse: collapse; }
-td { padding: 3px 0; border-bottom: 1px solid var(--border); }
-td.n { width: 5em; text-align: right; font-variant-numeric: tabular-nums; }
-tr.go { cursor: pointer; }
-tr.go:hover { background: var(--tint); }
-tfoot td { border-bottom: 0; font-weight: 600; }
+.row { display: flex; gap: 8px; align-items: baseline; padding: 3px 0 3px 16px; border-bottom: 1px solid var(--border); }
+.row:hover { background: var(--tint); }
+.title { flex: 1; min-width: 0; height: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: normal; cursor: pointer; }
+.title:hover { background: none; text-decoration: underline; }
+.n { color: var(--muted); font-variant-numeric: tabular-nums; }
+details > :not(summary) { margin-left: 16px; }
+/* what holds other headings stands out, the outermost most */
+summary { position: relative; font-weight: 600; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "›"; position: absolute; left: 4px; color: var(--muted); }
+details[open] > summary::before { transform: rotate(90deg); }
+#list > * { margin-top: 10px; }
+#list > * > .n, #list > * > summary > .n { color: var(--fg); }
+#list > .row { font-weight: 600; }
+#list > .total { margin-top: 16px; border-bottom: 0; }
+.total::before { content: none; }
+.total .n { margin-left: auto; }
 #msg { color: var(--muted); }

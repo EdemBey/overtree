@@ -92,7 +92,7 @@
         </div>
         <div class="group end">
           <span id="scope" class="switch edit-only" role="group" aria-label="What Compile builds">
-            <button id="wholebtn" aria-pressed="true" title="Compile builds and shows the whole document">Whole document</button><button id="partbtn" aria-pressed="false"></button>
+            <button id="wholebtn" aria-pressed="true" title="Compile builds and shows the whole document">Whole document</button><button id="partbtn" aria-pressed="false" title="Compile builds and shows only the file that is open, with the project's preamble. References take their numbers from the last build of the whole document; chapters and pages count from 1.">This file only</button>
           </span>
           <button id="compile" class="primary spin edit-only" title="One quick TeX pass. References and the table of contents may lag one build behind.">Compile <kbd>⌘↵</kbd></button>
           <button id="fullbuild" class="spin edit-only" title="Full build with latexmk: reruns TeX and BibTeX until references settle">Full <kbd>⇧⌘↵</kbd></button>
@@ -116,6 +116,7 @@
           <h3 class="panehead">
             <span class="ptitle" id="fname">Editor</span><i class="sp"></i>
             <button id="vimmode" class="quiet" aria-pressed=false title="Toggle vim mode in editor.">Vim Mode</button>
+            <button id="uses" class="quiet" title="List the lines of the project that use this file, or say that none does">Where used</button>
             <button id="topdf" class="quiet" title="Show where the cursor's line is printed in the PDF (⌥⌘J). The other way: double-click a word in the PDF, ⌘-click it, or select it and press the same keys.">Show in PDF</button>
           </h3>
           <div id="psearch" hidden role="search">

@@ -1,12 +1,12 @@
 // What happens in the PDF preview: notes, highlights, and the way between a spot in the PDF and its source line.
 import { invoke } from "@tauri-apps/api/core";
 import { lines, locate, safeColor, words } from "./find";
-import { bareWord, chooseSource, dropNotes, findPassage, findPrinted, holdsContext, pickInLine, printedParts, rankSources, reached, sourceText } from "./source";
+import { bareWord, chooseSource, definedAt, dropNotes, findPassage, findPrinted, holdsContext, pickInLine, printedParts, rankSources, reached, loadsOf, sourceText, usesOf } from "./source";
 import type { Box } from "./compare";
 import type { Highlight, Note, Project, Rect } from "./types";
 import { keys } from "./keys";
 import { $, el, fail, status } from "./util";
-import { addComment, file, flash, jump, openFile, pdfRun, project, selectPassage, texFiles, view } from "./editor";
+import { addComment, asset, file, listed, mainFile, flash, jump, openFile, pdfRun, project, selectPassage, showUses, texFiles, view } from "./editor";
 import { at, glyph, pageTexts, pdfDocs, refitPdfs } from "./pdf";
 import { editSplit } from "./layout";
 import { popup } from "./home";
@@ -335,13 +335,16 @@ $("pdf").addEventListener("dblclick", (e) => {
   showSource(page, e.clientX, e.clientY, sel?.rangeCount && sel.anchorNode && $("pdf").contains(sel.anchorNode) ? sel.getRangeAt(0) : null).catch(fail); // the double click selected the word
 });
 
+const read = async (f: string) => (f === file ? view.state.doc.toString() : await invoke<string>("read_file", { path: project!.path, rel: f }).catch(() => ""));
+/** The text of the project's files, the .tex ones or those `kind` takes. */
+export const readAll = async (kind = /\.tex$/) => new Map(await Promise.all(texFiles.filter((f) => kind.test(f)).map(async (f): Promise<[string, string]> => [f, await read(f)])));
+
 /** The source line printed at (x, y) of the preview. SyncTeX (LuaTeX's especially) answers line 0 or a wrong line
  * for some spots, a footnote's first words or a footnote mark, so the line is asked for at several spots along the
  * printed line; the answer whose source line holds `word` wins. When none does, the word is looked for in the files by
  * the words printed around it; the commonest answer is the last resort. */
 async function sourceAt(page: number, x: number, y: number, word: string, ctx: [string[], string[]]): Promise<[string, number] | null> {
   const [pdf, path] = [previewPdf!, project!.path];
-  const read = async (f: string) => (f === file ? view.state.doc.toString() : await invoke<string>("read_file", { path, rel: f }).catch(() => ""));
   const lineOf = async (h: [string, number]) => (await read(h[0])).split("\n")[h[1] - 1] ?? "";
   const xs = [0, -12, 12, -30, 30, -60, 60, -120, 120].map((d) => x + d).filter((v) => v > 0);
   const asked = await Promise.allSettled(xs.map((px) => invoke<[string, number] | null>("synctex_edit", { path, pdf, page, x: px, y })));
@@ -349,7 +352,7 @@ async function sourceAt(page: number, x: number, y: number, word: string, ctx: [
   const hit = await chooseSource(ranked, word, lineOf);
   const line = hit ? await lineOf(hit) : "";
   if (word && pickInLine(line, word, 0.5)[1] < 0 && !holdsContext(line, ctx)) {
-    const all = new Map(await Promise.all(texFiles.filter((f) => f.endsWith(".tex")).map(async (f): Promise<[string, string]> => [f, await read(f)])));
+    const all = await readAll();
     const own = reached(previewMain ?? "", all); // an old copy of a chapter is not what was printed
     const found = findPrinted(own.map((f) => [f, all.get(f)!]), word, ctx) ?? findPrinted([...all].filter(([f]) => !own.includes(f)), word, ctx);
     if (found) return found;
@@ -666,21 +669,62 @@ async function reanchorHighlights(live: () => boolean) {
   if (moved) (drawHighlights(), await saveNotes());
 }
 
-/** Shows where a line, the cursor's if none is given, is printed in the preview, as of the last build. */
-export async function findInPdf(rel = file, line = view.state.doc.lineAt(view.state.selection.main.head).number) {
+/** Where a line is printed. SyncTeX knows a drawing or a command by the lines that use it, not by those that define it:
+ * for a file that only defines, the first use that is in this PDF. */
+async function printedAt(rel: string, line: number): Promise<(Box & { page: number }) | undefined> {
+  const boxAt = async (f: string, l: number) => (await lineBoxes(previewPdf!, f, l))[0];
+  const own = await boxAt(rel, line);
+  if (own) return own;
+  const all = await readAll();
+  const name = definedAt(all.get(rel) ?? "", line);
+  if (name && previewMain === rel) {
+    // the sheet of the file's drawings: each has its name under or beside it
+    const d = pdfDocs.get($("pdf"));
+    const hit = d && locate(await pageTexts(d.doc), name, 1, 0, glyph);
+    return hit ? { ...hit.boxes[0], page: hit.page } : undefined;
+  }
+  const seen = new Set([name]);
+  // a picture, or a drawing SyncTeX has no line of: where it is loaded
+  const uses = name ? usesOf([name], all) : loadsOf(rel, mainFile(), all, listed());
+  let left = 40; // each asks SyncTeX, about 0.1 s
+  for (const [f, l] of uses) { // grows while it is walked
+    if (!left--) return;
+    const b = await boxAt(f, l);
+    if (b) return b;
+    const outer = definedAt(all.get(f)!, l); // used inside another definition: where that one is used
+    if (outer && !seen.has(outer)) (seen.add(outer), uses.push(...usesOf([outer], all)));
+  }
+}
+
+/** "Show in PDF" for the cursor's line, or for the picture on screen. What is used in more than one place (a picture, a
+ * drawing) is listed, to choose the place to see. */
+export async function showInPdf() {
+  const [rel, line] = [asset ?? file, asset ? 1 : view.state.doc.lineAt(view.state.selection.main.head).number];
+  if (previewPdf && previewMain !== rel && !(await lineBoxes(previewPdf, rel, line)).length && (await showUses(rel, line))) return;
+  await findInPdf(rel, line);
+}
+
+/** Shows where a line is printed in the preview, as of the last build. */
+export async function findInPdf(rel: string, line: number) {
   editSplit.reveal($("pdfpane"));
   if (!previewPdf) return status("Compile first: there is no PDF to find the line in", true);
-  const b = (await lineBoxes(previewPdf, rel, line))[0];
+  const b = await printedAt(rel, line);
   const page = b && $("pdf").querySelector<HTMLElement>(`.page[data-page="${b.page}"]`);
-  if (!page) return status(`Line ${line} of ${rel} prints nothing in the PDF`);
+  if (!page) return status(rel === asset ? `${rel} is not in this PDF` : `Line ${line} of ${rel} prints nothing in the PDF`);
   const sc = Number(page.dataset.scale);
+  const width = page.clientWidth / sc;
+  if (b.x < 0 || b.y < 0 || b.x + b.w > width) {
+    // SyncTeX gives a scaled picture the size it had before; only its lower edge is right
+    const [x, h] = [Math.max(b.x, 0), Math.min(b.h, 120)];
+    Object.assign(b, { x, y: Math.max(b.y + b.h - h, 0), w: Math.min(b.w, width - x), h });
+  }
   const m = el("div", "here");
   Object.assign(m.style, { left: `${b.x * sc}px`, top: `${b.y * sc}px`, width: `${b.w * sc}px`, height: `${b.h * sc}px` });
   page.append(m);
   m.scrollIntoView({ block: "center" });
   setTimeout(() => m.remove(), 1500);
 }
-$("topdf").onclick = () => (view.focus(), findInPdf().catch(fail)); // the cursor stays where the typing goes on
+$("topdf").onclick = () => (view.focus(), showInPdf().catch(fail)); // the cursor stays where the typing goes on
 
 // selecting text in the editor marks where it is printed: SyncTeX finds the line's spot, the PDF's own text the words
 let selTimer = 0;

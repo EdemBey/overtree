@@ -42,7 +42,7 @@
     {
       "id": "word-count",
       "name": "Word count",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "api": 1,
       "description": "Words per section of the open project. Click a section to go to it.",
       "author": "OverTree",
@@ -55,18 +55,18 @@
       "files": [
         {
           "path": "main.js",
-          "size": 3832,
-          "sha256": "387e7ac4a61bbe2d9736dea9a14c02af026f9c5d19e06dd3c21825264036bc86"
+          "size": 5462,
+          "sha256": "57a38340cf16b7e995f93272278eb7953499a04951864ecd94fba7257fbe2d19"
         },
         {
           "path": "plugin.json",
           "size": 359,
-          "sha256": "55480502c0e6f5777b0905fd15b25b9af39f99d5159566cef6dd78b9a7f784bf"
+          "sha256": "f95b5133c91867f2d0cfc09283dc5170db5220e6fecb8ea7de9dc561a62889cc"
         },
         {
           "path": "style.css",
-          "size": 590,
-          "sha256": "c3c221c14955905630c0823acc23d6b3643d0fa65ebceb33475a39233e84baea"
+          "size": 1397,
+          "sha256": "d20f030b6094201fdc3b2b6be3c79c26ba3263f40ce21216d2d4b5974861483d"
         }
       ]
     }

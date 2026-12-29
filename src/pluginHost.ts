@@ -5,7 +5,7 @@
 // backend (src-tauri/src/plugins.rs) before it touches a file or starts a program.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { $, dark, el } from "./util";
+import { $, dark, el, oops } from "./util";
 import { noteBacklogChange, startBacklog } from "./backlog";
 import { enterCompare } from "./compareView";
 import { editRun } from "./edits";
@@ -271,14 +271,27 @@ export async function sync(): Promise<Installed[]> {
     if (!p || p.manifest!.version !== L.version || String(p.granted) !== String(L.granted)) stop(id);
   }
   $("pluginbtns").replaceChildren(
-    ...on.map((p) => {
+    ...on.filter((p) => p.id === BUTTON).map((p) => {
       const b = Object.assign(el("button", "", p.manifest!.name), { type: "button", title: `${p.manifest!.description} (a plugin by ${p.manifest!.author}${p.dev ? ", not reviewed" : ""})`, onclick: () => void toggle(p) });
       b.dataset.id = p.id;
       return b;
     }),
   );
   paint();
+  toolsMenu();
   return installed;
+}
+
+const BUTTON = "assistant"; // has a button in the toolbar; the others are opened from the menu bar's Tools
+/** Puts the plugins into the Tools menu, and makes what needs a project grey while none is on screen. */
+export function toolsMenu() {
+  const plugins = installed.filter((p) => p.enabled && p.manifest && p.id !== BUTTON).map((p) => [p.id, p.manifest!.name]);
+  invoke("menu_project", { open: !$("work").hidden, plugins }).catch(oops);
+}
+/** Opens a plugin's pane, or closes it. */
+export function openPlugin(id: string) {
+  const p = installed.find((x) => x.id === id && x.enabled && x.manifest);
+  if (p && !$("work").hidden) void toggle(p);
 }
 
 $("pluginreload").onclick = () => active && void reload(active);
