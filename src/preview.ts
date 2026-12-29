@@ -666,14 +666,13 @@ async function reanchorHighlights(live: () => boolean) {
   if (moved) (drawHighlights(), await saveNotes());
 }
 
-/** Shows where the cursor's line is printed in the preview, as of the last build. */
-export async function findInPdf() {
+/** Shows where a line, the cursor's if none is given, is printed in the preview, as of the last build. */
+export async function findInPdf(rel = file, line = view.state.doc.lineAt(view.state.selection.main.head).number) {
   editSplit.reveal($("pdfpane"));
   if (!previewPdf) return status("Compile first: there is no PDF to find the line in", true);
-  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
-  const b = (await lineBoxes(previewPdf, file, line))[0];
+  const b = (await lineBoxes(previewPdf, rel, line))[0];
   const page = b && $("pdf").querySelector<HTMLElement>(`.page[data-page="${b.page}"]`);
-  if (!page) return status(`Line ${line} of ${file} prints nothing in the PDF`);
+  if (!page) return status(`Line ${line} of ${rel} prints nothing in the PDF`);
   const sc = Number(page.dataset.scale);
   const m = el("div", "here");
   Object.assign(m.style, { left: `${b.x * sc}px`, top: `${b.y * sc}px`, width: `${b.w * sc}px`, height: `${b.h * sc}px` });
