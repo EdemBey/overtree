@@ -1,5 +1,5 @@
 {
-  description = "Desktop app for working on Overleaf (and any git-hosted) LaTeX projects locally";
+  description = "Desktop app for writing LaTeX with co-authors through git";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

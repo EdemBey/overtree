@@ -1,7 +1,7 @@
 [package]
 name = "overtree"
-version = "0.2.3"
-description = "Edit, build, compare and sync Overleaf and git LaTeX projects locally"
+version = "0.3.0"
+description = "Write LaTeX together, on your computer"
 authors = ["Edem Beytullaev"]
 edition = "2024"
 license = "MIT"
