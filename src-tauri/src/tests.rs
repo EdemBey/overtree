@@ -309,6 +309,23 @@ fn a_file_is_named_from_the_main_files_folder() {
     }
 }
 
+/// A quick pass, then its edit undone: latexmk knows that source as built, and the .aux is the same, but the PDF is the quick pass's.
+#[test]
+fn a_full_build_replaces_an_undone_quick_one() {
+    if !have_latexmk() {
+        return;
+    }
+    let d = Tmp::new("undone-quick");
+    let build = |text: &str, fast: bool| {
+        fs::write(d.0.join("main.tex"), format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\n\\end{{document}}\n")).unwrap();
+        tauri::async_runtime::block_on(compile(d.0.clone(), "main.tex".into(), "pdflatex".into(), fast)).unwrap().pdf.unwrap();
+        fs::read_to_string(d.0.join(".cache/build/main.log")).unwrap().contains("EDITED")
+    };
+    assert!(!build("One", false));
+    assert!(build("Two\\typeout{EDITED}", true));
+    assert!(!build("One", false), "the full build kept the quick one's PDF");
+}
+
 /// One file alone has the project's preamble and the last build's numbers, and leaves that build as it was.
 #[test]
 fn one_file_alone() {
