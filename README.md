@@ -5,9 +5,9 @@
 <h1 align="center">OverTree</h1>
 
 <p align="center">
-  <b>Your Overleaf projects, on your desktop.</b><br>
-  Edit LaTeX locally with the PDF beside the source, compare any two versions word by word,<br>
-  and sync with co-authors in one button, without opening Overleaf.
+  <b>Write LaTeX together. On your computer.</b><br>
+  Keep the PDF beside the source, compare any two versions word by word,<br>
+  and sync in one button through GitHub, GitLab, your own server, or Overleaf if you still want it.
 </p>
 
 <p align="center">
@@ -33,18 +33,23 @@
   <img alt="OverTree: source on the left, the PDF it builds on the right; text selected in the source is marked in the PDF, which also holds a highlight and a note" src="site/shots/light/editor.png">
 </picture>
 
-A desktop app (macOS, Linux, Windows) for working on Overleaf (and any git-hosted) LaTeX projects locally: edit, build and read the PDF side by side, compare versions, and sync with co-authors — without opening Overleaf.
+A free, open-source desktop app (macOS, Linux, Windows) for writing LaTeX papers, alone or with co-authors. The paper is a folder on your computer with its whole history in git. Start a new one, bring yours over from Overleaf, or keep working on Overleaf projects from here.
+
+It is not an online editor: you don't see a co-author type. Their work comes with a Sync, or by itself with auto-sync.
 
 Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`) and a vanilla TypeScript frontend (`src/`, CodeMirror 6 and pdf.js).
 
 ## What it does
 
-- **Keeps all your LaTeX projects in one list:** Overleaf projects and any git-hosted ones, with who changed what since you last looked, your own groups, and a graph of co-authors.
+- **Needs no Overleaf:** start a document in any folder, and publish it to a private GitHub repository that OverTree makes for you.
+- **Works with Overleaf too:** clone and sync its projects where the owner has a paid plan, or move a project out of a free one.
+- **Keeps all your LaTeX projects in one list,** wherever they are hosted, with who changed what since you last looked, your own groups, and a graph of co-authors.
 - **Edits and builds them locally,** with the PDF beside the source; each one points to the other.
 - **Takes you from a name to its place:** ⌘-click `\ref`, `\cite` or `\input`, and ask of any picture where it is used.
 - **Compares any two versions** word by word, and restores a whole version or a single file.
-- **Syncs with co-authors in one button.** Edits to different words of one paragraph merge by themselves.
+- **Syncs with co-authors in one button,** or only fetches their work, to read it first. Edits to different words of one paragraph merge by themselves.
 - **Keeps your text each time you pause,** on your computer only, to compare with or to restore.
+- **Lets you change your mind:** discard what you wrote and take the server's version. What you had stays in Compare.
 - **Keeps the `.bib` up to date from Zotero,** and finds, cites, adds and edits sources without leaving the editor.
 - **Has an AI assistant** that answers questions about your paper or edits it, with your own Claude Code, Codex, Antigravity or OpenCode, and marks its edits in the PDF.
 - **Draws tables and plots from CSV files** each time the paper is built.
@@ -57,7 +62,15 @@ Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`)
 
 ### Projects
 
-Clone from an Overleaf link (`overleaf.com/project/<id>`) or any git URL. Projects are listed with their authors (from git and Overleaf's history), tags, your own groups, and what changed since you last looked. Every project is fetched in the background at start-up.
+**New document** makes a project of a folder: an empty one gets a `main.tex` and a history, one with a paper in it is opened as it is. No account and no server needed.
+
+**Clone** takes any `https://` git address, or an Overleaf link (`overleaf.com/project/<id>`).
+
+**Publish…** gives a project a server when you want one: a new private GitHub repository that OverTree makes, any empty repository, or an Overleaf project (paid plan). From then on it syncs there. A project that has a server can move to another one with its history.
+
+**From a free Overleaf plan.** Overleaf gives git access only with a paid plan of the project's owner. *No paid plan?* opens the project in a window; you download its source, and OverTree makes a project of it, ready to publish. The two are not linked after that, so your co-authors move with you.
+
+Projects are listed with their authors (from git and Overleaf's history), tags, your own groups, and what changed since you last looked. Every project is fetched in the background at start-up.
 
 **What is new, and from whom.** The line over the list and the chip on a card name the co-authors whose commits you haven't seen.
 
@@ -149,7 +162,7 @@ Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵, Ct
   <img alt="A bar that says which engine the document needs, with a button to switch" src="site/shots/light/engine.png">
 </picture>
 
-**The files of your paper are in the list.** Create, rename and delete files and folders there, with a right click or by keys. Pictures, PDFs and data files open in the app.
+**The files of your paper are in the list.** Create, rename, move and delete files and folders there, by dragging, with a right click or by keys. Pictures, PDFs and data files open in the app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/file-menu.png">
@@ -272,7 +285,9 @@ Any two versions — git commits, Overleaf history versions, or your uncommitted
 
 ### Sync
 
-One button: commit (with a message written from the changes), fetch, merge, push. Optional auto-sync when you pause typing; you choose after how long, and a badge beside the button shows it is on. Sync refuses to publish new files that look like keys, secrets or TeX build output.
+**Fetch** only gets your co-authors' new commits and says from whom. Nothing is merged, and your files stay as they are. *See N new* shows their changes in Compare.
+
+**Sync** is one button: commit (with a message written from the changes), fetch, merge, push. Optional auto-sync when you pause typing; you choose after how long, and a badge beside the button shows it is on. Sync refuses to publish new files that look like keys, secrets or TeX build output.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/sync.png">
@@ -287,6 +302,8 @@ One button: commit (with a message written from the changes), fetch, merge, push
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/habits.png">
   <img alt="The window with autosaves and auto-sync: on or off, and after how long" src="site/shots/light/habits.png">
 </picture>
+
+**Discard my changes…** in the *File* menu makes the project what the server has. It first lists which of your files and commits go and what comes. What you had is kept on your computer, and Compare can bring it back.
 
 **The message** is written from your changes. Read or change it before it is sent.
 
@@ -383,21 +400,23 @@ On every platform: **git**, and a TeX distribution with `latexmk` and `synctex` 
   - Fedora: `sudo dnf install texlive-latexmk texlive-scheme-medium`; webkit2gtk is `webkit2gtk4.1`.
   - NixOS: `nix run github:EdemBey/overtree`. It brings everything but TeX; add `texliveMedium` (or `texliveFull`) to your packages.
 - **Windows:** [TeX Live](https://tug.org/texlive/windows.html) or [MiKTeX](https://miktex.org/), with latexmk. MiKTeX's latexmk needs Perl, for example [Strawberry Perl](https://strawberryperl.com/). Windows 10 or later (it includes `curl` and `tar`, which the app calls).
-- For Overleaf projects: Overleaf's git integration (a paid Overleaf feature) and a git token; see [Signing in](#signing-in).
+- To sync with Overleaf projects: Overleaf's git integration (a paid Overleaf feature) and a git token; see [Signing in](#signing-in). Nothing else needs an Overleaf account.
 
 ## Signing in
 
-OverTree asks for up to three kinds of sign-in, each only when it is first needed.
+OverTree asks for up to three kinds of sign-in, each only when it is first needed. A new document on your own computer needs none.
 
-**A git token,** to clone, fetch and sync. When a server wants one, a form appears over the project list, or in the editor's toolbar when you sync: *Token for git.overleaf.com* (or the host of your git URL). *Get a token* beside it opens the page where that server makes one. Paste the token and press *Save & retry*. It is kept per host on this computer (see [Where things are kept](#where-things-are-kept)), and asked again only if the server rejects it.
+**A git token,** to clone, fetch, sync and publish. If git on your computer can already sign in to the server (a keychain, a credential manager, or GitHub's `gh`), no token is asked for. Being signed in to the website in your browser does not count. When a server wants a token, a form appears over the project list, or in the editor's toolbar when you sync: *Token for git.overleaf.com* (or the host of your git URL). *Get a token* beside it opens the page where that server makes one. Paste the token and press *Save & retry*. It is kept per host on this computer (see [Where things are kept](#where-things-are-kept)), and asked again only if the server rejects it.
 
 Where to get one:
 
 - **Overleaf:** [Account settings](https://www.overleaf.com/user/settings), the Git integration part → *Generate token*. Git integration is part of Overleaf's paid plans (the project owner's plan counts).
 - **GitHub:** [Settings → Developer settings → Personal access tokens → *Fine-grained tokens*](https://github.com/settings/personal-access-tokens/new), with access to the repository and the *Contents: Read and write* permission.
+  - To let OverTree **make repositories**, it also needs *Administration: Read and write* and *All repositories*. That token can change and delete any repository you own. With `gh` signed in you need no token, and you can always make the repository yourself.
+  - **For a repository someone invited you to,** make a [classic token](https://github.com/settings/tokens) with the `repo` scope: GitHub's fine-grained tokens do not work there.
 - **GitLab:** [Edit profile → Access → Personal access tokens](https://gitlab.com/-/user_settings/personal_access_tokens) (on gitlab.com; on your own GitLab, the same page of your server), with the `read_repository` and `write_repository` scopes.
 
-**Your Overleaf account** (optional), for the parts the git bridge doesn't carry: who wrote each change, and Overleaf's history versions in Compare. Press *Connect Overleaf* above the project list. Overleaf's own sign-in page opens in a window of the app; sign in as you do in the browser (password, Google, or your institution). The window closes by itself once your project list loads, and the button reads *✓ Overleaf connected*. Only Overleaf's cookies are kept, never your password.
+**Your Overleaf account** (optional, for projects on Overleaf), for the parts the git bridge doesn't carry: who wrote each change, and Overleaf's history versions in Compare. Press *Connect Overleaf* above the project list. Overleaf's own sign-in page opens in a window of the app; sign in as you do in the browser (password, Google, or your institution). The window closes by itself once your project list loads, and the button reads *✓ Overleaf connected*. Only Overleaf's cookies are kept, never your password.
 
 **A Zotero API key** (optional), to link a project to Zotero. *Get a key* opens [the page where Zotero makes one](https://www.zotero.org/settings/keys/new): allow library access, and write access to add and edit sources from OverTree; for a group's library, the same for the group. *Disconnect Zotero* in the *Zotero* menu forgets the key; it stays valid until you delete it on zotero.org.
 
