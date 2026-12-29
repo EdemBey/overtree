@@ -378,6 +378,8 @@
           <p>pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX. Nothing is rebuilt when no input changed.</p>
           <ul class="points">
             <li><svg><use href="#i-check"/></svg><span>Select text in the source and it is marked in the PDF; double-click the PDF to land in the source</span></li>
+            <li><svg><use href="#i-check"/></svg><span><kbd>⌘</kbd>-click <code>\ref</code>, <code>\cite</code> or <code>\input</code> to go to the label, the source or the file</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Ask where a picture is used, or whether it is used at all</span></li>
             <li><svg><use href="#i-check"/></svg><span>A quick pass with <kbd>⌘↵</kbd>, a full latexmk build with <kbd>⇧⌘↵</kbd></span></li>
             <li><svg><use href="#i-check"/></svg><span>Search every file with <kbd>⇧⌘F</kbd>, the PDF with <kbd>⌘F</kbd>; spell check and autosave</span></li>
           </ul>
@@ -390,9 +392,11 @@
               <div class="slide" data-spots='[[78.3, 8.7, 20.8, 4.2, "Find in the PDF"], [69.4, 38.4, 4.8, 3, "Current match"]]' data-caption="Every match marked, the current one in orange" hidden><img loading="lazy" class="shot-light" src="shots/light/find-pdf.png" alt="Every match marked, the current one in orange" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/find-pdf.png" alt="Every match marked, the current one in orange" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[26.8, 21.3, 49.2, 8.8, "Completion"]]' data-caption="The papers of the .bib, offered as you cite" hidden><img loading="lazy" class="shot-light" src="shots/light/complete.png" alt="The papers of the .bib, offered as you cite" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/complete.png" alt="The papers of the .bib, offered as you cite" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[63.2, 0.9, 14.6, 3.6, "Whole document, or this file"]]' data-caption="One section of a long paper, built and shown alone" hidden><img loading="lazy" class="shot-light" src="shots/light/one-file.png" alt="One section of a long paper, built and shown alone" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/one-file.png" alt="One section of a long paper, built and shown alone" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[14.7, 8, 42.6, 10.4, "Every place that uses it"], [67.8, 57.4, 21.9, 2.8, "…and one of them, in the PDF"]]' data-caption="Where a drawing or a picture is used; a click shows the place in the PDF" hidden><img loading="lazy" class="shot-light" src="shots/light/uses.png" alt="Where a drawing or a picture is used; a click shows the place in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/uses.png" alt="Where a drawing or a picture is used; a click shows the place in the PDF" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[62.8, 16, 23, 13, "The drawing, without the paper"]]' data-caption="A file that only defines a drawing, shown alone in each way the paper draws it" hidden><img loading="lazy" class="shot-light" src="shots/light/drawings.png" alt="A file that only defines a drawing, shown alone in each way the paper draws it" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/drawings.png" alt="A file that only defines a drawing, shown alone in each way the paper draws it" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[7.4, 26.5, 15.2, 18.4, "Right click"]]' data-caption="Files and folders: new, rename, delete" hidden><img loading="lazy" class="shot-light" src="shots/light/file-menu.png" alt="Files and folders: new, rename, delete" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/file-menu.png" alt="Files and folders: new, rename, delete" width="2880" height="1800"></div>
           </div>
-          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Source ↔ PDF</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Project search</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Find in PDF</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Completion</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>One file</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Files</button></div>
+          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Source ↔ PDF</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Project search</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Find in PDF</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Completion</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>One file</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Where used</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Drawings</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Files</button></div>
           <div class="caption">A sentence selected in the source, marked in the PDF</div>
         </div>
       </div>
@@ -466,8 +470,10 @@
         <div class="copy-col">
           <span class="eyebrow"><svg viewBox="0 0 24 24"><path d="M4 20v-2h2.75l-.4-.35q-1.3-1.15-1.82-2.62T4 12.05q0-2.77 1.66-4.93T10 4.25v2.1Q8.2 7 7.1 8.56T6 12.05q0 1.13.43 2.2t1.32 1.97l.25.25V14h2v6zm10-.25v-2.1q1.8-.65 2.9-2.2T18 11.95q0-1.13-.43-2.2t-1.32-1.97L16 7.53V10h-2V4h6v2h-2.75l.4.35q1.23 1.22 1.79 2.66T20 11.95q0 2.77-1.66 4.93T14 19.75z"/></svg>Sync</span>
           <h3>Sync with co-authors in one button</h3>
-          <p>Commit with a message written from the changes, fetch, merge, push. Or turn on auto-sync for when you pause typing.</p>
+          <p>Commit with a message written from the changes, fetch, merge, push. Or turn on auto-sync, and choose after how long.</p>
           <ul class="points">
+            <li><svg><use href="#i-check"/></svg><span><kbd>⌘S</kbd> commits on your computer; the next Sync sends it</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Autosaves keep your text every time you pause, to compare with or to restore. They never leave your computer</span></li>
             <li><svg><use href="#i-check"/></svg><span>Edits to different words of one paragraph merge by themselves</span></li>
             <li><svg><use href="#i-check"/></svg><span>Real conflicts are settled in the editor: keep mine, keep theirs or keep both</span></li>
             <li><svg><use href="#i-check"/></svg><span>Refuses to publish files that look like keys, secrets or TeX build output</span></li>
@@ -478,8 +484,9 @@
             <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
               <div class="slide" data-spots='[[34.2, 0.7, 7.8, 4.4, "Sync, auto-sync on"], [0.4, 97, 48.8, 3, "Committed · got 2 commits · pushed"]]' data-caption="Committed, got 2 commits from the server, pushed"><img loading="lazy" class="shot-light" src="shots/light/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[18, 13.8, 39.4, 40.5, "Keep mine, keep theirs, or keep both"]]' data-caption="Only the words that differ are lit" hidden><img loading="lazy" class="shot-light" src="shots/light/conflict.png" alt="Only the words that differ are lit" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/conflict.png" alt="Only the words that differ are lit" width="2880" height="1800"></div>
+              <div class="slide" data-caption="Autosaves and auto-sync: on or off, and after how long" hidden><img loading="lazy" class="shot-light" src="shots/light/habits.png" alt="Autosaves and auto-sync: on or off, and after how long" width="2000" height="1280"><img loading="lazy" class="shot-dark" src="shots/dark/habits.png" alt="Autosaves and auto-sync: on or off, and after how long" width="2000" height="1280"></div>
           </div>
-          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Sync</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Conflicts</button></div>
+          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Sync</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Conflicts</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>When</button></div>
           <div class="caption">Committed, got 2 commits from the server, pushed</div>
         </div>
       </div>
@@ -530,6 +537,8 @@
           <p>Plugins run shut off from the app and get only the rights they list. <a href="plugins.html">Write your own</a>.</p>
           <ul class="points">
             <li><svg><use href="#i-check"/></svg><span>The Plugins window installs, updates and removes them</span></li>
+            <li><svg><use href="#i-check"/></svg><span><b>Text format</b>: a bar with headings, bold, lists and tables, for those who come from Word</span></li>
+            <li><svg><use href="#i-check"/></svg><span><b>Word count</b>: the words of each section, with what is under it</span></li>
             <li><svg><use href="#i-check"/></svg><span>All accounts and git tokens in one place</span></li>
             <li><svg><use href="#i-check"/></svg><span>How much of each AI plan is used, and what the assistant spent</span></li>
           </ul>
@@ -538,10 +547,11 @@
           <div class="window">
             <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
               <div class="slide" data-caption="The Plugins window"><img loading="lazy" class="shot-light" src="shots/light/plugins.png" alt="The Plugins window" width="2000" height="1600"><img loading="lazy" class="shot-dark" src="shots/dark/plugins.png" alt="The Plugins window" width="2000" height="1600"></div>
+              <div class="slide" data-spots='[[14.7, 8, 36, 4, "A bar over the editor"]]' data-caption="Text format: headings, sizes, bold, lists and tables, as in a word processor" hidden><img loading="lazy" class="shot-light" src="shots/light/text-format.png" alt="Text format: headings, sizes, bold, lists and tables, as in a word processor" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/text-format.png" alt="Text format: headings, sizes, bold, lists and tables, as in a word processor" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[71, 5.2, 28.7, 45, "Words per section"]]' data-caption="Word count: the words of each section" hidden><img loading="lazy" class="shot-light" src="shots/light/word-count.png" alt="Word count: the words of each section" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/word-count.png" alt="Word count: the words of each section" width="2880" height="1800"></div>
               <div class="slide" data-caption="AI usage in Settings" hidden><img loading="lazy" class="shot-light" src="shots/light/usage.png" alt="AI usage in Settings" width="2000" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/usage.png" alt="AI usage in Settings" width="2000" height="1800"></div>
           </div>
-          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Plugins</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Word count</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>AI usage</button></div>
+          <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Plugins</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Text format</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Word count</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>AI usage</button></div>
           <div class="caption">The Plugins window</div>
         </div>
       </div>

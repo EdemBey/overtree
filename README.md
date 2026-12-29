@@ -41,14 +41,16 @@ Built with [Tauri 2](https://tauri.app): a Rust backend (`src-tauri/src/lib.rs`)
 
 - **Keeps all your LaTeX projects in one list:** Overleaf projects and any git-hosted ones, with who changed what since you last looked, your own groups, and a graph of co-authors.
 - **Edits and builds them locally,** with the PDF beside the source; each one points to the other.
+- **Takes you from a name to its place:** ⌘-click `\ref`, `\cite` or `\input`, and ask of any picture where it is used.
 - **Compares any two versions** word by word, and restores a whole version or a single file.
 - **Syncs with co-authors in one button.** Edits to different words of one paragraph merge by themselves.
+- **Keeps your text each time you pause,** on your computer only, to compare with or to restore.
 - **Keeps the `.bib` up to date from Zotero,** and finds, cites, adds and edits sources without leaving the editor.
 - **Has an AI assistant** that answers questions about your paper or edits it, with your own Claude Code, Codex, Antigravity or OpenCode, and marks its edits in the PDF.
 - **Draws tables and plots from CSV files** each time the paper is built.
 - **Keeps notes for each project:** goals, to-dos and decisions, for you and for the assistant.
 - **Highlights and notes on the PDF,** and search across the project and in the PDF.
-- **Takes plugins,** each shut off from the app.
+- **Takes plugins,** each shut off from the app: a formatting bar as in Word, a word count, or your own.
 - **Runs TeX in a sandbox** on macOS.
 
 ## Features
@@ -122,6 +124,22 @@ Build with pdfLaTeX, XeLaTeX, LuaLaTeX or LaTeX: a quick single pass (⌘↵, Ct
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/one-file.png">
   <img alt="The Results section built and shown alone" src="site/shots/light/one-file.png">
+</picture>
+
+**A drawing alone.** The same switch shows a file that only defines a drawing, a TikZ picture or a command that draws, in each way the paper uses it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/drawings.png">
+  <img alt="A file with a TikZ drawing, shown alone in the two ways the paper draws it" src="site/shots/light/drawings.png">
+</picture>
+
+**From a name to its place.** ⌘-click (Ctrl-click) goes from `\ref` to its `\label`, from `\cite` to the source, and from `\input` or `\includegraphics` to the file. The right-click menu has it too, on macOS and Windows.
+
+**Where it is used.** Right-click a file to list the lines that use it, or to learn that none does. *Show in PDF* finds pictures and drawings as well.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/uses.png">
+  <img alt="The two places that use a drawing, listed over the editor, and one of them marked in the PDF" src="site/shots/light/uses.png">
 </picture>
 
 **The right engine.** When a paper needs another one, OverTree says so and offers to switch.
@@ -254,11 +272,20 @@ Any two versions — git commits, Overleaf history versions, or your uncommitted
 
 ### Sync
 
-One button: commit (with a message written from the changes), fetch, merge, push. Optional auto-sync when you pause typing; a badge beside the button shows it is on. Sync refuses to publish new files that look like keys, secrets or TeX build output.
+One button: commit (with a message written from the changes), fetch, merge, push. Optional auto-sync when you pause typing; you choose after how long, and a badge beside the button shows it is on. Sync refuses to publish new files that look like keys, secrets or TeX build output.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/sync.png">
   <img alt="The status line after a Sync: committed, got 2 commits from the server, pushed; the PDF already shows the co-authors' changes" src="site/shots/light/sync.png">
+</picture>
+
+**Without a push.** ⌘S (Ctrl+S) saves and commits on your computer; the next Sync sends it.
+
+**Autosaves.** After 30 seconds without typing, OverTree keeps your files as they are. Compare lists the last 200 autosaves, to look at or to restore. They are kept apart from your branch, and neither Sync nor `git push` sends them. You choose the time, or switch them off.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/habits.png">
+  <img alt="The window with autosaves and auto-sync: on or off, and after how long" src="site/shots/light/habits.png">
 </picture>
 
 **The message** is written from your changes. Read or change it before it is sent.
@@ -284,9 +311,14 @@ The Plugins window installs, updates and removes them. Each plugin runs shut off
   <img alt="The Plugins window, with the AI assistant installed and Word count available" src="site/shots/light/plugins.png">
 </picture>
 
-**Word count**, in the *Tools* menu, shows the words of each section.
+**Text format** puts a bar over the editor with headings, sizes, bold, lists, footnotes, formulas and tables, like a word processor. It writes plain LaTeX.
 
-**Text format** puts a bar over the editor with headings, sizes, bold, lists and tables, like a word processor.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/text-format.png">
+  <img alt="The bar of Text format over the editor: headings, size, bold, italic, insert" src="site/shots/light/text-format.png">
+</picture>
+
+**Word count**, in the *Tools* menu, shows the words of each section, and of all that is under it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/word-count.png">
