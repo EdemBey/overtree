@@ -117,7 +117,7 @@ function create(folder: string, isFolder: boolean) {
     row.after(box);
   };
   ask(isFolder ? "New folder's name" : "New file's name", isFolder ? "" : ".tex", put, async (name) => {
-    const rel = folder + name;
+    const rel = folder + (isFolder ? name : name.replace(/(\.(?:tex|bib|sty|cls|csv|tsv|txt|md))\.tex$/i, "$1")); // a whole name typed before the .tex that was there
     await change(p, () => invoke("create_entry", { path: p.path, rel, folder: isFolder }));
     if (!isOpen(p)) return;
     if (isFolder) rowOf(`${rel}/`)?.focus();

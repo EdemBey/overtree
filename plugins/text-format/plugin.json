@@ -1,7 +1,7 @@
 {
   "id": "text-format",
   "name": "Text format",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 2,
   "description": "A bar over the editor, as in a word processor: headings, text size, bold, italic, lists, footnotes, formulas and tables. It writes plain LaTeX.",
   "author": "OverTree",

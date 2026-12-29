@@ -672,8 +672,10 @@ async function reanchorHighlights(live: () => boolean) {
 /** Where a line is printed. SyncTeX knows a drawing or a command by the lines that use it, not by those that define it:
  * for a file that only defines, the first use that is in this PDF. */
 async function printedAt(rel: string, line: number): Promise<(Box & { page: number }) | undefined> {
-  const boxAt = async (f: string, l: number) => (await lineBoxes(previewPdf!, f, l))[0];
-  const own = await boxAt(rel, line);
+  // for a picture's line SyncTeX may name the text line above it too: the tallest of its boxes is the picture's
+  const boxAt = async (f: string, l: number) => (await lineBoxes(previewPdf!, f, l)).reduce<Rect | undefined>((a, b) => (a && a.h >= b.h ? a : b), undefined);
+  const drawn = rel !== asset && /\\includegraphics/.test((await read(rel)).split("\n")[line - 1] ?? "");
+  const own = drawn ? await boxAt(rel, line) : (await lineBoxes(previewPdf!, rel, line))[0];
   if (own) return own;
   const all = await readAll();
   const name = definedAt(all.get(rel) ?? "", line);

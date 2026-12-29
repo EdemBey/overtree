@@ -42,7 +42,7 @@
     {
       "id": "text-format",
       "name": "Text format",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "api": 2,
       "description": "A bar over the editor, as in a word processor: headings, text size, bold, italic, lists, footnotes, formulas and tables. It writes plain LaTeX.",
       "author": "OverTree",
@@ -63,12 +63,12 @@
         {
           "path": "plugin.json",
           "size": 473,
-          "sha256": "eba1e83192a02232e1d674f8d6dd9ae6801e42d33ca47b8dea2bfcd869637a04"
+          "sha256": "f12af257b75d612fcb8e2975b997b5bcbda754b7815884aa4b2741cce9e339c8"
         },
         {
           "path": "style.css",
-          "size": 570,
-          "sha256": "6155cd6f1dcb35120c782003c3809b594929766c1fcf6ab5ad9e93c823fe4b27"
+          "size": 713,
+          "sha256": "cbcebf6b48561b373d5572f1258f803c3f16c6c0d92fe48ae319654486a80f9f"
         }
       ]
     },
