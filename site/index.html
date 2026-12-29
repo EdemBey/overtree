@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OverTree — your Overleaf projects, on your desktop</title>
-<meta name="description" content="A desktop app for Overleaf and git LaTeX projects: edit, build, compare versions, sync with co-authors and work with an AI assistant, locally.">
+<title>OverTree — write LaTeX together, on your computer</title>
+<meta name="description" content="A free desktop app for LaTeX papers: write, build, compare versions and sync with co-authors through GitHub, GitLab, your own server or Overleaf. With an AI assistant, if you want one.">
 <script>
   // before first paint, so a dark page never flashes light
   // localStorage throws where storage is blocked (cookies off): then only the system's theme counts
@@ -246,8 +246,8 @@
 <main>
   <div class="hero wrap">
     <a class="chip" id="ver" href="https://github.com/EdemBey/overtree/releases/latest">Free and open source · macOS, Windows, Linux</a>
-    <h1>Your Overleaf projects, <em>on your desktop</em></h1>
-    <p class="lead">Edit LaTeX locally with the PDF beside the source, compare any two versions word by word, and sync with co-authors in one button. An AI assistant can help, with your own account.</p>
+    <h1>Write LaTeX together. <em>On your computer.</em></h1>
+    <p class="lead">Keep the PDF beside the source, compare any two versions word by word, and sync in one button through GitHub, GitLab, your own server, or Overleaf if you still want it. An AI assistant can help, with your own account.</p>
     <div class="cta">
       <a class="btn filled big" id="hero-dl" href="#download"><svg><use href="#i-down"/></svg><span>Download</span></a>
       <a class="btn outlined big" href="https://github.com/EdemBey/overtree"><svg><use href="#i-gh"/></svg>Source</a>
@@ -347,14 +347,17 @@
   <section id="features">
     <div class="wrap">
       <h2>What it does</h2>
-      <p class="sub">Everything Overleaf does for your paper, plus the parts it doesn't, in a native window. The paper and the people in the pictures are made up.</p>
+      <p class="sub">Write, build, share and compare a paper, in a native window. It is not an online editor: a co-author's work comes with a sync, not letter by letter. The paper and the people in the pictures are made up.</p>
       <div class="rows">
       <div class="row reveal">
         <div class="copy-col">
           <span class="eyebrow"><svg viewBox="0 0 24 24"><path d="M4 20q-.8 0-1.4-.6T2 18V6q0-.8.6-1.4T4 4h6l2 2h8q.8 0 1.4.6T22 8v10q0 .8-.6 1.4T20 20z"/></svg>Projects</span>
           <h3>Every paper in one list</h3>
-          <p>Overleaf projects and any git-hosted ones, fetched in the background at start-up.</p>
+          <p>Start a new one, clone one, or bring yours over from Overleaf. All are fetched in the background at start-up.</p>
           <ul class="points">
+            <li><svg><use href="#i-check"/></svg><span><b>New document</b> in any folder: no account, no server</span></li>
+            <li><svg><use href="#i-check"/></svg><span><b>Publish</b> makes a private GitHub repository for it, or takes the link of yours</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Overleaf projects too: sync them with a paid plan, or <a href="docs.html#start-overleaf">move them out of a free one</a></span></li>
             <li><svg><use href="#i-check"/></svg><span>Who changed what since you last looked, on each card and over the list</span></li>
             <li><svg><use href="#i-check"/></svg><span>Your own groups: fold one, or drag a card past a header to move it</span></li>
             <li><svg><use href="#i-check"/></svg><span>A graph of projects and co-authors: a shared person pulls projects together</span></li>
@@ -390,11 +393,11 @@
               <div class="slide" data-spots='[[18.3, 31, 39.4, 10, "Selected in the source"], [62.8, 53.6, 32, 3.8, "…marked in the PDF"]]' data-caption="A sentence selected in the source, marked in the PDF"><img loading="lazy" class="shot-light" src="shots/light/selection.png" alt="A sentence selected in the source, marked in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/selection.png" alt="A sentence selected in the source, marked in the PDF" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[15, 9, 42.8, 28.6, "9 lines in 5 files, matches lit"]]' data-caption="Every match across the project’s files" hidden><img loading="lazy" class="shot-light" src="shots/light/search.png" alt="Every match across the project’s files" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/search.png" alt="Every match across the project’s files" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[78.3, 8.7, 20.8, 4.2, "Find in the PDF"], [69.4, 38.4, 4.8, 3, "Current match"]]' data-caption="Every match marked, the current one in orange" hidden><img loading="lazy" class="shot-light" src="shots/light/find-pdf.png" alt="Every match marked, the current one in orange" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/find-pdf.png" alt="Every match marked, the current one in orange" width="2880" height="1800"></div>
-              <div class="slide" data-spots='[[26.8, 21.3, 49.2, 8.8, "Completion"]]' data-caption="The papers of the .bib, offered as you cite" hidden><img loading="lazy" class="shot-light" src="shots/light/complete.png" alt="The papers of the .bib, offered as you cite" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/complete.png" alt="The papers of the .bib, offered as you cite" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[36.6, 21, 48.8, 9, "Completion"]]' data-caption="The papers of the .bib, offered as you cite" hidden><img loading="lazy" class="shot-light" src="shots/light/complete.png" alt="The papers of the .bib, offered as you cite" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/complete.png" alt="The papers of the .bib, offered as you cite" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[63.2, 0.9, 14.6, 3.6, "Whole document, or this file"]]' data-caption="One section of a long paper, built and shown alone" hidden><img loading="lazy" class="shot-light" src="shots/light/one-file.png" alt="One section of a long paper, built and shown alone" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/one-file.png" alt="One section of a long paper, built and shown alone" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[14.7, 8, 42.6, 10.4, "Every place that uses it"], [67.8, 57.4, 21.9, 2.8, "…and one of them, in the PDF"]]' data-caption="Where a drawing or a picture is used; a click shows the place in the PDF" hidden><img loading="lazy" class="shot-light" src="shots/light/uses.png" alt="Where a drawing or a picture is used; a click shows the place in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/uses.png" alt="Where a drawing or a picture is used; a click shows the place in the PDF" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[62.8, 16, 23, 13, "The drawing, without the paper"]]' data-caption="A file that only defines a drawing, shown alone in each way the paper draws it" hidden><img loading="lazy" class="shot-light" src="shots/light/drawings.png" alt="A file that only defines a drawing, shown alone in each way the paper draws it" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/drawings.png" alt="A file that only defines a drawing, shown alone in each way the paper draws it" width="2880" height="1800"></div>
-              <div class="slide" data-spots='[[7.4, 26.5, 15.2, 18.4, "Right click"]]' data-caption="Files and folders: new, rename, delete" hidden><img loading="lazy" class="shot-light" src="shots/light/file-menu.png" alt="Files and folders: new, rename, delete" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/file-menu.png" alt="Files and folders: new, rename, delete" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[7.4, 26.5, 15.2, 24.4, "Right click"]]' data-caption="Files and folders: new, rename, move, delete" hidden><img loading="lazy" class="shot-light" src="shots/light/file-menu.png" alt="Files and folders: new, rename, move, delete" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/file-menu.png" alt="Files and folders: new, rename, move, delete" width="2880" height="1800"></div>
           </div>
           <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>Source ↔ PDF</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Project search</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Find in PDF</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Completion</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>One file</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Where used</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Drawings</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>Files</button></div>
           <div class="caption">A sentence selected in the source, marked in the PDF</div>
@@ -438,7 +441,7 @@
         <div class="stage">
           <div class="window">
             <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
-              <div class="slide" data-spots='[[15.2, 8.6, 40.6, 9.6, "Fill in the form"]]' data-caption="A data file, and the form that makes a plot of it"><img loading="lazy" class="shot-light" src="shots/light/data.png" alt="A data file, and the form that makes a plot of it" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/data.png" alt="A data file, and the form that makes a plot of it" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[15.2, 8.6, 40.6, 12.4, "Fill in the form"]]' data-caption="A data file, and the form that makes a plot of it"><img loading="lazy" class="shot-light" src="shots/light/data.png" alt="A data file, and the form that makes a plot of it" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/data.png" alt="A data file, and the form that makes a plot of it" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[17.8, 84.4, 39.6, 11, "The command"], [66, 32, 26, 31, "The plot"]]' data-caption="The command it wrote, and the plot in the PDF" hidden><img loading="lazy" class="shot-light" src="shots/light/plot.png" alt="The command it wrote, and the plot in the PDF" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/plot.png" alt="The command it wrote, and the plot in the PDF" width="2880" height="1800"></div>
           </div>
           <div class="chips"><button aria-pressed="true"><svg><use href="#i-check"/></svg>The form</button><button aria-pressed="false"><svg><use href="#i-check"/></svg>The plot</button></div>
@@ -472,7 +475,9 @@
           <h3>Sync with co-authors in one button</h3>
           <p>Commit with a message written from the changes, fetch, merge, push. Or turn on auto-sync, and choose after how long.</p>
           <ul class="points">
+            <li><svg><use href="#i-check"/></svg><span><b>Fetch</b> only brings your co-authors' work, to read before you merge it</span></li>
             <li><svg><use href="#i-check"/></svg><span><kbd>⌘S</kbd> commits on your computer; the next Sync sends it</span></li>
+            <li><svg><use href="#i-check"/></svg><span>Wrote something you don't want? Discard it and take the server's version. Compare still has yours</span></li>
             <li><svg><use href="#i-check"/></svg><span>Autosaves keep your text every time you pause, to compare with or to restore. They never leave your computer</span></li>
             <li><svg><use href="#i-check"/></svg><span>Edits to different words of one paragraph merge by themselves</span></li>
             <li><svg><use href="#i-check"/></svg><span>Real conflicts are settled in the editor: keep mine, keep theirs or keep both</span></li>
@@ -482,7 +487,7 @@
         <div class="stage">
           <div class="window">
             <div class="chrome"><i></i><i></i><i></i><span>OverTree</span></div>
-              <div class="slide" data-spots='[[34.2, 0.7, 7.8, 4.4, "Sync, auto-sync on"], [0.4, 97, 48.8, 3, "Committed · got 2 commits · pushed"]]' data-caption="Committed, got 2 commits from the server, pushed"><img loading="lazy" class="shot-light" src="shots/light/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"></div>
+              <div class="slide" data-spots='[[34.2, 0.7, 11.6, 4.4, "Sync, Fetch, auto-sync on"], [0.4, 97, 48.8, 3, "Committed · got 2 commits · pushed"]]' data-caption="Committed, got 2 commits from the server, pushed"><img loading="lazy" class="shot-light" src="shots/light/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/sync.png" alt="Committed, got 2 commits from the server, pushed" width="2880" height="1800"></div>
               <div class="slide" data-spots='[[18, 13.8, 39.4, 40.5, "Keep mine, keep theirs, or keep both"]]' data-caption="Only the words that differ are lit" hidden><img loading="lazy" class="shot-light" src="shots/light/conflict.png" alt="Only the words that differ are lit" width="2880" height="1800"><img loading="lazy" class="shot-dark" src="shots/dark/conflict.png" alt="Only the words that differ are lit" width="2880" height="1800"></div>
               <div class="slide" data-caption="Autosaves and auto-sync: on or off, and after how long" hidden><img loading="lazy" class="shot-light" src="shots/light/habits.png" alt="Autosaves and auto-sync: on or off, and after how long" width="2000" height="1280"><img loading="lazy" class="shot-dark" src="shots/dark/habits.png" alt="Autosaves and auto-sync: on or off, and after how long" width="2000" height="1280"></div>
           </div>
