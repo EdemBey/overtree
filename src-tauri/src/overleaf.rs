@@ -508,7 +508,7 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 }
 
 /// The answer of a git command as it is: `run_git` is for text.
-fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = git(path).args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
     if out.status.success() { Ok(out.stdout) } else { Err(brief(&String::from_utf8_lossy(&out.stderr))) }
 }

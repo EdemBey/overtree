@@ -1484,7 +1484,7 @@ fn mine_and_theirs(name: &str) -> (Tmp, PathBuf, PathBuf) {
 
 /// Everything a discard must leave alone when it does not happen.
 fn whole(p: &Path) -> (String, String, Vec<(String, Vec<u8>)>) {
-    let mut files: Vec<String> = g(p, &["ls-files", "--cached", "--others"]).lines().map(String::from).collect();
+    let mut files: Vec<String> = g(p, &["ls-files", "-z", "--cached", "--others"]).split('\0').map(String::from).collect();
     files.sort();
     let read = files.into_iter().filter_map(|f| Some((f.clone(), fs::read(p.join(f)).ok()?))).collect();
     (g(p, &["rev-parse", "HEAD"]), g(p, &["status", "--porcelain"]), read)
@@ -1580,6 +1580,12 @@ fn a_discard_never_writes_over_a_file_that_is_not_kept() {
         g(&them, &["push", "-q"]);
         g(&me, &["fetch", "-q"]);
         let before = whole(&me);
+        if mine == "Notes.LOG" && cfg!(target_os = "linux") {
+            // two files there, so nothing is in the way
+            discard(&me, &look(&me).unwrap().0.key).unwrap();
+            assert_eq!(fs::read_to_string(me.join(mine)).unwrap(), "mine, kept nowhere\n");
+            continue;
+        }
         let said = look(&me).unwrap_err();
         assert!(said.contains(mine), "{said}");
         assert!(discard(&me, "any").is_err());
@@ -1611,6 +1617,83 @@ fn a_discard_that_cannot_keep_or_cannot_finish_loses_nothing() {
         let said = discard(&me, &look(&me).unwrap().0.key);
         lock(&me.join("ch"), 0o755);
         assert_eq!(said.unwrap().1, ["ch/new é.tex"]);
+    }
+}
+
+#[test]
+fn a_discard_names_what_the_next_sync_would_still_send() {
+    // my own .gitignore was hiding a file; without it the file is an ordinary new one
+    let (_d, me, _) = mine_and_theirs("discard-hidden");
+    fs::write(me.join(".gitignore"), "private-notes.txt\n").unwrap();
+    fs::write(me.join("private-notes.txt"), "for me alone\n").unwrap();
+    fs::write(me.join("id_rsa"), "key\n").unwrap(); // a sync refuses this one by itself
+    assert_eq!(discard(&me, &look(&me).unwrap().0.key).unwrap().1, ["private-notes.txt"]);
+    // a file git was told not to look for: its absence is no deletion, after the discard either
+    let (_d, me, _) = mine_and_theirs("discard-absent");
+    g(&me, &["checkout", "-q", "--", "old.tex"]);
+    g(&me, &["update-index", "--skip-worktree", "old.tex"]);
+    fs::remove_file(me.join("old.tex")).unwrap();
+    assert!(discard(&me, &look(&me).unwrap().0.key).unwrap().1.is_empty());
+    assert_eq!(g(&me, &["status", "--porcelain"]), "");
+    // a co-author deleted a file, and it cannot be removed here
+    #[cfg(unix)]
+    {
+        let (_d, me, them) = mine_and_theirs("discard-undeleted");
+        discard(&me, &look(&me).unwrap().0.key).unwrap();
+        fs::create_dir(them.join("fig")).unwrap();
+        fs::write(them.join("fig/a.tex"), "a\n").unwrap();
+        sync(&them, "Figure").unwrap();
+        sync(&me, "").unwrap();
+        fs::remove_file(them.join("fig/a.tex")).unwrap();
+        sync(&them, "No figure").unwrap();
+        g(&me, &["fetch", "-q"]);
+        fs::write(me.join("main.tex"), "bad\n").unwrap();
+        fs::write(me.join(".gitignore"), "mine.txt\n").unwrap();
+        fs::write(me.join("mine.txt"), "mine\n").unwrap();
+        let lock = |mode| fs::set_permissions(me.join("fig"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        lock(0o555);
+        let said = discard(&me, &look(&me).unwrap().0.key);
+        lock(0o755);
+        assert_eq!(said.unwrap().1, ["fig/a.tex", "mine.txt"]);
+    }
+}
+
+#[test]
+fn a_discard_whose_branch_cannot_move_puts_everything_back() {
+    let (_d, me, _) = mine_and_theirs("discard-ref");
+    g(&me, &["add", "ch"]); // staged by hand: that comes back too
+    let before = whole(&me);
+    let key = look(&me).unwrap().0.key;
+    let lock = me.join(".git/refs/heads/main.lock"); // another git at work
+    fs::write(&lock, "").unwrap();
+    let said = discard(&me, &key).unwrap_err();
+    fs::remove_file(lock).unwrap();
+    assert!(said.contains("is in Compare"), "{said}");
+    assert_eq!(whole(&me), before);
+    assert!(!me.join(".git/index.overtree-discard").exists());
+}
+
+#[test]
+fn a_step_that_stopped_half_way_gives_back_a_file_whose_place_the_server_took() {
+    for (n, (mine, theirs)) in [("Notes.tex", "notes.tex"), ("chap", "chap/a.tex"), ("win.tex", "win.tex")].into_iter().enumerate() {
+        let (_d, me, them) = mine_and_theirs(&format!("discard-swap{n}"));
+        g(&me, &["config", "core.autocrlf", if n == 2 { "true" } else { "false" }]);
+        fs::write(me.join(mine), "mine\n").unwrap();
+        fs::create_dir_all(them.join(theirs).parent().unwrap()).unwrap();
+        fs::write(them.join(theirs), "theirs\n").unwrap();
+        sync(&them, "Same place").unwrap();
+        g(&me, &["fetch", "-q"]);
+        let (see, tree) = look(&me).unwrap();
+        let to = see.server.unwrap().to;
+        // git removed mine and wrote theirs, then stopped
+        g(&me, &["read-tree", &tree]);
+        fs::remove_file(me.join(mine)).unwrap();
+        fs::create_dir_all(me.join(theirs).parent().unwrap()).unwrap();
+        fs::write(me.join(theirs), git_bytes(&me, &["cat-file", "--filters", &format!("{to}:{theirs}")]).unwrap()).unwrap();
+        put_back(&me, &tree, &to);
+        assert_eq!(fs::read_to_string(me.join(mine)).unwrap().trim_end(), "mine", "{mine}");
+        assert!(!me.join("their.tex").exists());
+        assert!(mine != "chap" || me.join("chap").is_file());
     }
 }
 
@@ -1669,25 +1752,30 @@ fn a_discard_refuses_what_git_does_not_look_at_or_would_mix_up() {
         assert!(look(&me).unwrap_err().contains("old.tex"), "{flag}");
         assert_eq!(fs::read_to_string(me.join("old.tex")).unwrap(), "my own\n");
     }
-    // the same name to macOS, two names to git; elsewhere two files, and mine stays
-    let (_d, me, them) = mine_and_theirs("discard-accent");
-    fs::write(me.join("caf\u{e9}.log"), "mine\n").unwrap();
-    g(&them, &["config", "core.precomposeunicode", "false"]);
-    fs::write(them.join("cafe\u{301}.log"), "theirs\n").unwrap();
-    g(&them, &["add", "-f", "."]);
-    g(&them, &["commit", "-q", "-m", "Accent"]);
-    g(&them, &["push", "-q"]);
-    g(&me, &["fetch", "-q"]);
-    match look(&me) {
-        Err(e) => assert!(e.contains("caf") && !cfg!(target_os = "linux"), "{e}"),
-        Ok((see, _)) => drop(discard(&me, &see.key).unwrap()),
+    // the same name to macOS, two names to git; elsewhere two files, and mine stays. A file on both sides, and one
+    // where the other has a folder
+    for (n, (mine, theirs)) in [("caf\u{e9}.log", "cafe\u{301}.log"), ("caf\u{e9}.log", "cafe\u{301}.log/a.tex"), ("caf\u{e9}/x.log", "cafe\u{301}")].into_iter().enumerate() {
+        let (_d, me, them) = mine_and_theirs(&format!("discard-accent{n}"));
+        fs::create_dir_all(me.join(mine).parent().unwrap()).unwrap();
+        fs::write(me.join(mine), "mine\n").unwrap();
+        g(&them, &["config", "core.precomposeunicode", "false"]);
+        fs::create_dir_all(them.join(theirs).parent().unwrap()).unwrap();
+        fs::write(them.join(theirs), "theirs\n").unwrap();
+        g(&them, &["add", "-f", "."]);
+        g(&them, &["commit", "-q", "-m", "Accent"]);
+        g(&them, &["push", "-q"]);
+        g(&me, &["fetch", "-q"]);
+        match look(&me) {
+            Err(e) => assert!(e.contains("caf") && !cfg!(target_os = "linux"), "{e}"),
+            Ok((see, _)) => drop(discard(&me, &see.key).unwrap()),
+        }
+        assert_eq!(fs::read_to_string(me.join(mine)).unwrap(), "mine\n");
     }
-    assert_eq!(fs::read_to_string(me.join("caf\u{e9}.log")).unwrap(), "mine\n");
 }
 
 #[test]
 fn a_discard_leaves_the_text_in_a_submodule_alone() {
-    let (d, me, _) = mine_and_theirs("discard-submodule");
+    let (d, me, them) = mine_and_theirs("discard-submodule");
     let sub = d.0.join("sub");
     fs::create_dir(&sub).unwrap();
     g(&sub, &["init", "-q"]);
@@ -1703,7 +1791,62 @@ fn a_discard_leaves_the_text_in_a_submodule_alone() {
     fs::write(me.join("main.tex"), "bad\n").unwrap();
     discard(&me, &look(&me).unwrap().0.key).unwrap();
     assert_eq!(fs::read_to_string(me.join("sub/s.tex")).unwrap(), "my text\n");
+    // a repository inside that moved on is not taken back, and a sync would send where it is: the user hears of it
+    g(&me.join("sub"), &["-c", "user.name=s", "-c", "user.email=s@example.org", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "Mine"]);
+    assert_eq!(discard(&me, &look(&me).unwrap().0.key).unwrap().1, ["sub"]);
+    // a co-author makes a folder of it: my text in there is in no history of the project
+    fs::write(me.join("sub/s.tex"), "more of mine\n").unwrap();
+    g(&them, &["pull", "-q"]);
+    g(&them, &["rm", "-q", "--cached", "sub"]);
+    let _ = fs::remove_dir_all(them.join("sub"));
+    fs::create_dir(them.join("sub")).unwrap();
+    fs::write(them.join("sub/s.tex"), "theirs\n").unwrap();
+    sync(&them, "A folder").unwrap();
+    g(&me, &["fetch", "-q"]);
+    assert!(look(&me).unwrap_err().contains("sub"));
+    assert_eq!(fs::read_to_string(me.join("sub/s.tex")).unwrap(), "more of mine\n");
     assert_ne!(fs::read_to_string(me.join("main.tex")).unwrap(), "bad\n");
+}
+
+#[test]
+fn a_discard_is_not_refused_for_line_ends_that_git_calls_clean() {
+    let (_d, me, them) = mine_and_theirs("discard-eol");
+    fs::write(them.join("win.tex"), "a\r\nb\r\n").unwrap();
+    sync(&them, "From Windows").unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    fs::write(them.join(".gitattributes"), "*.tex text\n").unwrap(); // the file stays as it was stored
+    g(&them, &["add", ".gitattributes"]);
+    g(&them, &["commit", "-q", "-m", "Attributes"]);
+    g(&them, &["push", "-q"]);
+    g(&me, &["fetch", "-q"]);
+    fs::write(me.join("main.tex"), "bad\n").unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    fs::write(them.join("win.tex"), "a\r\nb\r\nc\r\n").unwrap();
+    g(&them, &["add", "-A"]);
+    g(&them, &["commit", "-q", "-m", "Edited"]);
+    g(&them, &["push", "-q"]);
+    g(&me, &["fetch", "-q"]);
+    fs::write(me.join("main.tex"), "bad again\n").unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    assert!(fs::read_to_string(me.join("win.tex")).unwrap().contains('c'));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_step_that_stopped_half_way_takes_a_link_away_too() {
+    let (_d, me, them) = mine_and_theirs("discard-link");
+    std::os::unix::fs::symlink("main.tex", them.join("link.tex")).unwrap();
+    sync(&them, "Link").unwrap();
+    g(&me, &["fetch", "-q"]);
+    let (see, tree) = look(&me).unwrap();
+    let before = whole(&me);
+    let staged = g(&me, &["write-tree"]);
+    g(&me, &["read-tree", &tree]);
+    std::os::unix::fs::symlink("main.tex", me.join("link.tex")).unwrap();
+    put_back(&me, &tree, &see.server.unwrap().to);
+    g(&me, &["read-tree", &staged]);
+    assert!(me.join("link.tex").symlink_metadata().is_err());
+    assert_eq!(whole(&me), before);
 }
 
 #[test]

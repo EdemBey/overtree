@@ -6,7 +6,7 @@ import { autoResolve, findConflicts } from "./conflicts";
 import { autosaveDue, autoSyncDue, backoff, pausedReason, pollDue, type AutoState } from "./autosync";
 import { commitMessage, type FileDiff, type Heading } from "./compare";
 import type { Discard, GitState, Incoming, Project } from "./types";
-import { $, el, errorSeen, fail, FORBIDDEN, setErrorSeen, status } from "./util";
+import { $, el, errorSeen, fail, FORBIDDEN, say, setErrorSeen, status } from "./util";
 import { HALF_HOUR, checkAll, checkedAt, popup } from "./home";
 import { buildTree, compile, engineSel, file, fromDisk, isOpen, jump, lockSlot, mainKey, mainSel, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setMyName, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
 import { enterCompare, isDiscard, showCompare, toCommit } from "./compareView";
@@ -750,8 +750,8 @@ export async function discardChanges() {
     await autosaved;
     await save();
     let note = "";
-    const late = new Promise((_, no) => setTimeout(no, 30_000, "it did not answer in 30 seconds"));
-    if (!git?.local) await Promise.race([fetchFrom(p), late]).catch((e) => {
+    const late = () => new Promise((_, no) => setTimeout(no, 30_000, "it did not answer in 30 seconds"));
+    if (!git?.local) await Promise.race([fetchFrom(p), late()]).catch((e) => {
       const err = String(e);
       note = `The server could not be asked (${err.startsWith("AUTH_REQUIRED:") ? "it wants a token" : why(err)}). This goes back to what was last fetched from it; there may be newer work.`;
     });
@@ -772,12 +772,14 @@ export async function discardChanges() {
         const left = await invoke<string[]>("discard_changes", { path: p.path, key: d.key });
         if (restored?.path === p.path) restored = null;
         localStorage.removeItem(unreviewedKey(p.path)); // the agent's edits went with the rest
-        if (!isOpen(p)) return;
-        if (left.length && autoBox.checked) autoBox.click(); // it would send them before the user can delete them
+        const still = left.length ? `Not as on the server, and the next Sync would send them: ${left.join(", ")}. Auto-sync is off until you switch it on again` : "";
+        if (left.length) localStorage.setItem(`autosync:${p.path}`, "0"); // it would send them before the user can do that
+        if (!isOpen(p)) return void (still && (project ? status : say)(`${p.name}: ${still}`, true));
+        if (left.length && autoBox.checked) autoBox.click();
         showCompare(false);
         const gone = await afterGit(p);
         const n = d.server?.commits.length ?? 0;
-        said = `Discarded: the project is ${d.server ? `as on the server${n ? `, with ${n} new commit${n === 1 ? "" : "s"}` : ""}` : "as in your last commit"}. What you had is in Compare, as “Before discarding my changes”${gone ? `. ${gone}` : ""}${left.length ? `. Could not be removed, so delete them yourself or the next Sync sends them: ${left.join(", ")}. Auto-sync is off until you switch it on again` : ""}`;
+        said = `Discarded: the project is ${d.server ? `as on the server${n ? `, with ${n} new commit${n === 1 ? "" : "s"}` : ""}` : "as in your last commit"}. What you had is in Compare, as “Before discarding my changes”${gone ? `. ${gone}` : ""}${still ? `. ${still}` : ""}`;
         return status(said, !!left.length);
       } catch (e) {
         if (String(e) !== "CHANGED") throw e;
