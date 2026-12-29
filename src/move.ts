@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { el, say as sayHome, status } from "./util";
 import { repoName } from "./repoName";
+import type { Discard } from "./types";
 import { project } from "./editor";
 import { showCopy } from "./home";
 import { askServer, publish } from "./sync";
@@ -126,6 +127,38 @@ export function offerServer(name: string): Promise<boolean> {
   );
   go.focus();
   return new Promise((done) => dlg.addEventListener("close", () => done(yes)));
+}
+
+// ---- going back to the server's version ----
+
+/** Asks whether what the user changed may go. `note`: what to know before that, in red. Anything but the two buttons is a no. */
+export function confirmDiscard(d: Discard, note: string): Promise<"discard" | "see" | ""> {
+  const { dlg, body } = dialog("Discard my changes?");
+  const list = (title: string, items: string[]) => {
+    if (!items.length) return [];
+    const l = el("ul", "mv-files");
+    l.append(...items.map((t) => el("li", "", t)));
+    return [el("h3", "", `${title} (${items.length})`), l];
+  };
+  const said = { removed: " · yours alone: removed from this computer", back: "", returned: " · you deleted it: it comes back" };
+  let choice: "discard" | "see" | "" = "";
+  const pick = (c: typeof choice) => () => ((choice = c), dlg.close());
+  const cancel = button("Cancel", () => dlg.close());
+  const acts = el("div", "row");
+  acts.append(cancel, button("Discard my changes", pick("discard"), "danger"));
+  if (d.server?.commits.length) acts.append(el("span", "sp"), button("See theirs in Compare", pick("see"), "quiet"));
+  body.append(
+    ...(note ? [el("p", "mv-must mv-danger", note)] : []),
+    el("p", "", d.server ? "The project becomes what the server has. Nothing of yours is sent there." : "This project has no server for its branch, so it goes back to your last commit. The commits themselves stay."),
+    ...list("Your files that change", d.files.map(([f, what]) => f + said[what])),
+    ...list("Your commits that are not on the server", d.commits.map((c) => c.summary)),
+    ...list("New from the server", (d.server?.commits ?? []).map((c) => `${c.author}: ${c.summary}`)),
+    ...list("Not touched, and not kept in the history: private, built or ignored", d.stay),
+    el("p", "muted", `What you have now is kept on this computer first: Compare lists it as “Before discarding my changes”, and can bring it back${d.files.some(([f]) => /(^|\/)\.gitignore$/.test(f)) ? ", except .gitignore, which Restore leaves alone" : ""}.${d.server?.commits.length ? " Bringing back all of it takes the new work from the server out again; bringing back one file touches only that file." : ""}`),
+    acts,
+  );
+  cancel.focus();
+  return new Promise((done) => dlg.addEventListener("close", () => done(choice)));
 }
 
 // ---- an Overleaf project that has other files ----

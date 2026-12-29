@@ -1,5 +1,6 @@
 //! Tests of the crate root and of `overleaf`, `sync`, `synctex` and `tex`.
 use super::*;
+use std::collections::HashSet;
 
 #[test]
 fn inputs_hash_sees_only_what_tex_reads() {
@@ -1460,6 +1461,529 @@ fn sync_commits_merges_and_pushes() {
     assert_eq!(sync(&them, "").unwrap(), "Got 2 commits from the server");
     fs::write(them.join("main.tex"), "one\ntwo\n").unwrap();
     assert_eq!(sync(&them, " ").unwrap(), "Committed “Update” · pushed");
+}
+
+/// A project with work of mine and news on the server: a commit that is not sent, a changed file, a new one, a deleted one.
+fn mine_and_theirs(name: &str) -> (Tmp, PathBuf, PathBuf) {
+    let (d, me, them) = server_and_clones(name);
+    fs::write(me.join("old.tex"), "old\n").unwrap();
+    sync(&me, "Old").unwrap();
+    g(&them, &["pull", "-q"]);
+    fs::write(them.join("main.tex"), "one\ntwo\nthree\ntheirs\n").unwrap();
+    fs::write(them.join("their.tex"), "their\n").unwrap();
+    sync(&them, "Their news").unwrap();
+    fs::write(me.join("main.tex"), "one, bad\ntwo\nthree\n").unwrap();
+    commit(&me, "Bad idea", &mut vec![]).unwrap();
+    fs::write(me.join("main.tex"), "one, worse\ntwo\nthree\n").unwrap();
+    fs::create_dir(me.join("ch")).unwrap();
+    fs::write(me.join("ch/new é.tex"), "new\n").unwrap();
+    fs::remove_file(me.join("old.tex")).unwrap();
+    g(&me, &["fetch", "-q"]);
+    (d, me, them)
+}
+
+/// Everything a discard must leave alone when it does not happen.
+fn whole(p: &Path) -> (String, String, Vec<(String, Vec<u8>)>) {
+    let mut files: Vec<String> = g(p, &["ls-files", "-z", "--cached", "--others"]).split('\0').map(String::from).collect();
+    files.sort();
+    let read = files.into_iter().filter_map(|f| Some((f.clone(), fs::read(p.join(f)).ok()?))).collect();
+    (g(p, &["rev-parse", "HEAD"]), g(p, &["status", "--porcelain"]), read)
+}
+
+#[test]
+fn a_discard_takes_the_servers_side_and_keeps_everything_that_was_here() {
+    let (d, me, _) = mine_and_theirs("discard");
+    let server = g(&d.0.join("server"), &["rev-parse", "main"]);
+    let last = g(&me, &["rev-parse", "HEAD"]);
+    fs::write(me.join("id_rsa"), "key\n").unwrap();
+    fs::write(me.join("main.aux"), "aux\n").unwrap();
+    let before = whole(&me);
+    let (see, _) = look(&me).unwrap();
+    assert_eq!(whole(&me), before, "looking changes nothing");
+    assert_eq!(see.files, [("ch/new é.tex".into(), "removed"), ("main.tex".into(), "back"), ("old.tex".into(), "returned")]);
+    let of = |c: &[Commit]| c.iter().map(|c| (c.author.clone(), c.summary.clone())).collect::<Vec<_>>();
+    assert_eq!(of(&see.commits), [("me".into(), "Bad idea".into())]);
+    assert_eq!(of(&see.server.as_ref().unwrap().commits), [("them".into(), "Their news".into())]);
+    assert_eq!(see.stay, ["id_rsa", "main.aux"]);
+
+    let (was, left) = discard(&me, &see.key).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(g(&me, &["rev-parse", "HEAD"]), server);
+    assert_eq!(g(&d.0.join("server"), &["rev-parse", "main"]), server);
+    assert_eq!(g(&me, &["status", "--porcelain"]), "?? id_rsa\n?? main.aux");
+    assert!(!me.join("ch").exists() && me.join("old.tex").exists() && me.join("their.tex").exists());
+    let st = git_state(me.clone()).unwrap();
+    assert_eq!((st.ahead, st.behind), (0, 0)); // the next sync has nothing of it to send
+    // Compare lists the files as they were, and the commit that is on no branch now, and nothing of the shared history
+    let kept = list_autosaves(me.clone());
+    assert_eq!(kept.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>(), ["Before discarding my changes", "Bad idea"]);
+    assert_eq!((kept[0].sha.clone(), kept[1].sha.clone()), (was.clone(), last));
+    run_git(git(&me).args(["-c", "gc.reflogExpire=now", "-c", "gc.reflogExpireUnreachable=now", "gc", "-q", "--prune=now"])).unwrap();
+    // and a restore brings it back, the new file too (it commits first, which private files stop, as ever)
+    fs::remove_file(me.join("id_rsa")).unwrap();
+    fs::remove_file(me.join("main.aux")).unwrap();
+    restore(&me, &was, None, "Before restoring").unwrap();
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one, worse\ntwo\nthree\n");
+    assert!(me.join("ch/new é.tex").exists() && !me.join("old.tex").exists());
+}
+
+#[test]
+fn a_discard_keeps_what_was_all_committed_and_no_autosave_would_have() {
+    let (_d, me, _) = mine_and_theirs("discard-committed");
+    commit(&me, "And worse", &mut vec![]).unwrap();
+    assert!(!autosave(&me).unwrap()); // the files are those of the last commit
+    let (see, _) = look(&me).unwrap();
+    assert_eq!(see.commits.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>().len(), 2);
+    let (was, left) = discard(&me, &see.key).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(g(&me, &["show", &format!("{was}:main.tex")]), "one, worse\ntwo\nthree");
+    let kept: HashSet<String> = list_autosaves(me.clone()).into_iter().map(|c| c.summary).collect();
+    assert_eq!(kept, ["Before discarding my changes", "Bad idea", "And worse"].map(String::from).into());
+}
+
+#[test]
+fn a_discard_is_only_of_what_was_shown() {
+    let (_d, me, them) = mine_and_theirs("discard-stale");
+    let stale = |key: &str| {
+        let before = whole(&me);
+        assert_eq!(discard(&me, key).unwrap_err(), "CHANGED");
+        assert_eq!(whole(&me), before);
+        assert!(list_autosaves(me.clone()).is_empty());
+    };
+    let key = || look(&me).unwrap().0.key;
+    let k = key();
+    fs::write(me.join("main.tex"), "typed since\n").unwrap();
+    stale(&k);
+    let k = key();
+    commit(&me, "Since", &mut vec![]).unwrap();
+    stale(&k);
+    let k = key();
+    fs::write(them.join("their.tex"), "more\n").unwrap();
+    sync(&them, "More news").unwrap();
+    g(&me, &["fetch", "-q"]);
+    stale(&k);
+    discard(&me, &key()).unwrap();
+}
+
+#[test]
+fn a_discard_never_writes_over_a_file_that_is_not_kept() {
+    // mine is ignored, private or built; theirs has a file in its place, a folder there, or a file where my folder is
+    for (n, (mine, theirs)) in [("data/run.log", "data/run.log"), ("Notes.LOG", "notes.log"), (".overtree/notes.json", ".overtree/notes.json"), ("x.aux", "x.aux/a.tex"), ("out/a.key", "out"), ("secret.txt", "secret.txt")].into_iter().enumerate() {
+        let (_d, me, them) = mine_and_theirs(&format!("discard-over{n}"));
+        fs::write(me.join(".git/info/exclude"), "secret.txt\n").unwrap();
+        for (p, f, text) in [(&me, mine, "mine, kept nowhere\n"), (&them, theirs, "theirs\n")] {
+            fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+            fs::write(p.join(f), text).unwrap();
+        }
+        g(&them, &["add", "-f", theirs]);
+        g(&them, &["commit", "-q", "-m", "In the way"]);
+        g(&them, &["push", "-q"]);
+        g(&me, &["fetch", "-q"]);
+        let before = whole(&me);
+        if mine == "Notes.LOG" && cfg!(target_os = "linux") {
+            // two files there, so nothing is in the way
+            discard(&me, &look(&me).unwrap().0.key).unwrap();
+            assert_eq!(fs::read_to_string(me.join(mine)).unwrap(), "mine, kept nowhere\n");
+            continue;
+        }
+        let said = look(&me).unwrap_err();
+        assert!(said.contains(mine), "{said}");
+        assert!(discard(&me, "any").is_err());
+        assert_eq!(whole(&me), before);
+        assert_eq!(fs::read_to_string(me.join(mine)).unwrap(), "mine, kept nowhere\n");
+    }
+}
+
+#[test]
+fn a_discard_that_cannot_keep_or_cannot_finish_loses_nothing() {
+    let (_d, me, _) = mine_and_theirs("discard-fails");
+    let before = whole(&me);
+    let key = look(&me).unwrap().0.key;
+    g(&me, &["update-ref", DISCARDED, "HEAD"]); // a ref where the folder of refs should be: nothing can be kept
+    assert!(discard(&me, &key).unwrap_err().starts_with("Nothing was discarded"));
+    assert_eq!(whole(&me), before);
+    g(&me, &["update-ref", "-d", DISCARDED]);
+    #[cfg(unix)]
+    {
+        let lock = |dir: &Path, mode| fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        // a file that has to change and cannot: nothing is left half done
+        lock(&me, 0o555);
+        let said = discard(&me, &key);
+        lock(&me, 0o755);
+        assert!(said.is_err(), "{said:?}");
+        assert_eq!(whole(&me), before);
+        // a new file that cannot be removed: git goes on, and the user is told
+        lock(&me.join("ch"), 0o555);
+        let said = discard(&me, &look(&me).unwrap().0.key);
+        lock(&me.join("ch"), 0o755);
+        assert_eq!(said.unwrap().1, ["ch/new é.tex"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discard_does_not_take_a_link_for_the_file_it_leads_to() {
+    use std::os::unix::fs::symlink;
+    let (d, me, them) = mine_and_theirs("discard-links");
+    fs::write(me.join(".git/info/exclude"), "data.csv\n").unwrap();
+    fs::write(me.join("data.csv"), "mine, kept nowhere\n").unwrap();
+    symlink("data.csv", me.join("latest.csv")).unwrap();
+    fs::write(them.join("data.csv"), "theirs\n").unwrap();
+    sync(&them, "Data").unwrap();
+    g(&me, &["fetch", "-q"]);
+    assert!(look(&me).unwrap_err().contains("data.csv"));
+    assert_eq!(fs::read_to_string(me.join("data.csv")).unwrap(), "mine, kept nowhere\n");
+    // a folder of mine that is a link now: what it leads to is outside the project, and an undo leaves it alone
+    let out = d.0.join("shared");
+    fs::create_dir(&out).unwrap();
+    fs::write(out.join("a.tex"), "a\n").unwrap();
+    fs::create_dir(them.join("figs")).unwrap();
+    fs::write(them.join("figs/a.tex"), "a\n").unwrap();
+    sync(&them, "Figures").unwrap();
+    g(&me, &["fetch", "-q"]);
+    symlink(&out, me.join("figs")).unwrap();
+    let tree = files_tree(&me).unwrap();
+    g(&me, &["read-tree", &tree]);
+    put_back(&me, &tree, "origin/main");
+    assert!(out.join("a.tex").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discard_that_cannot_put_a_file_back_says_so() {
+    let (_d, me, them) = mine_and_theirs("discard-half-undone");
+    // a file git can store and cannot write out again, as on a full disk
+    fs::write(them.join("fig.txt"), "theirs\n").unwrap();
+    fs::write(them.join(".gitattributes"), "fig.txt filter=cut\n").unwrap();
+    sync(&them, "Figure").unwrap();
+    g(&me, &["fetch", "-q"]);
+    fs::write(me.join("fig.txt"), "mine\n").unwrap();
+    fs::write(me.join(".gitattributes"), "fig.txt filter=cut\n").unwrap();
+    for (k, v) in [("filter.cut.clean", "cat"), ("filter.cut.smudge", "exit 1"), ("filter.cut.required", "true")] {
+        g(&me, &["config", k, v]);
+    }
+    let said = discard(&me, &look(&me).unwrap().0.key).unwrap_err();
+    assert!(said.starts_with("The discard stopped half-way") && said.contains("is in Compare"), "{said}");
+    let was = list_autosaves(me.clone()).into_iter().find(|c| c.summary.starts_with("Before")).unwrap().sha;
+    assert_eq!(g(&me, &["show", &format!("{was}:fig.txt")]), "mine");
+}
+
+#[test]
+fn a_discard_names_what_the_next_sync_would_still_send() {
+    // my own .gitignore was hiding a file; without it the file is an ordinary new one
+    let (_d, me, _) = mine_and_theirs("discard-hidden");
+    fs::write(me.join(".gitignore"), "private-notes.txt\n").unwrap();
+    fs::write(me.join("private-notes.txt"), "for me alone\n").unwrap();
+    fs::write(me.join("id_rsa"), "key\n").unwrap(); // a sync refuses this one by itself
+    assert_eq!(discard(&me, &look(&me).unwrap().0.key).unwrap().1, ["private-notes.txt"]);
+    // a file git was told not to look for: its absence is no deletion, after the discard either
+    let (_d, me, _) = mine_and_theirs("discard-absent");
+    g(&me, &["checkout", "-q", "--", "old.tex"]);
+    g(&me, &["update-index", "--skip-worktree", "old.tex"]);
+    fs::remove_file(me.join("old.tex")).unwrap();
+    assert!(discard(&me, &look(&me).unwrap().0.key).unwrap().1.is_empty());
+    assert_eq!(g(&me, &["status", "--porcelain"]), "");
+    // a co-author deleted a file, and it cannot be removed here
+    #[cfg(unix)]
+    {
+        let (_d, me, them) = mine_and_theirs("discard-undeleted");
+        discard(&me, &look(&me).unwrap().0.key).unwrap();
+        fs::create_dir(them.join("fig")).unwrap();
+        fs::write(them.join("fig/a.tex"), "a\n").unwrap();
+        sync(&them, "Figure").unwrap();
+        sync(&me, "").unwrap();
+        fs::remove_file(them.join("fig/a.tex")).unwrap();
+        sync(&them, "No figure").unwrap();
+        g(&me, &["fetch", "-q"]);
+        fs::write(me.join("main.tex"), "bad\n").unwrap();
+        fs::write(me.join(".gitignore"), "mine.txt\n").unwrap();
+        fs::write(me.join("mine.txt"), "mine\n").unwrap();
+        let lock = |mode| fs::set_permissions(me.join("fig"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        lock(0o555);
+        let said = discard(&me, &look(&me).unwrap().0.key);
+        lock(0o755);
+        assert_eq!(said.unwrap().1, ["fig/a.tex", "mine.txt"]);
+    }
+}
+
+#[test]
+fn a_discard_whose_branch_cannot_move_puts_everything_back() {
+    let (_d, me, _) = mine_and_theirs("discard-ref");
+    g(&me, &["add", "ch"]); // staged by hand: that comes back too
+    let before = whole(&me);
+    let key = look(&me).unwrap().0.key;
+    let lock = me.join(".git/refs/heads/main.lock"); // another git at work
+    fs::write(&lock, "").unwrap();
+    let said = discard(&me, &key).unwrap_err();
+    fs::remove_file(lock).unwrap();
+    assert!(said.contains("is in Compare"), "{said}");
+    assert_eq!(whole(&me), before);
+    assert!(!me.join(".git/index.overtree-discard").exists());
+}
+
+#[test]
+fn a_step_that_stopped_half_way_gives_back_a_file_whose_place_the_server_took() {
+    for (n, (mine, theirs)) in [("Notes.tex", "notes.tex"), ("chap", "chap/a.tex"), ("win.tex", "win.tex")].into_iter().enumerate() {
+        let (_d, me, them) = mine_and_theirs(&format!("discard-swap{n}"));
+        g(&me, &["config", "core.autocrlf", if n == 2 { "true" } else { "false" }]);
+        fs::write(me.join(mine), "mine\n").unwrap();
+        fs::create_dir_all(them.join(theirs).parent().unwrap()).unwrap();
+        fs::write(them.join(theirs), "theirs\n").unwrap();
+        sync(&them, "Same place").unwrap();
+        g(&me, &["fetch", "-q"]);
+        let (see, tree) = look(&me).unwrap();
+        let to = see.server.unwrap().to;
+        // git removed mine and wrote theirs, then stopped
+        g(&me, &["read-tree", &tree]);
+        fs::remove_file(me.join(mine)).unwrap();
+        fs::create_dir_all(me.join(theirs).parent().unwrap()).unwrap();
+        fs::write(me.join(theirs), git_bytes(&me, &["cat-file", "--filters", &format!("{to}:{theirs}")]).unwrap()).unwrap();
+        put_back(&me, &tree, &to);
+        assert_eq!(fs::read_to_string(me.join(mine)).unwrap().trim_end(), "mine", "{mine}");
+        assert!(!me.join("their.tex").exists());
+        assert!(mine != "chap" || me.join("chap").is_file());
+    }
+}
+
+#[test]
+fn a_step_that_stopped_half_way_is_taken_back_and_nothing_else() {
+    let (_d, me, _) = mine_and_theirs("discard-half");
+    let before = whole(&me);
+    let (see, tree) = look(&me).unwrap();
+    let to = see.server.unwrap().to;
+    let staged = g(&me, &["write-tree"]);
+    // git wrote one file, made one, brought one back and removed one, then stopped
+    g(&me, &["read-tree", &tree]);
+    for f in ["main.tex", "their.tex", "old.tex"] {
+        fs::write(me.join(f), g(&me, &["show", &format!("{to}:{f}")]) + "\n").unwrap();
+    }
+    fs::remove_file(me.join("ch/new é.tex")).unwrap();
+    put_back(&me, &tree, &to);
+    g(&me, &["read-tree", &staged]);
+    assert_eq!(whole(&me), before);
+    // what is neither side's is somebody's own
+    g(&me, &["read-tree", &tree]);
+    fs::write(me.join("main.tex"), "saved by another\n").unwrap();
+    put_back(&me, &tree, &to);
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "saved by another\n");
+}
+
+#[test]
+fn a_discard_never_writes_over_what_was_saved_after_it_looked() {
+    // git runs a hook when it has written the index: there another program saves two files
+    #[cfg(unix)]
+    {
+        let (_d, me, _) = mine_and_theirs("discard-race");
+        let hook = me.join(".git/hooks/post-index-change");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        // not in the index the snapshot is made with, only in the project's own
+        fs::write(&hook, "#!/bin/sh\n[ -z \"$GIT_INDEX_FILE\" ] || case \"$GIT_INDEX_FILE\" in *overtree*) exit 0;; esac\nprintf 'saved by another\\n' > main.tex\nprintf 'saved by another\\n' > their.tex\n").unwrap();
+        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let (see, _) = look(&me).unwrap();
+        let head = g(&me, &["rev-parse", "HEAD"]);
+        assert!(discard(&me, &see.key).unwrap_err().starts_with("Nothing was discarded"));
+        for f in ["main.tex", "their.tex"] {
+            assert_eq!(fs::read_to_string(me.join(f)).unwrap(), "saved by another\n", "{f}");
+        }
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), head);
+        assert!(me.join("ch/new é.tex").exists() && !me.join("old.tex").exists());
+    }
+}
+
+#[test]
+fn a_discard_refuses_what_git_does_not_look_at_or_would_mix_up() {
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let (_d, me, _) = mine_and_theirs(&format!("discard-flag{flag}"));
+        g(&me, &["checkout", "-q", "--", "old.tex"]);
+        g(&me, &["update-index", flag, "old.tex"]);
+        fs::write(me.join("old.tex"), "my own\n").unwrap();
+        assert!(look(&me).unwrap_err().contains("old.tex"), "{flag}");
+        assert_eq!(fs::read_to_string(me.join("old.tex")).unwrap(), "my own\n");
+    }
+    // the same name to macOS, two names to git; elsewhere two files, and mine stays. A file on both sides, and one
+    // where the other has a folder
+    for (n, (mine, theirs)) in [("caf\u{e9}.log", "cafe\u{301}.log"), ("caf\u{e9}.log", "cafe\u{301}.log/a.tex"), ("caf\u{e9}/x.log", "cafe\u{301}")].into_iter().enumerate() {
+        let (_d, me, them) = mine_and_theirs(&format!("discard-accent{n}"));
+        fs::create_dir_all(me.join(mine).parent().unwrap()).unwrap();
+        fs::write(me.join(mine), "mine\n").unwrap();
+        g(&them, &["config", "core.precomposeunicode", "false"]);
+        fs::create_dir_all(them.join(theirs).parent().unwrap()).unwrap();
+        fs::write(them.join(theirs), "theirs\n").unwrap();
+        g(&them, &["add", "-f", "."]);
+        g(&them, &["commit", "-q", "-m", "Accent"]);
+        g(&them, &["push", "-q"]);
+        g(&me, &["fetch", "-q"]);
+        match look(&me) {
+            Err(e) => assert!(e.contains("caf") && !cfg!(target_os = "linux"), "{e}"),
+            Ok((see, _)) => drop(discard(&me, &see.key).unwrap()),
+        }
+        assert_eq!(fs::read_to_string(me.join(mine)).unwrap(), "mine\n");
+    }
+}
+
+#[test]
+fn a_discard_leaves_the_text_in_a_submodule_alone() {
+    let (d, me, them) = mine_and_theirs("discard-submodule");
+    let sub = d.0.join("sub");
+    fs::create_dir(&sub).unwrap();
+    g(&sub, &["init", "-q"]);
+    fs::write(sub.join("s.tex"), "shared\n").unwrap();
+    g(&sub, &["add", "-A"]);
+    g(&sub, &["-c", "user.name=s", "-c", "user.email=s@example.org", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Sub"]);
+    g(&me, &["reset", "-q", "--hard", "origin/main"]);
+    g(&me, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &sub.to_string_lossy(), "sub"]);
+    g(&me, &["commit", "-q", "-m", "Submodule"]);
+    g(&me, &["push", "-q"]);
+    g(&me, &["config", "submodule.recurse", "true"]);
+    fs::write(me.join("sub/s.tex"), "my text\n").unwrap();
+    fs::write(me.join("main.tex"), "bad\n").unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    assert_eq!(fs::read_to_string(me.join("sub/s.tex")).unwrap(), "my text\n");
+    // a repository inside that moved on is not taken back, and a sync would send where it is: the user hears of it
+    g(&me.join("sub"), &["-c", "user.name=s", "-c", "user.email=s@example.org", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "Mine"]);
+    assert_eq!(discard(&me, &look(&me).unwrap().0.key).unwrap().1, ["sub"]);
+    // a co-author makes a folder of it: my text in there is in no history of the project
+    fs::write(me.join("sub/s.tex"), "more of mine\n").unwrap();
+    g(&them, &["pull", "-q"]);
+    g(&them, &["rm", "-q", "--cached", "sub"]);
+    let _ = fs::remove_dir_all(them.join("sub"));
+    fs::create_dir(them.join("sub")).unwrap();
+    fs::write(them.join("sub/s.tex"), "theirs\n").unwrap();
+    sync(&them, "A folder").unwrap();
+    g(&me, &["fetch", "-q"]);
+    assert!(look(&me).unwrap_err().contains("sub"));
+    assert_eq!(fs::read_to_string(me.join("sub/s.tex")).unwrap(), "more of mine\n");
+    // or a file of the folder that such a repository is in
+    let (_d, me, them) = mine_and_theirs("discard-submodule-in");
+    g(&me, &["reset", "-q", "--hard", "origin/main"]);
+    g(&me, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &sub.to_string_lossy(), "lib/sub"]);
+    g(&me, &["commit", "-q", "-m", "Submodule"]);
+    g(&me, &["push", "-q"]);
+    fs::write(me.join("lib/sub/s.tex"), "mine\n").unwrap();
+    g(&them, &["pull", "-q"]);
+    g(&them, &["rm", "-q", "--cached", "lib/sub"]);
+    fs::remove_dir_all(them.join("lib")).unwrap();
+    fs::write(them.join("lib"), "a file\n").unwrap();
+    sync(&them, "A file").unwrap();
+    g(&me, &["fetch", "-q"]);
+    assert!(look(&me).unwrap_err().contains("lib/sub"));
+    assert_ne!(fs::read_to_string(me.join("main.tex")).unwrap(), "bad\n");
+}
+
+#[test]
+fn a_discard_is_not_refused_for_line_ends_that_git_calls_clean() {
+    let (_d, me, them) = mine_and_theirs("discard-eol");
+    fs::write(them.join("win.tex"), "a\r\nb\r\n").unwrap();
+    sync(&them, "From Windows").unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    fs::write(them.join(".gitattributes"), "*.tex text\n").unwrap(); // the file stays as it was stored
+    g(&them, &["add", ".gitattributes"]);
+    g(&them, &["commit", "-q", "-m", "Attributes"]);
+    g(&them, &["push", "-q"]);
+    g(&me, &["fetch", "-q"]);
+    fs::write(me.join("main.tex"), "bad\n").unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    fs::write(them.join("win.tex"), "a\r\nb\r\nc\r\n").unwrap();
+    g(&them, &["add", "-A"]);
+    g(&them, &["commit", "-q", "-m", "Edited"]);
+    g(&them, &["push", "-q"]);
+    g(&me, &["fetch", "-q"]);
+    fs::write(me.join("main.tex"), "bad again\n").unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    assert!(fs::read_to_string(me.join("win.tex")).unwrap().contains('c'));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_step_that_stopped_half_way_takes_a_link_away_too() {
+    let (_d, me, them) = mine_and_theirs("discard-link");
+    std::os::unix::fs::symlink("main.tex", them.join("link.tex")).unwrap();
+    sync(&them, "Link").unwrap();
+    g(&me, &["fetch", "-q"]);
+    let (see, tree) = look(&me).unwrap();
+    let before = whole(&me);
+    let staged = g(&me, &["write-tree"]);
+    g(&me, &["read-tree", &tree]);
+    std::os::unix::fs::symlink("main.tex", me.join("link.tex")).unwrap();
+    put_back(&me, &tree, &see.server.unwrap().to);
+    g(&me, &["read-tree", &staged]);
+    assert!(me.join("link.tex").symlink_metadata().is_err());
+    assert_eq!(whole(&me), before);
+}
+
+#[test]
+fn a_discard_never_calls_the_servers_file_a_leftover_of_mine() {
+    for (n, (mine, theirs)) in [("Notes.tex", "notes.tex"), ("chap", "chap/a.tex")].into_iter().enumerate() {
+        let (_d, me, them) = mine_and_theirs(&format!("discard-left{n}"));
+        fs::write(me.join(mine), "mine\n").unwrap();
+        fs::create_dir_all(them.join(theirs).parent().unwrap()).unwrap();
+        fs::write(them.join(theirs), "theirs\n").unwrap();
+        sync(&them, "Same name").unwrap();
+        g(&me, &["fetch", "-q"]);
+        let (was, left) = discard(&me, &look(&me).unwrap().0.key).unwrap();
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(fs::read_to_string(me.join(theirs)).unwrap(), "theirs\n");
+        assert_eq!(g(&me, &["show", &format!("{was}:{mine}")]), "mine");
+        assert_eq!(g(&me, &["status", "--porcelain"]), "");
+    }
+}
+
+#[test]
+fn a_discard_keeps_staged_text_shows_files_without_a_common_version_and_refuses_private_ones() {
+    let (_d, me, them) = mine_and_theirs("discard-staged");
+    fs::write(me.join("idea.tex"), "only staged\n").unwrap();
+    g(&me, &["add", "idea.tex"]);
+    fs::remove_file(me.join("idea.tex")).unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    let kept = list_autosaves(me.clone());
+    let staged = kept.iter().find(|c| c.summary.starts_with("Staged")).unwrap();
+    assert_eq!(g(&me, &["show", &format!("{}:idea.tex", staged.sha)]), "only staged");
+    // histories with nothing in common: what goes is listed all the same
+    g(&me, &["checkout", "-q", "--orphan", "other"]);
+    fs::write(me.join("extra.tex"), "extra\n").unwrap();
+    commit(&me, "Another start", &mut vec![]).unwrap();
+    g(&me, &["branch", "-q", "--set-upstream-to=origin/main"]);
+    assert_eq!(look(&me).unwrap().0.files, [("extra.tex".to_string(), "removed")]);
+    // a co-author's .overtree is refused, as a sync does
+    fs::create_dir_all(them.join(".overtree")).unwrap();
+    fs::write(them.join(".overtree/notes.json"), "[]").unwrap();
+    g(&them, &["add", "-f", ".overtree/notes.json"]);
+    g(&them, &["commit", "-q", "-m", "Notes"]);
+    g(&them, &["push", "-q"]);
+    g(&me, &["fetch", "-q"]);
+    assert!(look(&me).unwrap_err().contains("private to each computer"));
+}
+
+#[test]
+fn without_a_server_a_discard_goes_back_to_the_last_commit_and_leaves_the_commits() {
+    let (_d, me, _) = mine_and_theirs("discard-local");
+    g(&me, &["remote", "remove", "origin"]);
+    let head = g(&me, &["rev-parse", "HEAD"]);
+    let (see, _) = look(&me).unwrap();
+    assert!(see.server.is_none() && see.commits.is_empty() && see.files.len() == 3);
+    discard(&me, &see.key).unwrap();
+    assert_eq!((g(&me, &["rev-parse", "HEAD"]), g(&me, &["status", "--porcelain"])), (head, String::new()));
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "one, bad\ntwo\nthree\n");
+    assert_eq!(list_autosaves(me.clone()).len(), 1);
+    // nothing to go back to, and no branch
+    g(&me, &["checkout", "-q", "--detach"]);
+    assert!(look(&me).unwrap_err().contains("no branch"));
+    g(&me, &["checkout", "-q", "--orphan", "fresh"]);
+    assert!(look(&me).unwrap_err().contains("no commit yet"));
+}
+
+#[test]
+fn a_discard_waits_for_a_merge_to_end_and_news_are_their_work_alone() {
+    let (_d, me, _) = mine_and_theirs("discard-merge");
+    let news = incoming(me.clone()).unwrap().unwrap();
+    // from the last common version: my own line is on neither side
+    let diff = g(&me, &["diff", &news.base, &news.to]);
+    assert!(diff.contains("+theirs") && !diff.contains("bad") && news.commits.len() == 1, "{diff}");
+    fs::write(me.join("main.tex"), "one\ntwo\nthree\nmine\n").unwrap();
+    assert!(sync(&me, "Mine").unwrap_err().starts_with("CONFLICT:"));
+    let before = whole(&me);
+    assert!(look(&me).unwrap_err().contains("unfinished merge"));
+    assert_eq!(whole(&me), before);
 }
 
 #[test]

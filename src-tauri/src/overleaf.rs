@@ -508,7 +508,7 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 }
 
 /// The answer of a git command as it is: `run_git` is for text.
-fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = git(path).args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
     if out.status.success() { Ok(out.stdout) } else { Err(brief(&String::from_utf8_lossy(&out.stderr))) }
 }
@@ -620,7 +620,7 @@ fn same_text(mine: &[u8], theirs: &[u8]) -> bool {
 }
 
 /// The files of the commit `rev`: name, and its mode and blob.
-fn blobs(path: &Path, rev: &str) -> Result<std::collections::BTreeMap<String, (String, String)>, String> {
+pub(crate) fn blobs(path: &Path, rev: &str) -> Result<std::collections::BTreeMap<String, (String, String)>, String> {
     let out = run_git(git(path).args(["ls-tree", "-r", "-z", rev]))?;
     let file = |l: &str| {
         let (about, f) = l.split_once('\t')?;

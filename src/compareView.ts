@@ -27,6 +27,8 @@ export let cmpRun = 0; // ignore results of a comparison the user already replac
 export const setCmpRun = (v: typeof cmpRun) => (cmpRun = v);
 let headSha = ""; // the checked-out commit, as of entering Compare
 let kept = new Set<string>(); // the autosaves in the menus
+let discards = new Set<string>(); // of them, the files before a discard
+export const isDiscard = (sha: string) => discards.has(sha);
 
 /** The comparison on screen: the changes in reading order, each with its card in the list; `cur`
  * is the change being read (-1: none yet), `built` says which PDFs (old, new) are shown. */
@@ -61,12 +63,13 @@ export async function enterCompare(a?: string, b?: string) {
     const [commits, autosaves, git] = await Promise.all([invoke<Commit[]>("list_commits", { path: p.path }), invoke<Commit[]>("list_autosaves", { path: p.path }), invoke<GitState>("git_state", { path: p.path })]);
     headSha = git.head;
     kept = new Set(autosaves.map((c) => c.sha));
+    discards = new Set(autosaves.filter((c) => c.author === "overtree" && c.summary.startsWith("Before discarding")).map((c) => c.sha));
     // what is not committed yet is a version too, the newest one
     const dirty = git.changed > 0 && /^[0-9a-f]{40}$/.test(git.head);
     const late = commits.length + Number(dirty) >= 2;
     const versions = late ? [] : await fetching;
     olVersions = new Map(versions.map((v) => [`ol:${v.v}`, v]));
-    if (commits.length + versions.length + Number(dirty) < 2) return (status("Need at least two versions to compare", true), false);
+    if (commits.length + autosaves.length + versions.length + Number(dirty) < 2) return (status("Need at least two versions to compare", true), false);
     const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     // one timeline: git commits and Overleaf versions interleaved, newest first, so days that
     // only exist in Overleaf's history (edited on the site, pulled later) sit where they belong
@@ -76,7 +79,8 @@ export async function enterCompare(a?: string, b?: string) {
         const s = c.summary.length > 60 ? `${c.summary.slice(0, 60)}…` : c.summary; // keeps the menu a sane width
         return { time: c.time, label: `${when(c.time)} · ${c.author} · ${s} (${c.sha.slice(0, 7)})`, value: c.sha };
       }),
-      ...autosaves.map((c) => ({ time: c.time, label: `${when(c.time)} · Autosave`, value: c.sha })),
+      // an autosave, the files before a discard, or a commit that a discard took off the branch
+      ...autosaves.map((c) => ({ time: c.time, label: `${when(c.time)} · ${c.author === "overtree" ? c.summary : `${c.author} · ${c.summary} (discarded)`}`, value: c.sha })),
       ...versions.map(olEntry),
     ].sort((x, y) => y.time - x.time);
     const menus = (timeline: { time: number; label: string; value: string }[]) => {
@@ -87,7 +91,7 @@ export async function enterCompare(a?: string, b?: string) {
     menus(timeline);
     // default: what is not committed yet against the last commit; with nothing uncommitted, the
     // two newest versions of whichever history has more than one
-    const pool = commits.length >= 2 ? commits.map((c) => c.sha) : versions.map((v) => `ol:${v.v}`);
+    const pool = commits.length >= 2 ? commits.map((c) => c.sha) : versions.length ? versions.map((v) => `ol:${v.v}`) : [...commits, ...autosaves].map((c) => c.sha);
     if (dirty && !a && !b) [a, b] = [git.head, "work"];
     else [vb.value, va.value] = [pool[0], pool[1] ?? pool[0]];
     // a commit older than the list's window still has to be selectable

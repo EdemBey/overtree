@@ -6,6 +6,10 @@ export type Overview = { authors: string[]; last: number; tip: string | null; ne
 export type Check = { overview: Overview; error: string | null };
 export type TexError = { file: string; line: number; message: string };
 export type Commit = { sha: string; summary: string; author: string; time: number };
+/** What a sync would bring: from `base`, the last version both sides have, to `to`, the server's. */
+export type Incoming = { to: string; base: string; commits: Commit[] };
+/** What going back to the server's side would do; `key` stands for all of it as it was looked at. */
+export type Discard = { key: string; server: Incoming | null; files: [string, "removed" | "back" | "returned"][]; commits: Commit[]; stay: string[] };
 export type Rect = { line: number; page: number; x: number; y: number; w: number; h: number };
 export type Note = {
   id: string;
