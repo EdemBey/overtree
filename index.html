@@ -80,7 +80,8 @@
         </form>
         <form id="commitform" class="group fill edit-only" hidden>
           <input id="cmsg" placeholder="Commit message (empty: the one written for you)" aria-label="Commit message" spellcheck="true" autocomplete="off" />
-          <button class="primary">Sync</button>
+          <button type="button" id="conly" title="Commit on this computer only: the next Sync sends it">Commit</button>
+          <button type="button" id="csync" class="primary" title="Commit, get your co-authors' work, and send yours">Sync</button>
           <button type="button" id="ccancel" class="quiet">Cancel</button>
         </form>
         <div class="group vers cmp-only">

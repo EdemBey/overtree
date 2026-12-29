@@ -209,7 +209,7 @@
   <table>
     <tr><th>Menu</th><th>Items</th></tr>
     <tr><td>Mac: <b>OverTree</b></td><td><b>About OverTree</b>, <b>Check for Updates…</b>, <b>Settings…</b> (<kbd>⌘,</kbd>)</td></tr>
-    <tr><td>Windows, Linux: <b>File</b></td><td><b>Settings…</b> (<kbd>Ctrl+,</kbd>), <b>Close</b></td></tr>
+    <tr><td><b>File</b></td><td><b>Save and Commit</b> (<kbd>⌘S</kbd>), <b>Commit with a Message…</b>, <b>Sync with the Server</b> (<kbd>⇧⌘S</kbd>), <b>Commit and Sync by Itself…</b>. See <a href="#sync-commit">Commits on this computer</a>. On Windows and Linux also <b>Settings…</b> (<kbd>Ctrl+,</kbd>) and <b>Close</b></td></tr>
     <tr><td><b>Tools</b></td><td><b>Project notes</b> (<kbd>⇧⌘B</kbd>) and your plugins, such as <b>Word count</b>, grey until a project is open. <b>Plugins…</b> (<kbd>⇧⌘X</kbd>)</td></tr>
     <tr><td>Windows, Linux: <b>Help</b></td><td><b>Check for Updates…</b>, <b>About OverTree</b></td></tr>
   </table>
@@ -423,7 +423,7 @@
 <p>Any other text file, such as <code>.txt</code> or <code>.py</code>, opens in the editor, and you can change it there. A file that is not text in UTF-8 is not opened. A file bigger than 100 MB says "is bigger than 100 MB: open it in another program".</p>
 
 <h3 id="files-save">Saving</h3>
-<p>You do not need to save. OverTree saves one second after you stop typing, and when you press <kbd>⌘S</kbd> (the status bar says "Saved" and the file name). It writes a temporary file first and then swaps it in, so a crash cannot leave half a file.</p>
+<p>You do not need to save. OverTree saves one second after you stop typing, and when you press <kbd>⌘S</kbd>, which also <a href="#sync-commit">commits</a>. It writes a temporary file first and then swaps it in, so a crash cannot leave half a file.</p>
 <ul>
   <li><b>Another program changed the file.</b> If you have unsaved typing, a box asks "The file changed on disk". Choose <b>Keep mine</b> or <b>Load theirs</b>. If you typed nothing, the editor loads the new text by itself when you come back to the window.</li>
   <li><b>Not saved.</b> If a save fails and you leave the project, a box says "Not saved" and offers <b>Leave without saving</b> or <b>Stay</b>.</li>
@@ -547,7 +547,7 @@
   <tr><td><kbd>⌥⌘J</kbd></td><td>Show in PDF. See <a href="#jump">Jump between source and PDF</a>.</td></tr>
   <tr><td><kbd>⌘F</kbd></td><td>Search in this file.</td></tr>
   <tr><td><kbd>⇧⌘F</kbd></td><td>Search in all files. See <a href="#search">Search</a>.</td></tr>
-  <tr><td><kbd>⌘S</kbd></td><td>Save now.</td></tr>
+  <tr><td><kbd>⌘S</kbd></td><td>Save now, and commit on this computer.</td></tr>
 </table>
 <p>The full list of keys is in <a href="#keys">Keyboard shortcuts</a>.</p>
 <p>Right-click in the text to get a menu with <b>Comment for co-authors</b>, <b>Comment out</b>, <b>Show in PDF</b>, <b>Cut</b>, <b>Copy</b> and <b>Paste</b>. On a command that names a file of the project, such as <code>\input{…}</code> or <code>\includegraphics{…}</code>, there is also <b>Show … in Files</b>: it goes to that file in the list on the left. <kbd>Space</kbd> then opens it. <b>Go to …</b> opens the file itself; on <code>\ref{…}</code> it goes to the <code>\label</code>, and on <code>\cite{…}</code> to the source in the <code>.bib</code> file. <kbd>⌘</kbd>-click does the same. On Linux, and in Vim mode on Windows, you get the system menu. Hold <kbd>⇧</kbd> while you right-click to get the system menu anywhere, for example to see spelling suggestions.</p>
@@ -894,6 +894,15 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <p>The status line says what was done, for example <i>Committed “Results” · got 2 commits from the server · pushed</i>, or <i>Up to date with the server</i>. Whatever you type while OverTree waits for the server is included in the commit before the merge. If a file is saved at the very moment of the merge, the sync stops with <i>a file was saved while syncing: Sync again</i> and nothing is lost.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/sync.png"><img loading="lazy" src="shots/light/sync.png" alt="After a sync: committed, got 2 commits from the server, pushed. The PDF already shows the changes of the co-authors" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/sync.png"><img loading="lazy" src="shots/dark/sync.png" alt="After a sync: committed, got 2 commits from the server, pushed. The PDF already shows the changes of the co-authors" width="2880" height="1800"></a><figcaption aria-hidden="true">After a sync: committed, got 2 commits from the server, pushed. The PDF already shows the changes of the co-authors</figcaption></figure>
 
+  <h3 id="sync-commit">Commits on this computer</h3>
+  <p>A commit does not have to go to the server at once.</p>
+  <ul>
+    <li><b><kbd>⌘S</kbd></b>, or <b>File</b>, then <b>Save and Commit</b>, commits what you changed and sends nothing. OverTree writes the message. For your own message choose <b>Commit with a Message…</b>. The next Sync sends the commit.</li>
+    <li><b>Autosave to history</b> commits by itself when you have not typed for 30 seconds. These autosaves stay on your computer. You find them in <a href="#compare">Compare</a>, to look at or to restore. Your next commit or Sync puts them all into one commit, so your co-authors never see them, and they leave the lists then.</li>
+  </ul>
+  <p>To switch autosaves off, or to choose another time, open <b>File</b>, then <b>Commit and Sync by Itself…</b>. The same window has the switch and the time of <a href="#sync-auto">Auto-sync</a>.</p>
+  <p>There are no autosaves while a merge waits for you, while an AI agent works, or while Compare is open. If git refuses one, the status line says why, and OverTree tries again after you type something.</p>
+
   <h3 id="sync-state">The state beside the button</h3>
   <p>Beside <b>Sync</b> is a small button with the state of the project, for example <b>main · ↑1 ↓2 · 3 changed</b>.</p>
   <table>
@@ -902,6 +911,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
     <tr><td><b>↑1</b></td><td>Commits of yours that the server does not have yet.</td></tr>
     <tr><td><b>↓2</b></td><td>Commits of your co-authors that you do not have. This is as of the last time OverTree asked the server. It asks when you open the project, when you come back to the window after five minutes, and when you press Sync.</td></tr>
     <tr><td><b>3 changed</b></td><td>Files you changed and have not committed.</td></tr>
+    <tr><td><b>autosaved</b></td><td>All you changed is in autosaves. Your next commit or Sync makes one commit of them.</td></tr>
     <tr><td><b>local only</b></td><td>This branch has no branch on the server. A sync commits, but cannot merge or push.</td></tr>
     <tr><td><b>up to date</b></td><td>Nothing to do.</td></tr>
     <tr><td><b>unfinished merge</b></td><td>A merge stopped at a conflict. See below.</td></tr>
@@ -909,7 +919,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 
   <h3 id="sync-message">The commit message</h3>
   <p>You do not have to write one. Sync writes it from the changes: the subject names the sections you edited, in the order of the paper, then the files added, removed or renamed. Under it is one line for each file, with the words added and removed, for example <code>main.tex: Results (+12 −3 words)</code>. When it cannot tell what changed, it says <i>Update</i>.</p>
-  <p>To read or change the message first, click the state beside the button while it says <i>changed</i>. A field opens with the message. Type your own subject, then press Enter or <b>Sync</b>. Esc or <b>Cancel</b> goes back. An empty field means the written message.</p>
+  <p>To read or change the message first, click the state beside the button while it says <i>changed</i> or <i>autosaved</i>. A field opens with the message. Type your own subject, then press Enter or <b>Sync</b>. <b>Commit</b> commits on this computer only. Esc or <b>Cancel</b> goes back. An empty field means the written message.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/commit.png"><img loading="lazy" src="shots/light/commit.png" alt="The message OverTree wrote from the changes, open for editing" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/commit.png"><img loading="lazy" src="shots/dark/commit.png" alt="The message OverTree wrote from the changes, open for editing" width="2880" height="1800"></a><figcaption aria-hidden="true">The message OverTree wrote from the changes, open for editing</figcaption></figure>
 
   <h3 id="sync-conflict">When you and a co-author changed the same text</h3>
@@ -939,7 +949,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 
   <h3 id="sync-auto">Auto-sync</h3>
   <p>Auto-sync presses Sync for you. It is <b>off</b> at first. Switch it on with <b>Auto-sync</b> in the status bar. It is on or off for each project, and OverTree remembers it. A badge <b>auto</b> beside the Sync button shows that it is on.</p>
-  <p>It runs when both are true: you have not typed for <b>one minute</b>, and there is something to do. That is either work of yours that the server lacks, or commits of your co-authors waiting for you. While a project is open, OverTree asks the server for news every <b>two minutes</b>. Your unfinished text is published too, as on Overleaf. The project needs a branch on a server.</p>
+  <p>It runs when both are true: you have not typed for <b>one minute</b> (you can choose another time in <b>File</b>, <b>Commit and Sync by Itself…</b>), and there is something to do. That is either work of yours that the server lacks, or commits of your co-authors waiting for you. While a project is open, OverTree asks the server for news every <b>two minutes</b>. Your unfinished text is published too, as on Overleaf. The project needs a branch on a server.</p>
   <p>The badge says <b>auto · paused</b>, and its tooltip says why, when:</p>
   <ul>
     <li>A conflict waits for you.</li>
@@ -1294,7 +1304,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 <figure class="shot"><a class="shot-light" href="shots/light/text-format.png"><img loading="lazy" src="shots/light/text-format.png" alt="The bar of the Text format plugin over the editor" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/text-format.png"><img loading="lazy" src="shots/dark/text-format.png" alt="The bar of the Text format plugin over the editor" width="2880" height="1800"></a><figcaption aria-hidden="true">The bar of the Text format plugin over the editor</figcaption></figure>
 
   <h2 id="settings">Settings</h2>
-  <p>Settings is one window for every sign-in, for the AI agents on your computer, and for what the assistant has used. Open it with <kbd>⌘,</kbd> (<kbd>Ctrl+,</kbd>), with the <b>⋯</b> button on the project list, or from the menu (see <a href="#start-menu">The menu</a>). It has two tabs. <b>Close</b>, a click outside it, or Esc closes it.</p>
+  <p>Settings is one window for every sign-in, for the AI agents on your computer, and for what the assistant has used. Open it with <kbd>⌘,</kbd> (<kbd>Ctrl+,</kbd>), with the <b>⋯</b> button on the project list, or from the menu (see <a href="#start-menu">The menu</a>). It has three tabs; <b>Commit and sync</b> is explained in <a href="#sync-commit">Commits on this computer</a>. <b>Close</b>, a click outside it, or Esc closes it.</p>
 
   <h3 id="settings-accounts">Accounts</h3>
   <p>This tab has three parts. A name, a state with a tick when connected, and the buttons that fit, are in each row.</p>
@@ -1334,7 +1344,8 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <tr><th>Keys</th><th>What it does</th></tr>
   <tr><td><kbd>⌘↵</kbd></td><td>Compile (a quick pass). In <a href="#compare">Compare</a> it compares again. It does nothing inside a note box or a commit box.</td></tr>
   <tr><td><kbd>⇧⌘↵</kbd></td><td>Full build</td></tr>
-  <tr><td><kbd>⌘S</kbd></td><td>Save</td></tr>
+  <tr><td><kbd>⌘S</kbd></td><td>Save, and commit on this computer</td></tr>
+  <tr><td><kbd>⇧⌘S</kbd></td><td>Sync</td></tr>
   <tr><td><kbd>⌘F</kbd></td><td>With the cursor in the editor: search in the open file. After a click in the PDF: search in the PDF</td></tr>
   <tr><td><kbd>⇧⌘F</kbd></td><td>Search in all files</td></tr>
   <tr><td><kbd>⌘N</kbd> <kbd>⇧⌘N</kbd></td><td>New file, new folder. In Vim mode on Windows and Linux, Ctrl+N in the text is Vim's own key</td></tr>

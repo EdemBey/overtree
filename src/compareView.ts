@@ -85,7 +85,7 @@ export async function enterCompare(a?: string, b?: string) {
     // default: what is not committed yet against the last commit; with nothing uncommitted, the
     // two newest versions of whichever history has more than one
     const pool = commits.length >= 2 ? commits.map((c) => c.sha) : versions.map((v) => `ol:${v.v}`);
-    if (dirty && !a && !b) [a, b] = [git.head, "work"];
+    if ((dirty || git.autosaves) && !a && !b) [a, b] = [git.base, dirty ? "work" : git.head]; // an autosave is no commit of the user's
     else [vb.value, va.value] = [pool[0], pool[1] ?? pool[0]];
     // a commit older than the list's window still has to be selectable
     const pick = (sel: HTMLSelectElement, sha?: string) => {

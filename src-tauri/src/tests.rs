@@ -716,7 +716,7 @@ fn merges_authors() {
 #[test]
 fn parses_git_status_and_synctex_edit() {
     let st = parse_git_status("# branch.oid abc\n# branch.head master\n# branch.upstream origin/master\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b main.tex\n? new.tex\n");
-    assert_eq!(st, GitState { branch: "master".into(), head: "abc".into(), upstream: true, ahead: 2, behind: 1, changed: 2, merging: false });
+    assert_eq!(st, GitState { branch: "master".into(), head: "abc".into(), upstream: true, ahead: 2, behind: 1, changed: 2, merging: false, ..Default::default() });
     let out = "SyncTeX result begin\nOutput:/p/.cache/build/main.pdf\nInput:/p/./sections/a.tex\nLine:42\nColumn:-1\nSyncTeX result end\n";
     assert_eq!(parse_synctex_edit(out, Path::new("/p")), Some(("sections/a.tex".into(), 42)));
     let wt = "Input:/p/.cache/wt/abc/./main.tex\nLine:3\n";
@@ -768,6 +768,56 @@ fn sync_commits_merges_and_pushes() {
     assert_eq!(sync(&them, "").unwrap(), "Got 2 commits from the server");
     fs::write(them.join("main.tex"), "one\ntwo\n").unwrap();
     assert_eq!(sync(&them, " ").unwrap(), "Committed “Update” · pushed");
+}
+
+#[test]
+fn autosaves_stay_here_and_reach_the_server_as_one_commit() {
+    let (d, me, them) = server_and_clones("autosave");
+    let log = || g(&me, &["log", "--format=%s"]);
+    assert!(!autosave(&me).unwrap() && autosaves(&me).is_none());
+    let first = g(&me, &["rev-parse", "HEAD"]);
+    for text in ["one, a\n", "one, a b\n", "one, a b c\n"] {
+        fs::write(me.join("main.tex"), text).unwrap();
+        assert!(autosave(&me).unwrap());
+    }
+    fs::write(me.join("main.tex"), "one, a b c d\n").unwrap();
+    let st = git_state(me.clone()).unwrap();
+    assert_eq!((st.autosaves, st.base.as_str(), st.ahead, st.changed), (3, first.as_str(), 3, 1));
+    // a commit that fails leaves them as they were
+    fs::write(me.join(".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(me.join(".git/hooks/pre-commit"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(commit(&me, "x", &mut vec![]).is_err());
+        assert_eq!(autosaves(&me), Some((first.clone(), 3)));
+    }
+    fs::remove_file(me.join(".git/hooks/pre-commit")).unwrap();
+    // a co-author's commit meanwhile, and the sync: one commit of mine, and the merge
+    fs::write(them.join("refs.bib"), "@book{a}\n").unwrap();
+    sync(&them, "refs").unwrap();
+    assert_eq!(sync(&me, "Intro").unwrap(), "Committed “Intro” · got 1 commit from the server · pushed");
+    assert!(!g(&d.0.join("server"), &["log", "--format=%s", "main"]).contains("Autosave"));
+    assert_eq!(g(&me, &["show", "HEAD:main.tex"]), "one, a b c d");
+    // typed and taken back: nothing is left to commit
+    fs::write(me.join("main.tex"), "x\n").unwrap();
+    autosave(&me).unwrap();
+    fs::write(me.join("main.tex"), "one, a b c d\n").unwrap();
+    let mut done = vec![];
+    commit(&me, "nothing", &mut done).unwrap();
+    assert!(done.is_empty() && !log().contains("Autosave"), "{}", log());
+    // the user's own commits under them are not touched
+    fs::write(me.join("main.tex"), "mine\n").unwrap();
+    commit(&me, "mine", &mut vec![]).unwrap();
+    fs::write(me.join("main.tex"), "mine, more\n").unwrap();
+    autosave(&me).unwrap();
+    commit(&me, "more", &mut vec![]).unwrap();
+    assert!(log().starts_with("more\nmine\n"), "{}", log());
+    // nor is an autosave that a server has
+    fs::write(me.join("main.tex"), "sent\n").unwrap();
+    autosave(&me).unwrap();
+    g(&me, &["push", "-q"]);
+    assert!(autosaves(&me).is_none());
 }
 
 #[test]

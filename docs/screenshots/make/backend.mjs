@@ -242,6 +242,12 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
         st.behind = Number(b.replace("-", ""));
       } else if (l && !l.startsWith("#")) st.changed++;
     }
+    [st.base, st.autosaves] = [st.head, 0];
+    for (const l of git(path, "log", "--first-parent", "--format=%P%x00%s", "HEAD", "--not", "--remotes").split("\n")) {
+      const [parent, subject] = l.split("\0");
+      if (subject !== "Autosave") break;
+      [st.base, st.autosaves] = [parent, st.autosaves + 1];
+    }
     return st;
   };
   const commits = (path, ...revs) =>
@@ -467,12 +473,24 @@ export function makeBackend({ root, repo, now, paper, fake, groups, spansBin, ca
           return;
         }
         git(dir, "add", "-A");
+        const { base, head } = statusOf(dir);
+        if (base !== head) git(dir, "reset", "-q", "--soft", base); // the autosaves become part of this commit
         if (sh("git", ["-C", dir, "diff", "--cached", "--quiet"]).status !== 0) {
           const m = message?.trim() || "Update";
           git(dir, "commit", "-q", "-m", m);
           if (!did.some((d) => d.startsWith("committed"))) did.push(`committed “${m.split("\n")[0]}”`);
         }
       };
+      if (action === "autosave") {
+        git(dir, "add", "-A");
+        if (sh("git", ["-C", dir, "diff", "--cached", "--quiet"]).status === 0) return "";
+        git(dir, "commit", "-q", "-m", "Autosave");
+        return "made";
+      }
+      if (action === "commit") {
+        commitStep();
+        return did.length ? did[0][0].toUpperCase() + did[0].slice(1) : "Nothing to commit: it is all in the last commit";
+      }
       if (step === "fetch") (commitStep(), git(dir, "fetch", "--prune"));
       else if (step === "merge") {
         commitStep();

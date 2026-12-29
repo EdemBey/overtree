@@ -25,5 +25,5 @@ export type Note = {
 /** Text kept marked in the PDF: where (points from the page's top-left), what it says, an optional note of the reader's.
  * Stored beside the notes in notes.json, told apart by `kind`. */
 export type Highlight = { kind: "highlight"; id: string; page: number; rects: Box[]; text: string; color: string; note?: string; created: number; main?: string; ctx?: [string[], string[]] };
-export type GitState = { branch: string; head: string; upstream: boolean; ahead: number; behind: number; changed: number; merging: boolean };
+export type GitState = { branch: string; head: string; upstream: boolean; ahead: number; behind: number; changed: number; merging: boolean; autosaves: number; base: string };
 export type Build = { pdf: string | null; errors: TexError[]; cached: boolean; log: string; quick: boolean };

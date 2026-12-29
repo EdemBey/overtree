@@ -1514,6 +1514,13 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     };
     let about = PredefinedMenuItem::about(h, Some("&About OverTree"), Some(about))?;
     let update = item("update", "Check for &Updates…", None)?;
+    // what a project's history is kept with, grey until one is open
+    let ours = |id: &str, text: &str, keys: Option<&str>| MenuItem::with_id(h, id, text, false, keys);
+    let commit = ours("commit", "Save and &Commit", Some("CmdOrCtrl+S"))?;
+    let message = ours("commitform", "Commit with a &Message…", None)?;
+    let sync = ours("sync", "S&ync with the Server", Some("CmdOrCtrl+Shift+S"))?;
+    let when = item("gitsettings", "Co&mmit and Sync by Itself…", None)?;
+    let line = PredefinedMenuItem::separator(h)?;
     let settings = item("settings", "&Settings…", Some("CmdOrCtrl+,"))?;
     #[cfg(target_os = "macos")]
     {
@@ -1522,36 +1529,41 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
             own.remove_at(0)?; // Tauri's About, which says only the name and the version
             own.insert_items(&[&about, &update, &PredefinedMenuItem::separator(h)?, &settings], 0)?;
         }
+        if let Some(tauri::menu::MenuItemKind::Submenu(file)) = menu.items()?.into_iter().nth(1) {
+            file.insert_items(&[&commit, &message, &sync, &when, &line], 0)?;
+        }
         menu.insert(&tools, 4)?; // after overtree, File, Edit, View: before Window
         h.set_menu(menu)?;
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let file = Submenu::with_items(h, "&File", true, &[&settings, &item("close", "&Close", None)?])?;
+        let file = Submenu::with_items(h, "&File", true, &[&commit, &message, &sync, &when, &line, &settings, &item("close", "&Close", None)?])?;
         let help = Submenu::with_items(h, "&Help", true, &[&update, &about])?;
         if let Some(w) = h.get_webview_window("main") {
             w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
         }
     }
-    h.manage(Tools { notes, menu: tools });
+    h.manage(Tools { of_project: vec![notes, commit, message, sync], menu: tools });
     Ok(())
 }
 
-/// The Tools menu, and its Project notes.
+/// The Tools menu, and the items of the menu bar that need a project.
 struct Tools {
-    notes: tauri::menu::MenuItem<tauri::Wry>,
+    of_project: Vec<tauri::menu::MenuItem<tauri::Wry>>,
     menu: tauri::menu::Submenu<tauri::Wry>,
 }
 
-/// Fits the Tools menu to the page: `plugins` (id and name) are listed after Project notes, and all of them are grey
-/// while no project is `open`.
+/// Fits the menu bar to the page: `plugins` (id and name) are listed in Tools after Project notes, and what needs a
+/// project is grey while none is `open`.
 #[tauri::command]
 fn menu_project(open: bool, plugins: Vec<(String, String)>, app: tauri::AppHandle) -> Result<(), String> {
     use tauri::{menu::MenuItem, Manager};
     // the page may ask before the menu is made: it asks again when a project opens
     let Some(tools) = app.try_state::<Tools>() else { return Ok(()) };
     let fit = || -> tauri::Result<()> {
-        tools.notes.set_enabled(open)?;
+        for i in &tools.of_project {
+            i.set_enabled(open)?;
+        }
         for old in tools.menu.items()?.iter().filter(|i| i.id().as_ref().starts_with("plugin:")) {
             tools.menu.remove(old)?;
         }

@@ -7,6 +7,8 @@ import { forgetToken, overleafOn, overleafSignOut } from "./account";
 import { money, short, since, tally, until, type Row, type Used } from "./usage";
 import type { Project } from "./types";
 import { el } from "./util";
+import { project } from "./editor";
+import { armAuto, autoBox, habits } from "./sync";
 
 type Limits = { name: string; windows: { label: string; percent: number; resets: string | number | null }[]; note: string };
 type Agent = { name: string; path: string | null; signed_in: boolean | null; detail: string };
@@ -39,9 +41,13 @@ function keepFocus(paint: () => void) {
   if (name && document.activeElement !== at) [...dlg!.querySelectorAll<HTMLElement>(".pl-row")].find((r) => r.dataset.name === name)?.querySelector("button")?.focus();
 }
 
-export async function openSettings() {
+let tab: (at: number) => void;
+/** `at`: the tab to open it at, else the one it was left at. */
+export async function openSettings(at?: number) {
   if (!dlg) build();
+  if (at !== undefined) tab(at);
   say("");
+  commits();
   dlg!.showModal();
   await Promise.all([accounts(), usage(), dlg!.querySelector<HTMLElement>(".st-usage")!.hidden ? null : limits()]);
 }
@@ -50,13 +56,13 @@ function build() {
   dlg = el("dialog", "plugins settings");
   dlg.setAttribute("aria-label", "Settings");
   const head = el("div", "pl-head");
-  const tabs = ["Accounts", "AI usage"].map((name, i) => button(name, () => tab(i)));
+  const tabs = ["Accounts", "AI usage", "Commit and sync"].map((name, i) => button(name, () => tab(i)));
   head.append(el("h2", "", "Settings"), ...tabs, el("span", "sp"), Object.assign(button("Close", () => dlg!.close()), { className: "quiet" }));
   const body = el("div", "pl-body");
-  const parts = [el("div", "st-accounts"), el("div", "st-usage")];
+  const parts = [el("div", "st-accounts"), el("div", "st-usage"), el("div", "st-commits")];
   parts[1].append(el("div", "st-spent"), el("div", "st-limits"), el("div", "st-counted"));
   body.append(...parts);
-  const tab = (at: number) => {
+  tab = (at: number) => {
     parts.forEach((p, i) => (p.hidden = i !== at));
     tabs.forEach((b, i) => b.setAttribute("aria-pressed", String(i === at)));
     say("");
@@ -67,6 +73,32 @@ function build() {
   document.body.append(dlg);
   tab(0);
   listen("overleaf-connected", () => dlg!.open && !dlg!.querySelector("form") && accounts()).catch(() => {}); // not while a token is being pasted
+}
+
+// ---- commit and sync by itself ----
+
+/** A box to switch something on with, the time after which it happens, and what it does. */
+function habit(name: string, on: boolean, off: string, turn: (on: boolean) => void, times: [number, string][], now: number, choose: (n: number) => void, about: string) {
+  const row = el("div", "card pl-row");
+  const [top, label] = [el("div", "pl-top"), el("label", "pl-on")];
+  const box = Object.assign(el("input"), { type: "checkbox", checked: on, disabled: !!off, onchange: () => (turn(box.checked), commits()) });
+  const time = Object.assign(el("select"), { onchange: () => choose(Number(time.value)) });
+  time.setAttribute("aria-label", `${name}: after how long`);
+  time.append(...times.map(([n, text]) => new Option(text, String(n))));
+  time.value = String(now);
+  label.append(box, ` ${name}`);
+  top.append(label, el("span", "sp"), el("span", "muted", "after"), time, el("span", "muted", "without typing"));
+  row.append(top, el("span", "muted pl-desc", off || about));
+  return row;
+}
+
+function commits() {
+  dlg!.querySelector(".st-commits")!.replaceChildren(
+    habit("Autosave to history", habits.autosave, "", (on) => (habits.autosave = on), [[10, "10 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"]], habits.seconds, (n) => (habits.seconds = n),
+      "Commits what you typed on this computer only, in every project, so that you can go back to it in Compare. Nothing is sent. Your next commit or Sync puts the autosaves into one commit, so your co-authors never see them."),
+    habit("Auto-sync this project", autoBox.checked && !!project, project ? "" : "Open a project first: Auto-sync is switched on for each project.", (on) => on !== autoBox.checked && autoBox.click(), [[1, "1 minute"], [2, "2 minutes"], [5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"]], habits.minutes, (n) => ((habits.minutes = n), armAuto()),
+      "Commits, gets your co-authors' work and sends yours, as the Sync button does. Your unfinished text is sent too. The time counts for every project."),
+  );
 }
 
 // ---- accounts ----

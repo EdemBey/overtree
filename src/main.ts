@@ -15,6 +15,7 @@ import { openBacklog } from "./backlog";
 import { openPlugin, toolsMenu } from "./pluginHost";
 import { openPlugins } from "./plugins";
 import { openSettings } from "./settings";
+import { commitForm, commitNow } from "./sync";
 import { project } from "./editor";
 
 // Project notes, the plugins and Plugins… are in the menu bar's Tools menu (set_menu in lib.rs)
@@ -22,6 +23,10 @@ function choose(item: string) {
   if (item === "update") return void checkUpdate(true);
   if (document.querySelector("dialog[open], #backlog-overlay:not([hidden])")) return; // one window at a time
   if (item.startsWith("plugin:")) openPlugin(item.slice(7));
+  else if (item === "commit") commitNow();
+  else if (item === "commitform") void commitForm(true);
+  else if (item === "sync") $("gsync").click();
+  else if (item === "gitsettings") void openSettings(2);
   else if (item === "plugins") void openPlugins();
   else if (item === "settings") void openSettings();
   else if (item === "backlog") $("work").hidden || !project ? say("Open a project to see its notes") : void openBacklog();

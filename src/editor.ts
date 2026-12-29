@@ -17,7 +17,7 @@ import { home, refresh } from "./home";
 import { cmpRun, setCmpRun, setShown, showCompare } from "./compareView";
 import { closeFinds, pdfDocs, renderPdf } from "./pdf";
 import { drawNotes, findInPdf, flushNotes, reanchor, renderMenu, selectionMoved, setHighlights, setNotes, setNotesBroken, previewMain, previewPdf, readAll, renameInNotes, setPreviewMain, setPreviewPdf, showInPdf } from "./preview";
-import { afterGit, armAuto, autoBox, autoKey, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
+import { afterGit, armAuto, autoBox, autoKey, commitNow, refreshGit, setConflictFiles, setGit, setRetryAt, setSyncFails, setTouched, setTypedAt, settled } from "./sync";
 import { editSplit } from "./layout";
 import { agentMarks, lastEdited } from "./edits";
 import { showInFiles, stopNaming } from "./files";
@@ -1027,7 +1027,7 @@ window.addEventListener(
     if (key === "Enter" && (e.target as HTMLElement).closest?.(".notepop, #commitform")) return; // ⌘↵ there means "done"
     e.preventDefault();
     e.stopPropagation();
-    if (key === "s") save().then(() => status(`Saved ${file}`), fail);
+    if (key === "s") e.repeat || (e.shiftKey ? $("gsync").click() : commitNow());
     else $($("cmp").hidden ? (e.shiftKey ? "fullbuild" : "compile") : "runcmp").click();
   },
   true,
