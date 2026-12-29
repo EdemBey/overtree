@@ -165,9 +165,9 @@ test("definedAt, usesOf: a drawing is found where it is used, not where it is de
   assert.deepEqual([1, 3, 5].map((l) => definedAt(pics, l)), ["car top", "car top", "van top"]);
   assert.equal(definedAt("Text", 1), null);
   const files = new Map([["scene.tex", scene], ["pics.tex", pics], ["ch.tex", "% \\scene{2}\n\\scenery \\input{scene}\n\\scene{1}\n\\pic[red] at (1,2) {car top=blue};"]]);
-  assert.deepEqual(usesOf("\\scene", files), [["ch.tex", 3]]);
-  assert.deepEqual(usesOf("car top", files), [["ch.tex", 4]]);
-  assert.deepEqual(usesOf("van top", files), [["scene.tex", 3]]);
+  assert.deepEqual(usesOf(["\\scene"], files), [["ch.tex", 3, "\\scene"]]);
+  assert.deepEqual(usesOf(["car top"], files), [["ch.tex", 4, "car top"]]);
+  assert.deepEqual(usesOf(["van top"], files), [["scene.tex", 3, "van top"]]);
 });
 
 test("usesOfFile: pictures, chapters, styles and drawings, in any command; not a word or another file", () => {
@@ -179,6 +179,25 @@ test("usesOfFile: pictures, chapters, styles and drawings, in any command; not a
   ]);
   const of = (f: string) => usesOfFile(f, "main.tex", files, names).map(([g, l]) => `${g}:${l}`).join(" ");
   assert.deepEqual(names.slice(1).map(of), ["main.tex:3", "", "main.tex:2", "ch.tex:1 ch.tex:2", "ch.tex:2 ch.tex:3", "ch.tex:2", "", "main.tex:1", "ch.tex:5 ch.tex:6", "main.tex:4", "ch.tex:4"]);
+});
+
+test("usesOfFile: what is easily missed, what is no use, and big files", () => {
+  const names = ["main.tex", "ch/one.tex", "img/plot.png", "pics.tex", "macros.tex"];
+  const files = new Map([
+    ["main.tex", "\\includeonly{ch/one}\n\\include{ch/one}\n\\import{ch/}{one}\n\\includegraphics[\n  width=3cm]{plot}\n\\draw (0,0) pic {car};\n\\node pic[red] at (1,1) {car};\n$\\R$ \\sketch"],
+    ["pics.tex", "\\tikzset{car/.pic={}}"],
+    ["macros.tex", "\\newcommand{\\R}{\\mathbb{R}}\n\\newcommand{\\sketch}{\\includegraphics{img/plot}}\n\\newcommand{\\Q}{\\mathbb{Q}}"],
+  ]);
+  const of = (f: string) => usesOfFile(f, "main.tex", files, names).map(([g, l]) => `${g}:${l}`).join(" ");
+  assert.deepEqual(names.slice(1).map(of), ["main.tex:2 main.tex:3", "main.tex:5 macros.tex:2", "main.tex:6 main.tex:7", "main.tex:8"]);
+  assert.deepEqual(reached("main.tex", files), ["main.tex"]);
+  assert.deepEqual(reached("main.tex", new Map(files).set("ch/one.tex", "")), ["main.tex", "ch/one.tex"]);
+  const t = performance.now();
+  const preamble = Array.from({ length: 150 }, (_, i) => `\\newcommand{\\m${"abcdefghij"[i % 10]}${"x".repeat(i / 10)}}{x}`).join("\n") + "\n\\includegraphics{a}";
+  const big = new Map([["pre.tex", preamble], ...Array.from({ length: 200 }, (_, i): [string, string] => [`c${i}.tex`, "\\ma \\mb text 1 2 3\n".repeat(1500)])]);
+  usesOfFile("pre.tex", "main.tex", big, [...big.keys()]);
+  definedAt("1 2 3 4 ".repeat(20000), 1);
+  assert.ok(performance.now() - t < 3000);
 });
 
 test("fileAt: the file a command names, from anywhere in it", () => {

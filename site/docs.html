@@ -491,7 +491,7 @@
   <li>Numbers of references come from your last whole build. Chapters and pages count from 1.</li>
   <li>To go back, turn the switch to <b>Whole document</b> and press <b>Compile</b>, or right-click the main file. <b>Full</b> always builds the whole document and leaves the switch as it is.</li>
   <li>With the main file open, <b>Compile</b> builds the whole document. With a <code>.bib</code> file or a picture open, it builds again what the PDF shows.</li>
-  <li>A build that starts by itself, after a sync for example, also builds again what the PDF shows.</li>
+  <li>A build that starts by itself, after a sync for example, builds again what you last asked for.</li>
   <li>It works with pdfLaTeX, XeLaTeX and LuaLaTeX. With LaTeX you get "A single file can be shown with pdfLaTeX, XeLaTeX or LuaLaTeX, not with LaTeX".</li>
   <li>A file that has its own <code>\documentclass</code> is built as a document, in any engine.</li>
   <li>A file that only defines drawings is shown as a sheet of them, each with its name. The drawings are TikZ pictures (<code>pics/car/.style={code=…}</code> or <code>car/.pic={…}</code>), and commands such as <code>\newcommand{\scene}[1]{\begin{tikzpicture}…}</code>, drawn once for each way your text calls them.</li>
@@ -635,7 +635,7 @@
 <p>It shows at most 500 lines ("First 500 matches; more are not shown"). It skips files over 4 MB, files that are not text in UTF-8, and the folders the file list hides.</p>
 
 <h3 id="search-uses">Where a file is used</h3>
-<p>Right-click a file in the list and choose <b>Show where it is used</b>. For an open picture, PDF or table there is also the button <b>Where used</b> over it. The lines that use the file appear in the place of the search results; click one to open it. The list closes when you open another file yourself. If there are none, it says "… is not used anywhere".</p>
+<p>Right-click a file in the list and choose <b>Show where it is used</b>. For an open picture, PDF or table there is also the button <b>Where used</b> over it. The lines that use the file appear in the place of the search results; click one to open it. The list closes when you open another file yourself. If there are none, it says "No use of … found".</p>
 <ul>
   <li>Commands of your own count too, when they are given the name with its folder or its ending. Lines that are commented out do not count.</li>
   <li>For a file that defines drawings, the lines that draw them are listed as well.</li>

@@ -491,12 +491,15 @@ pub(crate) async fn compile_part(path: PathBuf, main: String, engine: String, pa
             copy_build(&build, &out).map_err(|e| e.to_string())?;
         }
         let run = |sheet: &str| {
-            let only = format!(r"\AddToHook{{begindocument/end}}{{\input{{{}}}{sheet}\enddocument}}", beside_main(&part, &main));
+            let again = if sheet.is_empty() { "" } else { r"\let\newcommand\providecommand" };
+            let only = format!(r"\AddToHook{{begindocument/end}}{{{again}\input{{{}}}{sheet}\enddocument}}", beside_main(&part, &main));
             tex_run(path.clone(), src.clone(), out.clone(), Some((program, only + &first)), flag, None, false)
         };
         let b = run("").await?;
         let mut sheet = String::new();
-        if no_pages(&b) {
+        // loaded by the preamble too, its \newcommand finds the names taken
+        let twice = b.pdf.is_none() && !b.errors.is_empty() && b.errors.iter().all(|e| e.message.contains("already defined"));
+        if no_pages(&b) || twice {
             let text = String::from_utf8_lossy(&text);
             let dir = src.parent().unwrap();
             let mut files = vec![];

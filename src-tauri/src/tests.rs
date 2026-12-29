@@ -339,6 +339,10 @@ fn defined_pictures_alone() {
         fs::write(d.0.join("ch.tex"), "\\input{scene}\\scene{7}\n").unwrap();
         let b = tauri::async_runtime::block_on(compile_part(d.0.clone(), "main.tex".into(), engine.into(), "scene.tex".into())).unwrap();
         assert!(b.errors.is_empty() && fs::read_to_string(b.pdf.expect(engine).with_extension("log")).unwrap().contains("SCENE 7"), "{engine}");
+        // by \newcommand, and loaded by the preamble already
+        fs::write(d.0.join("pics.tex"), "\\newcommand{\\scene}[1]{\\begin{tikzpicture}\\fill (0,0) circle (1);\\end{tikzpicture}\\typeout{NEW #1}}\n").unwrap();
+        let b = tauri::async_runtime::block_on(compile_part(d.0.clone(), "main.tex".into(), engine.into(), "pics.tex".into())).unwrap();
+        assert!(b.errors.is_empty() && fs::read_to_string(b.pdf.expect(engine).with_extension("log")).unwrap().contains("NEW 7"), "{engine}");
     }
 }
 

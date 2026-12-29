@@ -685,14 +685,14 @@ async function printedAt(rel: string, line: number): Promise<(Box & { page: numb
   }
   const seen = new Set([name]);
   // a picture, or a drawing SyncTeX has no line of: where it is loaded
-  const uses = name ? usesOf(name, all) : loadsOf(rel, mainFile(), all, listed()).map(([f, l]): [string, number] => [f, l]);
+  const uses = name ? usesOf([name], all) : loadsOf(rel, mainFile(), all, listed());
   let left = 40; // each asks SyncTeX, about 0.1 s
   for (const [f, l] of uses) { // grows while it is walked
     if (!left--) return;
     const b = await boxAt(f, l);
     if (b) return b;
     const outer = definedAt(all.get(f)!, l); // used inside another definition: where that one is used
-    if (outer && !seen.has(outer)) (seen.add(outer), uses.push(...usesOf(outer, all)));
+    if (outer && !seen.has(outer)) (seen.add(outer), uses.push(...usesOf([outer], all)));
   }
 }
 
@@ -700,10 +700,7 @@ async function printedAt(rel: string, line: number): Promise<(Box & { page: numb
  * drawing) is listed, to choose the place to see. */
 export async function showInPdf() {
   const [rel, line] = [asset ?? file, asset ? 1 : view.state.doc.lineAt(view.state.selection.main.head).number];
-  if (previewPdf && previewMain !== rel) {
-    const printed = (await lineBoxes(previewPdf, rel, line)).length > 0;
-    if (await showUses(rel, { line, printed })) return;
-  }
+  if (previewPdf && previewMain !== rel && !(await lineBoxes(previewPdf, rel, line)).length && (await showUses(rel, line))) return;
   await findInPdf(rel, line);
 }
 

@@ -208,7 +208,9 @@ function drawTree(files: string[]) {
       // as in VS Code: one click leaves the keys with the list (rename, delete), a second one takes them to the text
       b.onclick = (e) => {
         clicked = e;
-        (SHOWN.test(f) ? openAsset(f) : openFile(f)).then(() => clicked === e && e.detail === 1 && b.focus()).catch(fail);
+        if (e.detail === 1) b.focus(); // WebKit gives a clicked button none
+        if (SHOWN.test(f)) openAsset(f).catch(fail);
+        else openFile(f).then(() => clicked === e && e.detail === 1 && b.focus()).catch(fail); // back from the text, which it goes to
       };
       return b;
     }),
@@ -875,8 +877,9 @@ export async function compileEdited(p: Project) {
 
 /** ⌘↵: one quick engine pass (refs may lag a build). Full (⇧⌘↵): latexmk's complete cycle.
  * `after` is what a sync just did: it stays in front of the build's own line, which would replace it. Such a build,
- * which nobody pressed Compile for, shows again what is there (`only`: one file, or null for the whole document). */
-export async function compile(full = false, after = "", only = full ? null : after ? partShown : wanted()) {
+ * which nobody pressed Compile for, shows again what was asked for last (`only`: one file, or null for the whole
+ * document). */
+export async function compile(full = false, after = "", only = full ? null : after ? part : wanted()) {
   const p = project;
   if (!p) return;
   const say = (text: string, error = false) => status(after ? `${after} · ${text}` : text, error);
@@ -1050,6 +1053,7 @@ function showLines(hits: FoundLine[], go = (h: FoundLine): Promise<void> => open
     }),
   );
 }
+const MOST = 500; // rows, as in a search
 let usesBeside: string | null = null; // the file on screen that a list of uses goes with; a search's results go with any
 /** Another file was opened, and not from the list: the list of uses goes. */
 function leaveUses() {
@@ -1059,9 +1063,9 @@ function leaveUses() {
   $("psearch").hidden = true;
 }
 /** Lists the lines that use a file, in the place of a search's results. With `inPdf`, for "Show in PDF": the places of
- * the document where the file, or what it defines at `line` if that line itself is not `printed`, is used; a click shows
- * one in the PDF. False, and no list, when there is no choice to make. */
-export async function showUses(rel: string, inPdf?: { line: number; printed: boolean }) {
+ * the document where the file, or what it defines at that line of it, is used; a click shows one in the PDF. False, and
+ * no list, when there is no choice to make. */
+export async function showUses(rel: string, inPdf?: number) {
   const [run, p] = [++psRun, project];
   if (!p) return false;
   await save().catch(() => {});
@@ -1070,8 +1074,8 @@ export async function showUses(rel: string, inPdf?: { line: number; printed: boo
   const main = mainFile();
   const doc = new Set(reached(main, texts));
   const outside = (f: string) => f.endsWith(".tex") && !doc.has(f); // an old chapter that nothing loads uses it for nothing
-  const drawn = inPdf && !inPdf.printed ? definedAt(texts.get(rel) ?? "", inPdf.line) : null;
-  const uses = drawn ? usesOf(drawn, texts).map(([f, l]): [string, number, string] => [f, l, drawn]) : (inPdf ? loadsOf : usesOfFile)(rel, main, texts, listed());
+  const drawn = inPdf ? definedAt(texts.get(rel) ?? "", inPdf) : null;
+  const uses = drawn ? usesOf([drawn], texts) : (inPdf ? loadsOf : usesOfFile)(rel, main, texts, listed());
   if (inPdf) uses.splice(0, uses.length, ...uses.filter(([f]) => !outside(f)));
   if (inPdf && uses.length < 2) return false;
   uses.sort((a, b) => Number(outside(a[0])) - Number(outside(b[0])));
@@ -1081,9 +1085,9 @@ export async function showUses(rel: string, inPdf?: { line: number; printed: boo
   psq.value = "";
   $("psearch").hidden = false;
   const name = drawn ?? rel.slice(rel.lastIndexOf("/") + 1);
-  $("psn").textContent = !uses.length ? `${name} is not used anywhere` : `${name}: ${uses.length} place${uses.length === 1 ? "" : "s"}${idle ? `, ${idle === uses.length ? "all" : idle} in files that ${main} does not load` : ""}`;
+  $("psn").textContent = !uses.length ? `No use of ${name} found` : `${name}: ${uses.length > MOST ? `the first ${MOST} of ` : ""}${uses.length} place${uses.length === 1 ? "" : "s"}${idle ? `, ${idle === uses.length ? "all" : idle} in files that ${main} does not load` : ""}`;
   showLines(
-    uses.map(([f, line, hit]) => {
+    uses.slice(0, MOST).map(([f, line, hit]) => {
       const text = texts.get(f)!.split("\n")[line - 1];
       const col = Math.max(0, text.indexOf(hit));
       return { file: f, line, col, hit, before: col > 24 ? `…${text.slice(col - 20, col)}` : text.slice(0, col).trimStart(), after: text.slice(col + hit.length, col + 200) + (outside(f) ? "   (not in the document)" : "") };

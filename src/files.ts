@@ -199,8 +199,8 @@ $("tree").addEventListener("contextmenu", (e) => {
         ] as const)),
   ]);
 });
-// WebKit gives a clicked row no focus, and the keys go by it
-$("tree").addEventListener("click", (e) => (e.target as HTMLElement).closest<HTMLElement>("summary, .tfile")?.focus());
+// WebKit gives a clicked folder no focus, and the keys go by it; a file's row takes it in editor.ts
+$("tree").addEventListener("click", (e) => (e.target as HTMLElement).closest("summary")?.focus());
 
 // The same by keys: for the row of the tree that has the focus, else for the file on screen
 window.addEventListener(
