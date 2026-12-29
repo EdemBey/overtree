@@ -27,6 +27,8 @@ export let cmpRun = 0; // ignore results of a comparison the user already replac
 export const setCmpRun = (v: typeof cmpRun) => (cmpRun = v);
 let headSha = ""; // the checked-out commit, as of entering Compare
 let kept = new Set<string>(); // the autosaves in the menus
+let discards = new Set<string>(); // of them, the files before a discard
+export const isDiscard = (sha: string) => discards.has(sha);
 
 /** The comparison on screen: the changes in reading order, each with its card in the list; `cur`
  * is the change being read (-1: none yet), `built` says which PDFs (old, new) are shown. */
@@ -61,6 +63,7 @@ export async function enterCompare(a?: string, b?: string) {
     const [commits, autosaves, git] = await Promise.all([invoke<Commit[]>("list_commits", { path: p.path }), invoke<Commit[]>("list_autosaves", { path: p.path }), invoke<GitState>("git_state", { path: p.path })]);
     headSha = git.head;
     kept = new Set(autosaves.map((c) => c.sha));
+    discards = new Set(autosaves.filter((c) => c.author === "overtree" && c.summary.startsWith("Before discarding")).map((c) => c.sha));
     // what is not committed yet is a version too, the newest one
     const dirty = git.changed > 0 && /^[0-9a-f]{40}$/.test(git.head);
     const late = commits.length + Number(dirty) >= 2;

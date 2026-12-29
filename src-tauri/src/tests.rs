@@ -1600,11 +1600,11 @@ fn a_discard_that_cannot_keep_or_cannot_finish_loses_nothing() {
     #[cfg(unix)]
     {
         let lock = |dir: &Path, mode| fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
-        // a file that has to change and cannot: git stops half-way, and all is put back
+        // a file that has to change and cannot: nothing is left half done
         lock(&me, 0o555);
         let said = discard(&me, &key);
         lock(&me, 0o755);
-        assert!(said.as_ref().unwrap_err().contains("is in Compare"), "{said:?}");
+        assert!(said.is_err(), "{said:?}");
         assert_eq!(whole(&me), before);
         // a new file that cannot be removed: git goes on, and the user is told
         lock(&me.join("ch"), 0o555);
@@ -1612,6 +1612,141 @@ fn a_discard_that_cannot_keep_or_cannot_finish_loses_nothing() {
         lock(&me.join("ch"), 0o755);
         assert_eq!(said.unwrap().1, ["ch/new é.tex"]);
     }
+}
+
+#[test]
+fn a_step_that_stopped_half_way_is_taken_back_and_nothing_else() {
+    let (_d, me, _) = mine_and_theirs("discard-half");
+    let before = whole(&me);
+    let (see, tree) = look(&me).unwrap();
+    let to = see.server.unwrap().to;
+    let staged = g(&me, &["write-tree"]);
+    // git wrote one file, made one, brought one back and removed one, then stopped
+    g(&me, &["read-tree", &tree]);
+    for f in ["main.tex", "their.tex", "old.tex"] {
+        fs::write(me.join(f), g(&me, &["show", &format!("{to}:{f}")]) + "\n").unwrap();
+    }
+    fs::remove_file(me.join("ch/new é.tex")).unwrap();
+    put_back(&me, &tree, &to);
+    g(&me, &["read-tree", &staged]);
+    assert_eq!(whole(&me), before);
+    // what is neither side's is somebody's own
+    g(&me, &["read-tree", &tree]);
+    fs::write(me.join("main.tex"), "saved by another\n").unwrap();
+    put_back(&me, &tree, &to);
+    assert_eq!(fs::read_to_string(me.join("main.tex")).unwrap(), "saved by another\n");
+}
+
+#[test]
+fn a_discard_never_writes_over_what_was_saved_after_it_looked() {
+    // git runs a hook when it has written the index: there another program saves two files
+    #[cfg(unix)]
+    {
+        let (_d, me, _) = mine_and_theirs("discard-race");
+        let hook = me.join(".git/hooks/post-index-change");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        // not in the index the snapshot is made with, only in the project's own
+        fs::write(&hook, "#!/bin/sh\n[ -z \"$GIT_INDEX_FILE\" ] || case \"$GIT_INDEX_FILE\" in *overtree*) exit 0;; esac\nprintf 'saved by another\\n' > main.tex\nprintf 'saved by another\\n' > their.tex\n").unwrap();
+        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let (see, _) = look(&me).unwrap();
+        let head = g(&me, &["rev-parse", "HEAD"]);
+        assert!(discard(&me, &see.key).unwrap_err().starts_with("Nothing was discarded"));
+        for f in ["main.tex", "their.tex"] {
+            assert_eq!(fs::read_to_string(me.join(f)).unwrap(), "saved by another\n", "{f}");
+        }
+        assert_eq!(g(&me, &["rev-parse", "HEAD"]), head);
+        assert!(me.join("ch/new é.tex").exists() && !me.join("old.tex").exists());
+    }
+}
+
+#[test]
+fn a_discard_refuses_what_git_does_not_look_at_or_would_mix_up() {
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let (_d, me, _) = mine_and_theirs(&format!("discard-flag{flag}"));
+        g(&me, &["checkout", "-q", "--", "old.tex"]);
+        g(&me, &["update-index", flag, "old.tex"]);
+        fs::write(me.join("old.tex"), "my own\n").unwrap();
+        assert!(look(&me).unwrap_err().contains("old.tex"), "{flag}");
+        assert_eq!(fs::read_to_string(me.join("old.tex")).unwrap(), "my own\n");
+    }
+    // the same name to macOS, two names to git; elsewhere two files, and mine stays
+    let (_d, me, them) = mine_and_theirs("discard-accent");
+    fs::write(me.join("caf\u{e9}.log"), "mine\n").unwrap();
+    g(&them, &["config", "core.precomposeunicode", "false"]);
+    fs::write(them.join("cafe\u{301}.log"), "theirs\n").unwrap();
+    g(&them, &["add", "-f", "."]);
+    g(&them, &["commit", "-q", "-m", "Accent"]);
+    g(&them, &["push", "-q"]);
+    g(&me, &["fetch", "-q"]);
+    match look(&me) {
+        Err(e) => assert!(e.contains("caf") && !cfg!(target_os = "linux"), "{e}"),
+        Ok((see, _)) => drop(discard(&me, &see.key).unwrap()),
+    }
+    assert_eq!(fs::read_to_string(me.join("caf\u{e9}.log")).unwrap(), "mine\n");
+}
+
+#[test]
+fn a_discard_leaves_the_text_in_a_submodule_alone() {
+    let (d, me, _) = mine_and_theirs("discard-submodule");
+    let sub = d.0.join("sub");
+    fs::create_dir(&sub).unwrap();
+    g(&sub, &["init", "-q"]);
+    fs::write(sub.join("s.tex"), "shared\n").unwrap();
+    g(&sub, &["add", "-A"]);
+    g(&sub, &["-c", "user.name=s", "-c", "user.email=s@example.org", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Sub"]);
+    g(&me, &["reset", "-q", "--hard", "origin/main"]);
+    g(&me, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &sub.to_string_lossy(), "sub"]);
+    g(&me, &["commit", "-q", "-m", "Submodule"]);
+    g(&me, &["push", "-q"]);
+    g(&me, &["config", "submodule.recurse", "true"]);
+    fs::write(me.join("sub/s.tex"), "my text\n").unwrap();
+    fs::write(me.join("main.tex"), "bad\n").unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    assert_eq!(fs::read_to_string(me.join("sub/s.tex")).unwrap(), "my text\n");
+    assert_ne!(fs::read_to_string(me.join("main.tex")).unwrap(), "bad\n");
+}
+
+#[test]
+fn a_discard_never_calls_the_servers_file_a_leftover_of_mine() {
+    for (n, (mine, theirs)) in [("Notes.tex", "notes.tex"), ("chap", "chap/a.tex")].into_iter().enumerate() {
+        let (_d, me, them) = mine_and_theirs(&format!("discard-left{n}"));
+        fs::write(me.join(mine), "mine\n").unwrap();
+        fs::create_dir_all(them.join(theirs).parent().unwrap()).unwrap();
+        fs::write(them.join(theirs), "theirs\n").unwrap();
+        sync(&them, "Same name").unwrap();
+        g(&me, &["fetch", "-q"]);
+        let (was, left) = discard(&me, &look(&me).unwrap().0.key).unwrap();
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(fs::read_to_string(me.join(theirs)).unwrap(), "theirs\n");
+        assert_eq!(g(&me, &["show", &format!("{was}:{mine}")]), "mine");
+        assert_eq!(g(&me, &["status", "--porcelain"]), "");
+    }
+}
+
+#[test]
+fn a_discard_keeps_staged_text_shows_files_without_a_common_version_and_refuses_private_ones() {
+    let (_d, me, them) = mine_and_theirs("discard-staged");
+    fs::write(me.join("idea.tex"), "only staged\n").unwrap();
+    g(&me, &["add", "idea.tex"]);
+    fs::remove_file(me.join("idea.tex")).unwrap();
+    discard(&me, &look(&me).unwrap().0.key).unwrap();
+    let kept = list_autosaves(me.clone());
+    let staged = kept.iter().find(|c| c.summary.starts_with("Staged")).unwrap();
+    assert_eq!(g(&me, &["show", &format!("{}:idea.tex", staged.sha)]), "only staged");
+    // histories with nothing in common: what goes is listed all the same
+    g(&me, &["checkout", "-q", "--orphan", "other"]);
+    fs::write(me.join("extra.tex"), "extra\n").unwrap();
+    commit(&me, "Another start", &mut vec![]).unwrap();
+    g(&me, &["branch", "-q", "--set-upstream-to=origin/main"]);
+    assert_eq!(look(&me).unwrap().0.files, [("extra.tex".to_string(), "removed")]);
+    // a co-author's .overtree is refused, as a sync does
+    fs::create_dir_all(them.join(".overtree")).unwrap();
+    fs::write(them.join(".overtree/notes.json"), "[]").unwrap();
+    g(&them, &["add", "-f", ".overtree/notes.json"]);
+    g(&them, &["commit", "-q", "-m", "Notes"]);
+    g(&them, &["push", "-q"]);
+    g(&me, &["fetch", "-q"]);
+    assert!(look(&me).unwrap_err().contains("private to each computer"));
 }
 
 #[test]

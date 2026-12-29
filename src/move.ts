@@ -154,7 +154,7 @@ export function confirmDiscard(d: Discard, note: string): Promise<"discard" | "s
     ...list("Your commits that are not on the server", d.commits.map((c) => c.summary)),
     ...list("New from the server", (d.server?.commits ?? []).map((c) => `${c.author}: ${c.summary}`)),
     ...list("Not touched, and not kept in the history: private, built or ignored", d.stay),
-    el("p", "muted", "What you have now is kept on this computer first: Compare lists it as “Before discarding my changes”, and can bring it back."),
+    el("p", "muted", `What you have now is kept on this computer first: Compare lists it as “Before discarding my changes”, and can bring it back${d.files.some(([f]) => /(^|\/)\.gitignore$/.test(f)) ? ", except .gitignore, which Restore leaves alone" : ""}.${d.server?.commits.length ? " Bringing back all of it takes the new work from the server out again; bringing back one file touches only that file." : ""}`),
     acts,
   );
   cancel.focus();

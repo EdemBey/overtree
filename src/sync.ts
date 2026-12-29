@@ -9,7 +9,7 @@ import type { Discard, GitState, Incoming, Project } from "./types";
 import { $, el, errorSeen, fail, FORBIDDEN, setErrorSeen, status } from "./util";
 import { HALF_HOUR, checkAll, checkedAt, popup } from "./home";
 import { buildTree, compile, engineSel, file, fromDisk, isOpen, jump, lockSlot, mainKey, mainSel, markActive, openFile, project, readOthers, save, setDirty, setIndex, setLocked, setMyName, setTexFiles, show, showDiagnostics, texFiles, view } from "./editor";
-import { enterCompare, showCompare, toCommit } from "./compareView";
+import { enterCompare, isDiscard, showCompare, toCommit } from "./compareView";
 import { agentBusy, unreviewedKey } from "./edits";
 import { confirmDiscard, confirmOverwrite, createOnGithub, explainNoGit, noGitHidden, type Overwrite } from "./move";
 
@@ -695,7 +695,7 @@ export async function restoreVersion(value: string, name: string, file?: string)
   if (agentBusy(p.path)) return status("The agent is still working: restore when it is done, or stop it", true);
   if (git?.merging || conflictFiles.size) return status("Finish or undo the unfinished merge first", true);
   const ok = await confirm(
-    `${file ? `${file} becomes as it was in the ${name}; your other files stay.` : `Your files become the ${name}.`} Your current text is kept in history (commit "Before restoring…"). Nothing is published until you Sync.${autoBox.checked ? " Auto-sync is on, so it is published when you next pause." : ""}`,
+    `${file ? `${file} becomes as it was in the ${name}; your other files stay.` : `Your files become the ${name}.`} Your current text is kept in history (commit "Before restoring…").${!file && isDiscard(value) ? " Your files go back to before the discard, so your co-authors' work that came with it goes out of them, and the next Sync would publish that. To take back only a file of yours, use Restore beside it in the list." : ""} Nothing is published until you Sync.${autoBox.checked ? " Auto-sync is on, so it is published when you next pause." : ""}`,
     { title: "Restore", kind: "warning", okLabel: "Restore", cancelLabel: "Cancel" },
   ).catch(() => false);
   // the dialog took time: a sync (auto-sync too) or a merge may have started meanwhile
@@ -750,7 +750,8 @@ export async function discardChanges() {
     await autosaved;
     await save();
     let note = "";
-    if (!git?.local) await fetchFrom(p).catch((e) => {
+    const late = new Promise((_, no) => setTimeout(no, 30_000, "it did not answer in 30 seconds"));
+    if (!git?.local) await Promise.race([fetchFrom(p), late]).catch((e) => {
       const err = String(e);
       note = `The server could not be asked (${err.startsWith("AUTH_REQUIRED:") ? "it wants a token" : why(err)}). This goes back to what was last fetched from it; there may be newer work.`;
     });
@@ -767,14 +768,16 @@ export async function discardChanges() {
       if (busy()) return status(busy(), true);
       hold(true);
       try {
+        await save(); // the last second of typing: with it the files are not those of the list, and the question comes again
         const left = await invoke<string[]>("discard_changes", { path: p.path, key: d.key });
         if (restored?.path === p.path) restored = null;
         localStorage.removeItem(unreviewedKey(p.path)); // the agent's edits went with the rest
         if (!isOpen(p)) return;
+        if (left.length && autoBox.checked) autoBox.click(); // it would send them before the user can delete them
         showCompare(false);
         const gone = await afterGit(p);
         const n = d.server?.commits.length ?? 0;
-        said = `Discarded: the project is ${d.server ? `as on the server${n ? `, with ${n} new commit${n === 1 ? "" : "s"}` : ""}` : "as in your last commit"}. What you had is in Compare, as “Before discarding my changes”${gone ? `. ${gone}` : ""}${left.length ? `. Could not be removed, so delete them yourself or the next Sync sends them: ${left.join(", ")}` : ""}`;
+        said = `Discarded: the project is ${d.server ? `as on the server${n ? `, with ${n} new commit${n === 1 ? "" : "s"}` : ""}` : "as in your last commit"}. What you had is in Compare, as “Before discarding my changes”${gone ? `. ${gone}` : ""}${left.length ? `. Could not be removed, so delete them yourself or the next Sync sends them: ${left.join(", ")}. Auto-sync is off until you switch it on again` : ""}`;
         return status(said, !!left.length);
       } catch (e) {
         if (String(e) !== "CHANGED") throw e;

@@ -620,7 +620,7 @@ fn same_text(mine: &[u8], theirs: &[u8]) -> bool {
 }
 
 /// The files of the commit `rev`: name, and its mode and blob.
-fn blobs(path: &Path, rev: &str) -> Result<std::collections::BTreeMap<String, (String, String)>, String> {
+pub(crate) fn blobs(path: &Path, rev: &str) -> Result<std::collections::BTreeMap<String, (String, String)>, String> {
     let out = run_git(git(path).args(["ls-tree", "-r", "-z", rev]))?;
     let file = |l: &str| {
         let (about, f) = l.split_once('\t')?;
