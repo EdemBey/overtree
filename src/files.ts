@@ -12,10 +12,10 @@ import { editSplit } from "./layout";
 import { agentBusy } from "./edits";
 import { afterGit, git, refreshGit, syncing } from "./sync";
 import { openAsset, SHOWN } from "./viewer";
-import { asset, file, follow, inTurn, isOpen, isPart, listed, locked, lockSlot, mainKey, openFile, part, project, readOthers, rootOf, save, setMain, setPart, showOnly, texFiles, view, vimOn } from "./editor";
+import { asset, file, follow, inTurn, isOpen, isPart, listed, locked, lockSlot, mainKey, openFile, part, project, readOthers, rootOf, save, setMain, setPart, showOnly, showUses, texFiles, view, vimOn } from "./editor";
 
 const TRASH = /Win/.test(navigator.platform) ? "Recycle Bin" : "Trash";
-const NEW = { file: keys("⌘N"), folder: keys("⇧⌘N"), rename: "F2", remove: keys("⇧⌘") + (mac ? "⌫" : "Backspace") };
+const NEW = { file: keys("⌘N"), folder: keys("⇧⌘N"), rename: mac ? "↵" : "F2", remove: mac ? "⌘⌫" : "Delete" }; // in the list, as in Finder, Explorer and VS Code
 const bare = (rel: string) => rel.replace(/\/$/, "");
 const folderOf = (rel: string) => rel.slice(0, rel.lastIndexOf("/") + 1);
 const nameOf = (rel: string) => bare(rel).slice(folderOf(bare(rel)).length);
@@ -23,6 +23,16 @@ const nameOf = (rel: string) => bare(rel).slice(folderOf(bare(rel)).length);
 const rowOf = (rel: string) => [...$("tree").querySelectorAll<HTMLElement>(".tfile, summary")].find((r) => entryOf(r) === rel);
 /** The file or folder whose row `t` is or lies in. */
 const entryOf = (t: HTMLElement) => t.closest<HTMLElement>(".tfile")?.dataset.file ?? t.closest("summary")?.parentElement!.dataset.dir ?? "";
+
+/** Goes to a file in the list, without opening it. */
+export function showInFiles(rel: string) {
+  const row = rowOf(rel);
+  if (!row) return;
+  editSplit.reveal($("treepane"));
+  for (let d = row.closest("details"); d; d = d.parentElement!.closest("details")) d.open = true;
+  row.scrollIntoView({ block: "center" });
+  row.focus();
+}
 
 /** Whether a document is left once files go by the names `moved` gives: a project without one cannot be opened. */
 function leavesTex(moved: (f: string) => string) {
@@ -173,10 +183,11 @@ $("tree").addEventListener("contextmenu", (e) => {
       ? []
       : ([
           isPart(rel)
-            ? { label: "Show only this file in the PDF", disabled: rel === part, run: () => showOnly(rel) }
-            : { label: "Show the whole document in the PDF", disabled: !part, run: () => showOnly(null) },
+            ? { label: "Show only this file in the PDF", disabled: rel === part, run: () => showOnly(rel).catch(fail) }
+            : { label: "Show the whole document in the PDF", disabled: !part, run: () => showOnly(null).catch(fail) },
           "-",
         ] as const)),
+    ...(rel && !rel.endsWith("/") ? ([{ label: "Show where it is used", run: () => attempt(() => showUses(rel)) }, "-"] as const) : []),
     { label: "New file…", kbd: NEW.file, run: () => attempt(() => create(folderOf(rel), false)) },
     { label: "New folder…", kbd: NEW.folder, run: () => attempt(() => create(folderOf(rel), true)) },
     ...(!rel
@@ -188,8 +199,8 @@ $("tree").addEventListener("contextmenu", (e) => {
         ] as const)),
   ]);
 });
-// WebKit gives a clicked folder no focus, and the keys go by it
-$("tree").addEventListener("click", (e) => (e.target as HTMLElement).closest("summary")?.focus());
+// WebKit gives a clicked row no focus, and the keys go by it
+$("tree").addEventListener("click", (e) => (e.target as HTMLElement).closest<HTMLElement>("summary, .tfile")?.focus());
 
 // The same by keys: for the row of the tree that has the focus, else for the file on screen
 window.addEventListener(
@@ -206,7 +217,7 @@ window.addEventListener(
     if (cmd && (e.key.toLowerCase() === "n" || (e.code === "KeyN" && !/^[ -~]$/.test(e.key)))) {
       if (!mac && vimOn && !e.shiftKey && view.hasFocus) return; // Vim's own Ctrl+N
       run = () => create(folderOf(rel), e.shiftKey);
-    } else if (e.key === "F2" && !cmd && !e.shiftKey) run = () => rel && rename(rel);
+    } else if ((e.key === "F2" || (mac && row && e.key === "Enter")) && !e.metaKey && !e.ctrlKey && !e.shiftKey) run = () => rel && rename(rel);
     else if ((e.key === "Backspace" && cmd && (e.shiftKey || row)) || (e.key === "Delete" && row && !cmd && !e.shiftKey)) run = () => rel && remove(rel);
     else return;
     e.preventDefault();

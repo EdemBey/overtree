@@ -437,6 +437,7 @@ export const SHOTS = [
     async run({ page, file }) {
       await openPaper(page, { file: "sections/results.tex" });
       await page.click("#partbtn");
+      await page.click("#compile");
       await page.waitForFunction(() => /alone/.test(document.querySelector("#status").textContent), null, { timeout: 60000 });
       await page.waitForTimeout(900);
       await page.screenshot({ path: file("one-file") });

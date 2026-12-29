@@ -170,7 +170,6 @@ input.addtag:focus { border-style: solid; }
 .switch { display: inline-flex; gap: 2px; min-width: 0; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius); }
 .switch button { display: block; min-width: 0; height: 22px; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--s2); border: 0; background: none; color: var(--muted); font-size: 12px; }
 .switch button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-fg); }
-#partbtn { max-width: 24ch; }
 @media (max-width: 1100px) { .bar kbd { display: none; } }
 .bar label { display: flex; gap: 6px; align-items: center; min-width: 0; color: var(--muted); }
 .bar > #pname { flex: 0 100 auto; min-width: 8ch; overflow: hidden; text-overflow: ellipsis; } /* 100: it gives way long before a form or a menu does */
@@ -212,7 +211,7 @@ input.addtag:focus { border-style: solid; }
 #viewer table { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 #viewer th, #viewer td { max-width: 320px; padding: 3px var(--s2); overflow: hidden; border: 1px solid var(--border); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 #viewer th { position: sticky; top: 0; background: var(--surface); }
-.viewing > #editor, .viewing > #errors, .viewing #vimmode, .viewing #topdf { display: none; }
+.viewing > #editor, .viewing > #errors, .viewing #vimmode, #editpane:not(.viewing) #uses { display: none; }
 #editor .cm-editor { height: 100%; background: var(--surface); color: var(--fg); }
 #editor .cm-editor.cm-focused { outline: none; }
 #editor .cm-scroller { font: 13px/1.6 var(--mono); }
@@ -356,6 +355,7 @@ input.addtag:focus { border-style: solid; }
 #tree > .tfile { width: 100%; }
 #tree .tfile.other { color: var(--muted); }
 #tree .tfile.active { background: var(--accent-soft); font-weight: 600; }
+#tree .tfile:focus:not(.active) { outline: 2px solid var(--accent-fg); outline-offset: -2px; } /* also after a click: the keys go to this row */
 #tree .tfile.main::after { content: " ★"; color: var(--accent); }
 #tree.dirty .tfile.active::before { content: "● "; color: var(--accent-fg); } /* typed and not saved yet */
 

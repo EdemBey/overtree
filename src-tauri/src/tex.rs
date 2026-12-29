@@ -377,9 +377,89 @@ pub(crate) fn beside_main(file: &str, main: &str) -> String {
     "../".repeat(m_dirs.len() - same) + &f[same..].join("/")
 }
 
+/// The TikZ pictures a file defines to be used elsewhere: `pics/car/.style={code=…}` and `car/.pic={…}`.
+pub(crate) fn pics_in(tex: &str) -> Vec<String> {
+    let tex = strip_comments(tex);
+    let mut names: Vec<String> = vec![];
+    for (i, _) in tex.match_indices("/.") {
+        let (key, named) = (&tex[i + 2..], tex[..i].rsplit(['{', '}', ',', '\n']).next().unwrap_or_default().trim());
+        let name = match (key.strip_prefix("style"), key.strip_prefix("pic")) {
+            (Some(v), _) if v.trim_start().starts_with('=') => named.strip_prefix("pics/"),
+            (_, Some(v)) if v.trim_start().starts_with('=') => Some(named),
+            _ => None,
+        };
+        // what TeX reads as it stands, on a command line too
+        if let Some(n) = name.filter(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || " -_".contains(c)) && !names.iter().any(|m| m == n)) {
+            names.push(n.into());
+        }
+    }
+    names
+}
+
+/// What the `{…}` that `s` starts with holds, and what follows it.
+fn braced(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim_start();
+    let mut depth = 0;
+    let mut it = s.char_indices();
+    while let Some((i, c)) = it.next() {
+        match c {
+            '\\' => drop(it.next()), // \{ and \} are no braces
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return s[..i].strip_prefix('{').filter(|_| c == '}').map(|inner| (inner, &s[i + 1..]));
+        }
+    }
+    None
+}
+
+/// The drawings a file defines as commands, `\newcommand{\scene}[1]{\begin{tikzpicture}…}`, each as `texts` call it:
+/// `\scene{0}` and `\scene{1}`.
+pub(crate) fn drawings_in(tex: &str, texts: &[String]) -> Vec<String> {
+    /// `[…]` at the start of `s`, and what follows.
+    fn option(s: &str) -> Option<(&str, &str)> {
+        s.trim_start().strip_prefix('[')?.split_once(']')
+    }
+    let tex = strip_comments(tex);
+    let mut calls: Vec<String> = vec![];
+    for (i, m) in tex.match_indices("command") {
+        if !["\\new", "\\renew", "\\provide"].iter().any(|d| tex[..i].ends_with(d)) {
+            continue;
+        }
+        let rest = tex[i + m.len()..].trim_start_matches('*').trim_start();
+        let (name, rest) = braced(rest).unwrap_or_else(|| rest.split_at(rest.find(['[', '{']).unwrap_or(rest.len())));
+        let name = name.trim();
+        let (args, rest) = option(rest).unwrap_or(("0", rest));
+        let (default, rest) = option(rest).map_or((false, rest), |(_, r)| (true, r));
+        let (Ok(args), Some((body, _))) = (args.trim().parse::<usize>(), braced(rest)) else { continue };
+        if !name.starts_with('\\') || !["{tikzpicture}", "\\includegraphics"].iter().any(|d| body.contains(d)) {
+            continue;
+        }
+        for text in texts {
+            for (at, _) in text.match_indices(name) {
+                let after = &text[at + name.len()..];
+                if after.starts_with(|c: char| c.is_alphabetic()) {
+                    continue; // a longer name
+                }
+                let given = if default { option(after).map_or(after, |(_, r)| r) } else { after };
+                let Some(end) = (usize::from(default)..args).try_fold(given, |r, _| braced(r).map(|(_, r)| r)) else { continue };
+                let call = text[at..text.len() - end.len()].replace('\n', " ");
+                if !call.contains('#') && !calls.contains(&call) {
+                    calls.push(call);
+                }
+            }
+        }
+    }
+    calls.truncate(40); // a sheet to look at, and a command line's worth
+    calls
+}
+
 /// One .tex file on its own: `main` is started as always, with its preamble, and in place of its text comes `part`.
 /// Numbers of references come from the last build's files, copied to a folder of their own. A file that is a document
-/// itself (`\documentclass`) is built as it is.
+/// itself (`\documentclass`) is built as it is. One that prints nothing but defines drawings is shown as a sheet of
+/// them, each with its name.
 #[tauri::command]
 pub(crate) async fn compile_part(path: PathBuf, main: String, engine: String, part: String) -> Result<Build, String> {
     let flag = engine_flag(&engine)?;
@@ -410,15 +490,41 @@ pub(crate) async fn compile_part(path: PathBuf, main: String, engine: String, pa
         if build.join(format!("{stem}.aux")).exists() {
             copy_build(&build, &out).map_err(|e| e.to_string())?;
         }
-        let only = format!(r"\AddToHook{{begindocument/end}}{{\input{{{}}}\enddocument}}", beside_main(&part, &main));
-        tex_run(path, src, out, Some((program, only + &first)), flag, None, false).await?
+        let run = |sheet: &str| {
+            let only = format!(r"\AddToHook{{begindocument/end}}{{\input{{{}}}{sheet}\enddocument}}", beside_main(&part, &main));
+            tex_run(path.clone(), src.clone(), out.clone(), Some((program, only + &first)), flag, None, false)
+        };
+        let b = run("").await?;
+        let mut sheet = String::new();
+        if no_pages(&b) {
+            let text = String::from_utf8_lossy(&text);
+            let dir = src.parent().unwrap();
+            let mut files = vec![];
+            walk_tex(dir, dir, &mut files);
+            files.retain(|f| f.ends_with(".tex"));
+            files.sort();
+            let texts: Vec<_> = files.iter().filter_map(|f| fs::read_to_string(dir.join(f)).ok()).map(|t| strip_comments(&t)).collect();
+            for n in pics_in(&text) {
+                sheet += &format!(r"\noindent\begin{{tikzpicture}}[baseline]\pic{{{n}}};\end{{tikzpicture}}\qquad\texttt{{\detokenize{{{n}}}}}\par\bigskip ");
+            }
+            for c in drawings_in(&text, &texts) {
+                sheet += &format!(r"\noindent {c}\par\nopagebreak\smallskip\noindent\texttt{{\detokenize{{{c}}}}}\par\bigskip ");
+            }
+        }
+        let drawn = if sheet.is_empty() { None } else { Some(run(&sheet).await?).filter(|d| d.pdf.is_some()) };
+        drawn.unwrap_or(b)
     };
-    // without an error the log is empty, unless LuaTeX takes the lack of pages for one
-    if b.pdf.is_none() && b.errors.is_empty() && (b.log.is_empty() || b.log.to_lowercase().contains("no pages of output")) {
+    if no_pages(&b) {
         return Err(format!("{part} prints nothing by itself, it may only define commands: show the file that uses them"));
     }
     under_main(&mut b.errors, root);
     Ok(b)
+}
+
+/// Whether TeX went through without an error and printed nothing. The log is empty then, unless LuaTeX takes the lack
+/// of pages for an error.
+fn no_pages(b: &Build) -> bool {
+    b.pdf.is_none() && b.errors.is_empty() && (b.log.is_empty() || b.log.to_lowercase().contains("no pages of output"))
 }
 
 /// Builds `main` with latexmk into `.cache/build`. On a clean tree the PDF is kept in `builds/`
