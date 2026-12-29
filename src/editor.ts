@@ -24,7 +24,9 @@ import { showInFiles, stopNaming } from "./files";
 import { renameBib } from "./zotero";
 import { dropAsset, openAsset, SHOWN } from "./viewer";
 import { definedAt, fileAt, inputOf, loadsOf, madeAt, nameAt, neededEngines, preambleFiles, reached, usesOf, usesOfFile } from "./source";
-import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
+import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIONS, DATA_VALUES, dataPlace, definitions, ENVIRONMENTS, openEnvironment, ownNames, PACKAGES, READS_DATA, STATS } from "./latex";
+import { optionDoc, valueDoc } from "./docs";
+import { commandInfo, hints, infoOf, setOwn } from "./hints";
 import { mac as isMac } from "./keys";
 import { besideMain, columnName, parseCsv, unreadable } from "./csv";
 import dataSty from "./overtree-data.sty?raw";
@@ -497,6 +499,7 @@ async function readIndex(): Promise<Index> {
   const labels: Completion[] = [];
   const cites: Completion[] = [];
   const [own, envs] = [new Set<string>(), new Set(ENVIRONMENTS)];
+  const defined = new Map<string, string>();
   for (const [f, text] of texts) {
     if (f.endsWith(".bib")) {
       // @article{key, … title = {…}: the key, with the title to tell it by
@@ -508,16 +511,18 @@ async function readIndex(): Promise<Index> {
     const names = ownNames(text);
     for (const c of names.used) if (!commands.has(c)) own.add(c);
     names.envs.forEach((n) => envs.add(n));
+    definitions(text).forEach((line, name) => defined.set(name, line));
     if (!f.endsWith(".tex")) continue;
     for (const m of text.matchAll(/\\label\{([^{}]+)\}/g)) labels.push({ label: m[1], detail: f });
     for (const m of text.matchAll(/\\(?:plot|dataplot|datatable)\[(?:[^\]{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\blabel\s*=\s*\{?([^{}\],\s]+)/g)) labels.push({ label: m[1], detail: f });
     for (const m of text.matchAll(/\\bibitem(?:\[[^\]]{0,300}\])?\{([^{}]+)\}/g)) cites.push({ label: m[1], detail: f });
   }
+  if (project?.path === path) setOwn(defined);
   return {
     labels,
     cites,
-    commands: [...[...commands].map(([label, text]) => ({ label, apply: insertCommand(text), boost: COMMON.includes(label) ? 60 - COMMON.indexOf(label) : 0 })), ...[...own].map((label) => ({ label, detail: "in this project" }))],
-    envs: [...envs].map((label) => ({ label, apply: insertEnvironment })),
+    commands: [...[...commands].map(([label, text]) => ({ label, apply: insertCommand(text), info: commandInfo(label), boost: COMMON.includes(label) ? 60 - COMMON.indexOf(label) : 0 })), ...[...own].map((label) => ({ label, detail: "in this project", info: commandInfo(label) }))],
+    envs: [...envs].map((label) => ({ label, apply: insertEnvironment, info: commandInfo(`\\begin{${label}}`) })),
   };
 }
 
@@ -651,10 +656,10 @@ async function complete(ctx: CompletionContext): Promise<CompletionResult | null
   const d = dataPlace(ctx.state.sliceDoc(Math.max(0, ctx.pos - 1000), ctx.pos), ctx.state.sliceDoc(ctx.pos, line.to));
   if (d) {
     const options =
-      d.at === "option" ? plain(DATA_OPTIONS[d.command])
+      d.at === "option" ? DATA_OPTIONS[d.command].map((label) => ({ label, info: infoOf(optionDoc(label)) }))
       : d.at === "file" ? plain(others.filter((f) => /\.[ct]sv$/i.test(f) && !unreadable(f)).map((f) => besideMain(f, mainSel.value)))
-      : d.at === "stat" ? plain(d.command === "datastat" ? STATS : [])
-      : [...plain(DATA_VALUES[d.option] ?? []), ...(d.at === "column" || DATA_COLUMNS.test(d.option) ? await columnsOf(d.file).catch(() => []) : [])];
+      : d.at === "stat" ? d.command === "datastat" ? STATS.map((label) => ({ label, info: infoOf(valueDoc("stat", label)) })) : []
+      : [...(DATA_VALUES[d.option] ?? []).map((label) => ({ label, info: infoOf(valueDoc(d.option, label)) })), ...(d.at === "column" || DATA_COLUMNS.test(d.option) ? await columnsOf(d.file).catch(() => []) : [])];
     return options.length ? { from: ctx.pos - d.typed.length, options, validFor: /^[^{},=\[\]]*$/ } : null;
   }
   // inside a command's braces: \ref{…}, \cref{a,b…}, \citep[p. 3]{a,b…}, \begin{…}
@@ -739,6 +744,7 @@ export function show(rel: string, text: string) {
         basicSetup,
         StreamLanguage.define(stex),
         EditorState.languageData.of(() => [{ autocomplete: complete }]),
+        hints(() => (index ??= readIndex())),
         autocompletion({ activateOnCompletion: (c) => FILLED.test(c.label) }),
         syntaxHighlighting(classHighlighter), // tok-* classes, coloured in styles.css
         darkSlot.of(EditorView.darkTheme.of(dark.matches)),
@@ -845,6 +851,7 @@ export async function openProject(p: Project) {
   armAuto();
   texFiles = files;
   index = null;
+  setOwn(new Map());
   myName = await invoke<string>("my_name", { path: p.path }).catch(() => "");
   buildTree(files);
   const m = slashed(localStorage.getItem(mainKey()) ?? "");
