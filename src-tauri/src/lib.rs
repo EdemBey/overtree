@@ -1533,18 +1533,35 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
             w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
         }
     }
-    h.manage(NotesItem(notes));
+    h.manage(Tools { notes, menu: tools });
     Ok(())
 }
 
-/// The menu's Project notes, which only a project on screen has.
-struct NotesItem(tauri::menu::MenuItem<tauri::Wry>);
+/// The Tools menu, and its Project notes.
+struct Tools {
+    notes: tauri::menu::MenuItem<tauri::Wry>,
+    menu: tauri::menu::Submenu<tauri::Wry>,
+}
 
+/// Fits the Tools menu to the page: `plugins` (id and name) are listed after Project notes, and all of them are grey
+/// while no project is `open`.
 #[tauri::command]
-fn menu_project(open: bool, app: tauri::AppHandle) -> Result<(), String> {
-    use tauri::Manager;
-    // the page may ask before the menu is made: no project is open then, and the item starts grey
-    app.try_state::<NotesItem>().map_or(Ok(()), |i| i.0.set_enabled(open)).map_err(|e| e.to_string())
+fn menu_project(open: bool, plugins: Vec<(String, String)>, app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::{menu::MenuItem, Manager};
+    // the page may ask before the menu is made: it asks again when a project opens
+    let Some(tools) = app.try_state::<Tools>() else { return Ok(()) };
+    let fit = || -> tauri::Result<()> {
+        tools.notes.set_enabled(open)?;
+        for old in tools.menu.items()?.iter().filter(|i| i.id().as_ref().starts_with("plugin:")) {
+            tools.menu.remove(old)?;
+        }
+        for (n, (id, name)) in plugins.iter().enumerate() {
+            let name = name.replace('&', "&&"); // one & marks the letter to press
+            tools.menu.insert(&MenuItem::with_id(&app, format!("plugin:{id}"), name, open, None::<&str>)?, n + 1)?;
+        }
+        Ok(())
+    };
+    fit().map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

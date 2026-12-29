@@ -210,7 +210,7 @@
     <tr><th>Menu</th><th>Items</th></tr>
     <tr><td>Mac: <b>OverTree</b></td><td><b>About OverTree</b>, <b>Check for Updates…</b>, <b>Settings…</b> (<kbd>⌘,</kbd>)</td></tr>
     <tr><td>Windows, Linux: <b>File</b></td><td><b>Settings…</b> (<kbd>Ctrl+,</kbd>), <b>Close</b></td></tr>
-    <tr><td><b>Tools</b></td><td><b>Project notes</b> (<kbd>⇧⌘B</kbd>), grey until a project is open. <b>Plugins…</b> (<kbd>⇧⌘X</kbd>)</td></tr>
+    <tr><td><b>Tools</b></td><td><b>Project notes</b> (<kbd>⇧⌘B</kbd>) and your plugins, such as <b>Word count</b>, grey until a project is open. <b>Plugins…</b> (<kbd>⇧⌘X</kbd>)</td></tr>
     <tr><td>Windows, Linux: <b>Help</b></td><td><b>Check for Updates…</b>, <b>About OverTree</b></td></tr>
   </table>
   <p>The <b>⋯</b> button on the project list opens a small menu with <b>Settings…</b>, <b>Plugins…</b> and <b>Check for updates</b>. See <a href="#settings">Settings</a>.</p>
@@ -1228,7 +1228,7 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 </ul>
 
 <h2 id="plugins">Plugins</h2>
-<p>A plugin adds a button and a pane to the project window. Plugins are small programs written by people. OverTree includes none by default. You can install the ones from the official list, or load your own. The two official ones are <b>AI assistant</b> (see <a href="#assistant">AI assistant</a>) and <b>Word count</b>.</p>
+<p>A plugin adds a pane to the project window. Open it from the <b>Tools</b> menu, and choose it there again to close it. The AI assistant has a button in the bar instead. Plugins are small programs written by people. OverTree includes none by default. You can install the ones from the official list, or load your own. The two official ones are <b>AI assistant</b> (see <a href="#assistant">AI assistant</a>) and <b>Word count</b>.</p>
 <p>To write one yourself, see <a href="plugins.html">Writing a plugin</a>.</p>
 
 <h3 id="plugins-manage">Install and manage</h3>
@@ -1272,12 +1272,12 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
 <p>The keys <kbd>⇧⌘B</kbd>, <kbd>⇧⌘X</kbd> and <kbd>⌘,</kbd> work also while a plugin has the focus.</p>
 
 <h3 id="plugins-wordcount">Word count</h3>
-<p>The <b>Word count</b> plugin counts the words in your paper, one count for each section. It only reads files and asks for no other right.</p>
+<p>The <b>Word count</b> plugin counts the words in your paper, one count for each section. Choose <b>Tools</b>, then <b>Word count</b>. It only reads files and asks for no other right.</p>
 <ul>
   <li>It starts at the main file and follows <code>\input</code> and <code>\include</code>.</li>
   <li>It counts the words of the text. It does not count comments, the names of commands, headings or the preamble. Words in braces are counted, also the keys in <code>\cite{…}</code> and <code>\ref{…}</code>. Words in math are counted.</li>
-  <li>A row is made for each <code>\chapter</code>, <code>\section</code> and <code>\subsection</code>, and a row "Total". A row "Before the first heading" appears only if there are words there.</li>
-  <li>Click a row to open the file at that line. <b>Count again</b> counts again. It also counts again by itself when the project or the main file changes.</li>
+  <li>The list follows the headings: parts, chapters, sections, subsections and subsubsections, each set in under the one that holds it. The number of a heading includes all that is under it. The arrow folds it. The last row is "Total". A row "Before the first heading" appears only if there are words there.</li>
+  <li>Click a title to open the file at that line. <b>Count again</b> counts again. It also counts again by itself when the project or the main file changes.</li>
 </ul>
 <p class="note">This is a rough count made by reading the source. A journal's own counter can give another number.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/word-count.png"><img loading="lazy" src="shots/light/word-count.png" alt="The words of each section, beside the PDF" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/word-count.png"><img loading="lazy" src="shots/dark/word-count.png" alt="The words of each section, beside the PDF" width="2880" height="1800"></a><figcaption aria-hidden="true">The words of each section, beside the PDF</figcaption></figure>

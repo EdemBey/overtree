@@ -284,7 +284,7 @@ The Plugins window installs, updates and removes them. Each plugin runs shut off
   <img alt="The Plugins window, with the AI assistant installed and Word count available" src="site/shots/light/plugins.png">
 </picture>
 
-**Word count** shows the words of each section.
+**Word count**, in the *Tools* menu, shows the words of each section.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/shots/dark/word-count.png">
