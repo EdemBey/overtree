@@ -17,7 +17,7 @@
 %                place=t                     where it may float
 % Table:         columns={a, b}   names={A, B}   align=lrr   digits=2   font=\small   fit
 %                bold=max   bold={acc=max, loss=min}   the best number of each column in bold
-%                long   long=false           over several pages (by itself from 45 rows)
+%                long   long=false           over several pages (by itself over 45 rows)
 % Plot:          type=line scatter bar hbar stacked area step hist box heatmap
 %                x=epoch   y={train, test}   group=model   error=sd   trend   names={Train, Test}
 %                xlabel=...   ylabel=...   title=...   legend=south east   legend=outside   legend=none
@@ -524,7 +524,7 @@
         \seq_set_split:NnV \l__otd_part_seq { - } \l__otd_range_tl
         \int_set:Nn \l__otd_n_int { 0 \seq_item:Nn \l__otd_part_seq { 1 } }
         \int_set:Nn \l__otd_m_int { 0 \seq_item:Nn \l__otd_part_seq { -1 } }
-        \int_compare:nNnT { \l__otd_m_int } = { 0 } { \int_set_eq:NN \l__otd_m_int \c_max_int }
+        \int_compare:nNnT { \l__otd_m_int } = { 0 } { \int_set:Nn \l__otd_m_int { \c_max_int - 1 } }
         \__otd_keep:n { \int_compare_p:nNn { ##1 } > { \l__otd_n_int - 1 } && \int_compare_p:nNn { ##1 } < { \l__otd_m_int + 1 } }
       }
     \int_compare:nNnT { \l__otd_every_int } > { 1 }

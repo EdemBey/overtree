@@ -226,6 +226,13 @@ input.addtag:focus { border-style: solid; }
 #editor .cm-selectionBackground, #editor .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: #4caf5099; }
 #editor .cm-selectionMatch { background: none; border-bottom: 2px solid #4caf5088; }
 #editor .cm-tooltip, #editor .cm-panels { border: 1px solid var(--border); background: var(--surface); color: var(--fg); }
+#editor .doc { max-width: 60ch; padding: var(--s1) var(--s2); font: 12px/1.45 var(--font); white-space: normal; } /* what a command does */
+#editor .doc code { display: block; font: 12px/1.5 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+#editor .doc .sig { color: var(--muted); }
+#editor .doc .sig b { color: var(--accent-fg); }
+#editor .doc p { margin: var(--s1) 0; }
+#editor .doc .example { padding: 2px var(--s1); border-radius: var(--radius); background: var(--tint); }
+#editor .doc .needs { color: var(--muted); }
 #editor .cm-button, #editor .cm-textfield { height: 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 12px; } /* the ⌘F panel */
 .tok-typeName { color: var(--syn-command); } /* \commands */
 .tok-atom, .tok-string { color: var(--syn-arg); } /* what \begin, \label, \cite… name */

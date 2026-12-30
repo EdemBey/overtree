@@ -57,6 +57,14 @@ export const commands = (() => {
   return out;
 })();
 
+/** The commands and environments a text defines, each with the line that does. */
+export function definitions(text: string) {
+  const out = new Map<string, string>();
+  for (const m of text.matchAll(/^[^%\n]*?\\(?:(?:(?:re)?new|provide)command|DeclareRobustCommand|DeclareMathOperator|(?:New|Renew|Provide|Declare)DocumentCommand|def|let)\*?\s{0,20}\{?(\\[a-zA-Z]+\*?)(?![a-zA-Z@_:]).*/gm)) out.set(m[1], m[0].trim().slice(0, 300));
+  for (const m of text.matchAll(/^[^%\n]*?\\(?:(?:re)?newenvironment|newtheorem\*?|(?:New|Renew|Provide|Declare)DocumentEnvironment|newtcolorbox)(?:\[[^\]\n]*\])?\{([a-zA-Z]+\*?)\}.*/gm)) out.set(`\\begin{${m[1]}}`, m[0].trim().slice(0, 300));
+  return out;
+}
+
 /** The commands a text defines or uses, and the environments it defines: those of the project's own and of its packages. */
 export function ownNames(text: string) {
   const [used, envs] = [new Set<string>(), new Set<string>()];
