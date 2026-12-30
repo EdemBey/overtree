@@ -1634,6 +1634,7 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
     let sync = ours("sync", "S&ync with the Server", Some("CmdOrCtrl+Shift+S"))?;
     let server = ours("publish", "Publish to a Ser&ver…", None)?;
     let drop = ours("discard", "&Discard My Changes…", None)?;
+    let reveal = ours("reveal", if cfg!(target_os = "macos") { "Show in Finder" } else if cfg!(windows) { "Show in &Explorer" } else { "Show in the File Mana&ger" }, None)?;
     let when = item("gitsettings", "Co&mmit and Sync by Itself…", None)?;
     let line = PredefinedMenuItem::separator(h)?;
     let settings = item("settings", "&Settings…", Some("CmdOrCtrl+,"))?;
@@ -1645,20 +1646,20 @@ fn set_menu(h: &tauri::AppHandle) -> tauri::Result<()> {
             own.insert_items(&[&about, &update, &PredefinedMenuItem::separator(h)?, &settings], 0)?;
         }
         if let Some(tauri::menu::MenuItemKind::Submenu(file)) = menu.items()?.into_iter().nth(1) {
-            file.insert_items(&[&commit, &message, &sync, &server, &drop, &when, &line], 0)?;
+            file.insert_items(&[&commit, &message, &sync, &server, &drop, &when, &line, &reveal, &PredefinedMenuItem::separator(h)?], 0)?;
         }
         menu.insert(&tools, 4)?; // after overtree, File, Edit, View: before Window
         h.set_menu(menu)?;
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let file = Submenu::with_items(h, "&File", true, &[&commit, &message, &sync, &server, &drop, &when, &line, &settings, &item("close", "&Close", None)?])?;
+        let file = Submenu::with_items(h, "&File", true, &[&commit, &message, &sync, &server, &drop, &when, &line, &reveal, &settings, &item("close", "&Close", None)?])?;
         let help = Submenu::with_items(h, "&Help", true, &[&update, &about])?;
         if let Some(w) = h.get_webview_window("main") {
             w.set_menu(Menu::with_items(h, &[&file, &tools, &help])?)?;
         }
     }
-    h.manage(Tools { of_project: vec![notes, commit, message, sync, server, drop], menu: tools });
+    h.manage(Tools { of_project: vec![notes, commit, message, sync, server, drop, reveal], menu: tools });
     Ok(())
 }
 
@@ -1710,6 +1711,11 @@ pub fn run() {
                 let _ = tauri::Emitter::emit(h, "menu", id); // src/main.ts opens the window it names
             }
         })
+        .on_window_event(|_, e| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = e {
+                files::dropped(paths);
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             list_projects,
@@ -1735,6 +1741,8 @@ pub fn run() {
             search_project,
             write_file,
             files::create_entry,
+            files::add_dropped,
+            files::show_entry,
             files::rename_entry,
             files::delete_entry,
             compile,

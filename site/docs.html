@@ -234,7 +234,7 @@
   <table>
     <tr><th>Menu</th><th>Items</th></tr>
     <tr><td>Mac: <b>OverTree</b></td><td><b>About OverTree</b>, <b>Check for Updates…</b>, <b>Settings…</b> (<kbd>⌘,</kbd>)</td></tr>
-    <tr><td><b>File</b></td><td><b>Save and Commit</b> (<kbd>⌘S</kbd>), <b>Commit with a Message…</b>, <b>Sync with the Server</b> (<kbd>⇧⌘S</kbd>), <b>Publish to a Server…</b>, <b>Discard My Changes…</b>, <b>Commit and Sync by Itself…</b>. See <a href="#sync-commit">Commits on this computer</a>. On Windows and Linux also <b>Settings…</b> (<kbd>Ctrl+,</kbd>) and <b>Close</b></td></tr>
+    <tr><td><b>File</b></td><td><b>Save and Commit</b> (<kbd>⌘S</kbd>), <b>Commit with a Message…</b>, <b>Sync with the Server</b> (<kbd>⇧⌘S</kbd>), <b>Publish to a Server…</b>, <b>Discard My Changes…</b>, <b>Commit and Sync by Itself…</b>, <b>Show in Finder</b>. See <a href="#sync-commit">Commits on this computer</a>. On Windows and Linux also <b>Settings…</b> (<kbd>Ctrl+,</kbd>) and <b>Close</b></td></tr>
     <tr><td><b>Tools</b></td><td><b>Project notes</b> (<kbd>⇧⌘B</kbd>) and your plugins, such as <b>Word count</b>, grey until a project is open. <b>Plugins…</b> (<kbd>⇧⌘X</kbd>)</td></tr>
     <tr><td>Windows, Linux: <b>Help</b></td><td><b>Check for Updates…</b>, <b>About OverTree</b></td></tr>
   </table>
@@ -427,13 +427,21 @@
 <ul>
   <li><b>New file…</b> (<kbd>⌘N</kbd>) and <b>New folder…</b> (<kbd>⇧⌘N</kbd>). A box appears in the list. Type the name and press <kbd>↵</kbd>. <kbd>Esc</kbd> cancels. The new one goes into the folder you clicked, or next to the file you clicked.</li>
   <li><b>Rename…</b> (<kbd>↵</kbd> in the list, on Windows and Linux <kbd>F2</kbd>). The open file, the main file and your notes follow the new name. The text of your paper does not change: lines such as <code>\input{old-name}</code> still say the old name, so correct them yourself. <a href="#search-project">Search</a> finds them.</li>
-  <li><b>Move to…</b>, or drag the file or folder onto another folder; onto free space takes it out of all folders. As with a new name, lines that name it still say the old place.</li>
+  <li><b>Move to…</b>, or drag the file or folder onto another folder; onto free space takes it out of all folders. The name goes with the pointer and says where the file would go. As with a new name, lines that name it still say the old place.</li>
+  <li><b>Show in Finder</b> (<b>Explorer</b> on Windows, <b>the File Manager</b> on Linux) opens the folder on your computer, with the file selected. On the empty space it opens the project's folder. <b>File</b> in the menu bar has it too, for the file on screen.</li>
   <li><b>Delete…</b> (<kbd>⌘⌫</kbd> in the list, on Windows and Linux <kbd>Delete</kbd>). OverTree asks first, then moves the file or the folder to the Trash (the Recycle Bin on Windows). You can get it back from there. Where the system has no Trash, for example on some network drives, nothing is deleted and OverTree says so.</li>
 </ul>
 <p>Click a file or a folder in the list first: the keys work on it. A double click on a file puts the cursor in its text. On a Mac, <kbd>Space</kbd> opens the file that has the focus, because <kbd>↵</kbd> renames it, as in Finder. From the text, <kbd>F2</kbd> renames and <kbd>⇧⌘⌫</kbd> deletes the open file. An existing file is never replaced. A name cannot start with a dot, and cannot have a character that Windows refuses (<code>\ : * ? " &lt; &gt; |</code>), because your co-authors may use Windows. Names that the list hides (<code>.log</code>, <code>.out</code> and so on) are refused too. A project always keeps at least one <code>.tex</code> file.</p>
 <p>While a sync, an <a href="#assistant">agent</a> or an unfinished merge is at work, you cannot change files here. During a build or a Zotero update you can make new files, but not rename or delete. OverTree says what it waits for.</p>
 <p>Git keeps no empty folders. A new folder reaches your co-authors when there is a file in it.</p>
 <p>When you change files in another program, the list updates after a <a href="#sync">sync</a>, when an agent finishes, or when you open the project again.</p>
+<h3 id="files-drop">Drag files in, and into the text</h3>
+<ul>
+  <li><b>From Finder or another program onto the list.</b> The files are copied into the folder you drop them on; onto free space, into no folder. A file that is there already is never replaced. Folders and files over 100 MB are refused.</li>
+  <li><b>From Finder into the text.</b> The file is copied beside the main file, and the command that shows it is written on a line of its own, after the line that lights up.</li>
+  <li><b>From the list into the text.</b> Only the command is written.</li>
+</ul>
+<p>A picture or a PDF becomes <code>\includegraphics</code>, a <code>.csv</code> or <code>.tsv</code> file becomes <code>\plot</code>, and a <code>.tex</code> file becomes <code>\input</code>. LaTeX has no command for other files, so the text does not take them. <code>\includegraphics</code> needs <code>\usepackage{graphicx}</code>: the status bar says so if your main file does not load it.</p>
 <p>To search all files, press <kbd>⇧⌘F</kbd>. See <a href="#search">Search</a>.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/file-menu.png"><img loading="lazy" src="shots/light/file-menu.png" alt="The menu of a right click on a file" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/file-menu.png"><img loading="lazy" src="shots/dark/file-menu.png" alt="The menu of a right click on a file" width="2880" height="1800"></a><figcaption aria-hidden="true">The menu of a right click on a file</figcaption></figure>
 

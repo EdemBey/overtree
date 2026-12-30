@@ -17,6 +17,7 @@ import { openPlugins } from "./plugins";
 import { openSettings } from "./settings";
 import { askServer, commitForm, commitNow, discardChanges } from "./sync";
 import { project } from "./editor";
+import { showOnDisk } from "./files";
 
 // Project notes, the plugins and Plugins… are in the menu bar's Tools menu (set_menu in lib.rs)
 function choose(item: string) {
@@ -28,6 +29,7 @@ function choose(item: string) {
   else if (item === "sync") $("gsync").click();
   else if (item === "publish") askServer();
   else if (item === "discard") void discardChanges();
+  else if (item === "reveal") project && showOnDisk();
   else if (item === "gitsettings") void openSettings(2);
   else if (item === "plugins") void openPlugins();
   else if (item === "settings") void openSettings();

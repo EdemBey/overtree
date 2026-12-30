@@ -1,8 +1,10 @@
 //! Creating, renaming and deleting the files and folders of a project, as the tree on the left asks for it.
-use crate::{git, merging, plugins, run_git, skipped, tex_output};
+use crate::{git, merging, plugins, run_git, skipped, slashed, tex_output};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
+    process::Command,
+    sync::Mutex,
 };
 
 /// What a new name may not be: a project is shared, and a name that Windows refuses stops a co-author's checkout there.
@@ -56,6 +58,94 @@ pub(crate) fn create(project: &Path, rel: &str, folder: bool) -> Result<(), Stri
         std::io::ErrorKind::AlreadyExists => format!("{rel} is already there"),
         _ => format!("{rel}: {e}"),
     })
+}
+
+/// What was dropped on the window from another program: the page may name these files of the
+/// computer and no others.
+static DROPPED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+pub(crate) fn dropped(paths: &[PathBuf]) {
+    *DROPPED.lock().unwrap() = paths.to_vec();
+}
+pub(crate) fn was_dropped(from: &Path) -> Result<(), String> {
+    if DROPPED.lock().unwrap().iter().any(|f| f == from) { Ok(()) } else { Err(format!("{} was not dropped here", from.display())) }
+}
+
+/// Copies a dropped file into the project, as `to`. Says how the project calls it.
+#[tauri::command(async)]
+pub(crate) fn add_dropped(path: PathBuf, from: PathBuf, to: String) -> Result<String, String> {
+    plugins::known_project(&path)?;
+    was_dropped(&from)?;
+    copy_in(&path, &from, &to)
+}
+/// Never over a file that is there. One that is the project's already is not copied: it goes by the name it has.
+pub(crate) fn copy_in(project: &Path, from: &Path, to: &str) -> Result<String, String> {
+    let fails = |e: std::io::Error| format!("{to}: {e}");
+    let real = fs::canonicalize(from).map_err(fails)?;
+    if let Ok(inner) = real.strip_prefix(fs::canonicalize(project).map_err(fails)?) {
+        let rel = slashed(inner);
+        return place(project, &rel, false).map(|_| rel);
+    }
+    let meta = fs::metadata(&real).map_err(fails)?;
+    if !meta.is_file() {
+        return Err(format!("{to} is a folder: make it with New folder, and drop the files on it"));
+    }
+    if meta.len() > 100 << 20 {
+        return Err(format!("{to} is bigger than 100 MB, more than GitHub takes"));
+    }
+    let at = place(project, to, true)?;
+    let mut source = fs::File::open(&real).map_err(fails)?;
+    let mut copy = fs::File::create_new(&at).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("{to} is already there"),
+        _ => fails(e),
+    })?;
+    if let Err(e) = std::io::copy(&mut source, &mut copy) {
+        drop(copy);
+        let _ = fs::remove_file(&at); // half a file is none
+        return Err(fails(e));
+    }
+    Ok(to.to_string())
+}
+
+/// Shows a file or a folder of the project in the system's file manager; by "", the project's own folder.
+#[tauri::command(async)]
+pub(crate) fn show_entry(path: PathBuf, rel: String) -> Result<(), String> {
+    plugins::known_project(&path)?;
+    let at = if rel.is_empty() { path } else { place(&path, &rel, false)? };
+    if fs::symlink_metadata(&at).is_err() {
+        return Err(format!("{} is not there any more", at.display()));
+    }
+    show(&at, rel.is_empty()).map_err(|e| format!("cannot open the file manager: {e}"))
+}
+/// `inside`: opens the folder itself, instead of the one it lies in with it selected.
+#[cfg(target_os = "macos")]
+fn show(at: &Path, inside: bool) -> std::io::Result<()> {
+    let mut c = Command::new("open");
+    if !inside {
+        c.arg("-R");
+    }
+    c.arg(at).spawn().map(drop)
+}
+#[cfg(windows)]
+fn show(at: &Path, inside: bool) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // Explorer reads its line by itself: the quotes stand around the path alone, and no path has one in it
+    let at = at.display().to_string().replace('/', "\\");
+    Command::new("explorer").raw_arg(if inside { format!("\"{at}\"") } else { format!("/select,\"{at}\"") }).spawn().map(drop)
+}
+#[cfg(all(unix, not(target_os = "macos")))]
+fn show(at: &Path, inside: bool) -> std::io::Result<()> {
+    // the desktop's own file manager selects the file; where none answers, the folder is opened
+    if let Some(url) = url::Url::from_file_path(at).ok().filter(|_| !inside) {
+        let item = format!("array:string:{}", url.as_str().replace(',', "%2C")); // a comma would begin the next item
+        let asked = Command::new("dbus-send")
+            .args(["--session", "--print-reply", "--reply-timeout=3000", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", &item, "string:"])
+            .output();
+        if asked.is_ok_and(|o| o.status.success()) {
+            return Ok(());
+        }
+    }
+    let folder = if inside { at } else { at.parent().unwrap_or(at) };
+    Command::new("xdg-open").arg(folder).spawn().map(drop)
 }
 
 /// A conflicted file that is gone from its place counts as settled: the next sync would publish its marks under the new name.

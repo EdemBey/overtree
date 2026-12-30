@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { besideMain, columnName, dataCode, isNumbers, parseCsv } from "./csv.ts";
+import { besideMain, columnName, dataCode, fileCode, isNumbers, parseCsv } from "./csv.ts";
 
 test("parseCsv: quotes, line ends, an empty cell, and the separator found by itself", () => {
   assert.deepEqual(parseCsv('﻿a,b\r\n"x, ""y""",\r\n'), { rows: [["a", "b"], ['x, "y"', ""]], more: false });
@@ -28,6 +28,13 @@ test("columnName: a name the package finds, or a number no column is called", ()
   assert.deepEqual(names.map((_, i) => columnName(names, i)), ["model", "acc \\%", "1", "2", "5", "6", "a_b", "8", "9"], "TeX makes one space of two");
   assert.equal(columnName(["a,b", "1", "01"], 0), "001");
   assert.ok(isNumbers([["v"], ["1,234"], ["12,500.5"]], 0));
+});
+
+test("fileCode: what a file dropped in the text becomes", () => {
+  assert.equal(fileCode("figures/a b.PNG"), "\\includegraphics[width=\\linewidth]{figures/a b.PNG}");
+  assert.equal(fileCode("../runs.csv"), "\\begin{center}\n  \\plot{../runs.csv}\n\\end{center}");
+  assert.equal(fileCode("sections/intro.tex"), "\\input{sections/intro}");
+  assert.deepEqual(["a.svg", "refs.bib", "png", "notes/"].map(fileCode), ["", "", "", ""]);
 });
 
 test("isNumbers, besideMain", () => {

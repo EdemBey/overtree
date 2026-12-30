@@ -73,6 +73,13 @@ export function dataCode(file: string, names: string[], w: Wish) {
   return caption ? code : `\\begin{center}\n  ${code}\n\\end{center}`;
 }
 
+/** What puts `file`, named as TeX does, into the text; "" for a file LaTeX has no command for. */
+export function fileCode(file: string) {
+  if (/\.(png|jpe?g|pdf)$/i.test(file)) return `\\includegraphics[width=\\linewidth]{${file}}`;
+  if (/\.[ct]sv$/i.test(file)) return `\\begin{center}\n  \\plot{${file}}\n\\end{center}`;
+  return /\.tex$/i.test(file) ? `\\input{${file.slice(0, -4)}}` : "";
+}
+
 /** Names `file` as TeX does, which runs in the main file's folder; both are from the project's. */
 export function besideMain(file: string, main: string) {
   const [f, m] = [file.split("/"), main.split("/").slice(0, -1)];
