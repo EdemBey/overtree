@@ -1,5 +1,5 @@
 //! Creating, renaming and deleting the files and folders of a project, as the tree on the left asks for it.
-use crate::{git, merging, plugins, run_git, skipped, slashed, tex_output};
+use crate::{git, inside, merging, plugins, run_git, skipped, slashed, tex_output};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -104,6 +104,17 @@ pub(crate) fn copy_in(project: &Path, from: &Path, to: &str) -> Result<String, S
         return Err(fails(e));
     }
     Ok(to.to_string())
+}
+
+/// When each of `files` changed last, in milliseconds; 0 for one that is not there.
+#[tauri::command(async)]
+pub(crate) fn file_times(path: PathBuf, files: Vec<String>) -> Result<Vec<u64>, String> {
+    plugins::known_project(&path)?;
+    Ok(files.iter().map(|f| changed(&path, f).unwrap_or(0)).collect())
+}
+pub(crate) fn changed(project: &Path, rel: &str) -> Option<u64> {
+    let time = fs::symlink_metadata(inside(project, rel).ok()?).ok()?.modified().ok()?;
+    Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
 /// Shows a file or a folder of the project in the system's file manager; by "", the project's own folder.
