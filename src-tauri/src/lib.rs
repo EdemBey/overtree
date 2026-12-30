@@ -1743,6 +1743,7 @@ pub fn run() {
             files::create_entry,
             files::add_dropped,
             files::show_entry,
+            files::file_times,
             files::rename_entry,
             files::delete_entry,
             compile,

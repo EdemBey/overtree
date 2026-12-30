@@ -29,6 +29,7 @@ import { optionDoc, valueDoc } from "./docs";
 import { commandInfo, hints, infoOf, setOwn } from "./hints";
 import { mac as isMac } from "./keys";
 import { besideMain, columnName, fileCode, parseCsv, unreadable } from "./csv";
+import { type By, followed, sorted, timesOf } from "./order";
 import dataSty from "./overtree-data.sty?raw";
 import { Menu } from "@tauri-apps/api/menu";
 import { getCM, vim, Vim } from "@replit/codemirror-vim";
@@ -148,8 +149,35 @@ export async function readOthers() {
   const p = project;
   if (!p) return;
   const now = await invoke<string[] | null>("list_others", { path: p.path }).catch(() => null);
-  if (p !== project || !now || String(now) === String(others)) return;
-  others = now;
+  if (p !== project) return;
+  if (now && String(now) !== String(others)) {
+    others = now;
+    drawTree(texFiles);
+    markActive();
+  }
+  await readTimes();
+}
+
+// the order of the list, each project's own
+let times = new Map<string, number>(); // when each file changed last
+export const filesBy = () => (localStorage.getItem(`files-by:${project!.path}`) ?? "name") as By;
+export const myOrder = (): string[] => JSON.parse(localStorage.getItem(`files-order:${project!.path}`) ?? "[]");
+export function orderFiles(by: By, mine = myOrder()) {
+  localStorage.setItem(`files-by:${project!.path}`, by);
+  localStorage.setItem(`files-order:${project!.path}`, JSON.stringify(mine));
+  drawTree(texFiles);
+  markActive();
+  if (by === "time") readTimes();
+}
+async function readTimes() {
+  const [p, files] = [project, listed()];
+  if (!p || filesBy() !== "time") return;
+  const changed = await invoke<number[] | null>("file_times", { path: p.path, files }).catch(() => null);
+  if (p !== project || !changed) return;
+  const now = timesOf(files, changed);
+  if (String([...now]) === String([...times])) return;
+  if ($("tree").querySelector(".renamebox, .dragging")) return; // a name is typed or a row is held: in order the next time
+  times = now;
   drawTree(texFiles);
   markActive();
 }
@@ -173,6 +201,7 @@ export async function follow(p: Project, moved: (f: string) => string) {
   partShown &&= moved(partShown) || null;
   const main = moved(localStorage.getItem(mainKey())!);
   if (main) setMain(main);
+  if (myOrder().length) localStorage.setItem(`files-order:${p.path}`, JSON.stringify(followed(myOrder(), moved)));
   for (const d of $("tree").querySelectorAll("details")) d.dataset.dir = moved(d.dataset.dir!); // they stay open
   nameFile();
   errors = errors.map((e) => ({ ...e, file: moved(e.file) || e.file }));
@@ -196,28 +225,31 @@ function drawTree(files: string[]) {
     }
     if (!f.endsWith("/")) d.files.push(f);
   }
-  const render = (d: Dir, at = ""): HTMLElement[] => [
-    ...[...d.dirs].sort(([a], [b]) => a.localeCompare(b)).map(([name, sub]) => {
+  const [by, mine] = [filesBy(), myOrder()];
+  const render = (d: Dir, at = ""): HTMLElement[] =>
+    sorted([...[...d.dirs.keys()].map((n) => `${at}${n}/`), ...d.files], by, times, mine).map((f) => {
+      if (!f.endsWith("/")) return row(f);
+      const name = f.slice(at.length, -1);
+      const sub = d.dirs.get(name)!;
       const det = document.createElement("details");
-      det.dataset.dir = `${at}${name}/`;
+      det.dataset.dir = f;
       det.open = open.has(det.dataset.dir);
       det.append(Object.assign(document.createElement("summary"), { textContent: name }), ...render(sub, det.dataset.dir));
       return det;
-    }),
-    ...d.files.map((f) => {
-      const b = Object.assign(document.createElement("button"), { className: "tfile", textContent: f.split("/").pop()!, title: f });
-      b.dataset.file = f;
-      b.classList.toggle("other", !files.includes(f));
-      // as in VS Code: one click leaves the keys with the list (rename, delete), a second one takes them to the text
-      b.onclick = (e) => {
-        clicked = e;
-        if (e.detail === 1) b.focus(); // WebKit gives a clicked button none
-        if (SHOWN.test(f)) openAsset(f).catch(fail);
-        else openFile(f).then(() => clicked === e && e.detail === 1 && b.focus()).catch(fail); // back from the text, which it goes to
-      };
-      return b;
-    }),
-  ];
+    });
+  const row = (f: string) => {
+    const b = Object.assign(document.createElement("button"), { className: "tfile", textContent: f.split("/").pop()!, title: f });
+    b.dataset.file = f;
+    b.classList.toggle("other", !files.includes(f));
+    // as in VS Code: one click leaves the keys with the list (rename, delete), a second one takes them to the text
+    b.onclick = (e) => {
+      clicked = e;
+      if (e.detail === 1) b.focus(); // WebKit gives a clicked button none
+      if (SHOWN.test(f)) openAsset(f).catch(fail);
+      else openFile(f).then(() => clicked === e && e.detail === 1 && b.focus()).catch(fail); // back from the text, which it goes to
+    };
+    return b;
+  };
   $("tree").replaceChildren(...render(root));
   // the keys of the tree go by the row that has the focus: it keeps it
   if (focused) [...$("tree").querySelectorAll<HTMLElement>(".tfile, summary")].find((r) => nameOf(r) === focused)?.focus();
@@ -284,6 +316,7 @@ export const save = () =>
       else await reload();
       index = null; // a label or a key may be new
       refreshGit(); // the chip beside Sync counts changed files
+      setTimeout(readTimes, 600); // a click on another file saves too: no row moves under its second click
     } catch (e) {
       dirty = true;
       throw e;
@@ -847,6 +880,7 @@ export async function openProject(p: Project) {
   project = p;
   file = "";
   others = [];
+  times = new Map();
   setAsset(null);
   setCmpRun(cmpRun + 1);
   setShown(null);

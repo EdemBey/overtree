@@ -9,11 +9,12 @@ import { $, el, fail, status } from "./util";
 import { keys, mac } from "./keys";
 import { movedBy } from "./source";
 import { popup } from "./home";
+import { type By, putBeside } from "./order";
 import { editSplit } from "./layout";
 import { agentBusy } from "./edits";
 import { afterGit, git, refreshGit, syncing } from "./sync";
 import { openAsset, SHOWN } from "./viewer";
-import { aim, asset, file, follow, insertFiles, inTurn, isOpen, isPart, listed, locked, lockSlot, mainKey, openFile, part, project, readOthers, rootOf, save, setMain, setPart, showOnly, showUses, texFiles, textAt, view, vimOn, whyNotAt } from "./editor";
+import { aim, asset, file, filesBy, follow, insertFiles, inTurn, isOpen, isPart, listed, locked, lockSlot, mainKey, myOrder, openFile, orderFiles, part, project, readOthers, rootOf, save, setMain, setPart, showOnly, showUses, texFiles, textAt, view, vimOn, whyNotAt } from "./editor";
 
 const TRASH = /Win/.test(navigator.platform) ? "Recycle Bin" : "Trash";
 const MANAGER = mac ? "Finder" : /Win/.test(navigator.platform) ? "Explorer" : "the File Manager";
@@ -184,25 +185,45 @@ const goalAt = (x: number, y: number): HTMLElement | number | null => {
   const at = document.elementFromPoint(x, y);
   return at?.closest<HTMLElement>("#tree details") ?? at?.closest<HTMLElement>("#tree") ?? textAt(x, y);
 };
+type Beside = { row: HTMLElement; at: string; level: string[]; after: boolean }; // read at once: a sync may draw the list anew
+/** In one's own order: the row a drop at this point puts something before or after. None over the middle of a folder,
+ * which takes it in. */
+function besideAt(x: number, y: number): Beside | null {
+  const row = filesBy() === "mine" ? document.elementFromPoint(x, y)?.closest<HTMLElement>("#tree .tfile, #tree summary") : null;
+  if (!row) return null;
+  const r = row.getBoundingClientRect();
+  const at = (y - r.top) / r.height;
+  const beside = (after: boolean) => ({ row, at: entryOf(row), level: levelOf(row), after });
+  if (!row.matches("summary")) return beside(at > 0.5);
+  const open = (row.parentElement as HTMLDetailsElement).open; // under an open folder's name comes what is in it
+  return at < 0.3 ? beside(false) : at > 0.7 && !open ? beside(true) : null;
+}
+/** The entries that stand in one folder with `row`, in the order of the list. */
+const levelOf = (row: HTMLElement) => {
+  const own = row.closest(".tfile, details")!;
+  return [...own.parentElement!.children].flatMap((e) => (e as HTMLElement).dataset.file ?? (e as HTMLElement).dataset.dir ?? []);
+};
+
 let lit: HTMLElement | null = null;
-/** Marks the folder or the line a drop would go to; by null, none. */
-function mark(to: HTMLElement | number | null) {
-  lit?.classList.remove("drop");
-  (lit = to instanceof HTMLElement ? to : null)?.classList.add("drop");
+/** Marks the folder, the gap or the line a drop would go to; by null, none. */
+function mark(to: HTMLElement | number | null, beside: Beside | null = null) {
+  lit?.classList.remove("drop", "above", "below");
+  if (beside) (lit = beside.row).classList.add(beside.after ? "below" : "above");
+  else (lit = to instanceof HTMLElement ? to : null)?.classList.add("drop");
   aim(typeof to === "number" ? to : null);
 }
 // what is dragged goes with the pointer, and says where it would go
 const tip = el("div", "dragtip");
 tip.setAttribute("aria-hidden", "true");
-function carry(x: number, y: number, name: string, to: HTMLElement | number | null) {
-  tip.replaceChildren(el("b", "", name), to === null ? "" : typeof to === "number" ? " → into the text" : ` → ${to.dataset.dir || "out of all folders"}`);
-  tip.classList.toggle("no", to === null);
+function carry(x: number, y: number, name: string, to: HTMLElement | number | null, beside: Beside | null) {
+  tip.replaceChildren(el("b", "", name), beside ? ` → ${beside.after ? "after" : "before"} ${nameOf(beside.at)}` : to === null ? "" : typeof to === "number" ? " → into the text" : ` → ${to.dataset.dir || "out of all folders"}`);
+  tip.classList.toggle("no", to === null && !beside);
   if (!tip.isConnected) document.body.append(tip);
   tip.style.translate = `${Math.min(x + 14, innerWidth - tip.offsetWidth - 8)}px ${Math.min(y + 16, innerHeight - tip.offsetHeight - 8)}px`;
 }
 
 // Dragging a row onto a folder moves it there; onto a file, into that file's folder; onto the free space, out of all
-// folders; onto the text, it writes the command that shows the file. Pointer events, as in the project list: the web view
+// folders; onto the text, it writes the command that shows the file. In one's own order it goes between two rows. Pointer events, as in the project list: the web view
 // does not deliver HTML5's drag and drop here
 $("tree").addEventListener("pointerdown", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>(".tfile, summary");
@@ -210,6 +231,7 @@ $("tree").addEventListener("pointerdown", (e) => {
   const [p, rel] = [project, entryOf(row)];
   let moving = false;
   let over: HTMLElement | number | null = null;
+  let beside: Beside | null = null;
   const move = (m: PointerEvent) => {
     if (!moving && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 5) return; // a click, not a drag
     moving = true;
@@ -217,8 +239,14 @@ $("tree").addEventListener("pointerdown", (e) => {
     row.classList.add("dragging");
     const to = goalAt(m.clientX, m.clientY);
     over = to === null || (typeof to === "number" ? whyNotAt([rel], to) : !fits(rel, to.dataset.dir ?? "")) ? null : to;
-    mark(over);
-    carry(m.clientX, m.clientY, nameOf(rel), over);
+    beside = besideAt(m.clientX, m.clientY);
+    if (beside) {
+      const { at } = beside;
+      over = null;
+      if (at === rel || (rel.endsWith("/") && at.startsWith(rel))) beside = null; // beside itself, or in itself
+    }
+    mark(over, beside);
+    carry(m.clientX, m.clientY, nameOf(rel), over, beside);
   };
   const end = (drop: boolean) => {
     window.removeEventListener("pointermove", move);
@@ -230,7 +258,12 @@ $("tree").addEventListener("pointerdown", (e) => {
     tip.remove();
     mark(null);
     const to = over;
-    if (!drop || to === null || p !== project) return;
+    if (!drop || p !== project) return;
+    if (beside) {
+      const { at, level, after } = beside;
+      return attempt(() => putAt(rel, at, level, after));
+    }
+    if (to === null) return;
     attempt(() => (typeof to === "number" ? insertFiles([rel], to).then((todo) => todo && status(todo)) : moveInto(rel, to.dataset.dir ?? "")));
   };
   const up = () => end(true);
@@ -241,6 +274,22 @@ $("tree").addEventListener("pointerdown", (e) => {
   window.addEventListener("pointercancel", cancel);
   window.addEventListener("keydown", key, true);
 });
+
+/** One's own order: `rel` goes before or after `at`, among the entries `level`, and into their folder if it is in another. */
+async function putAt(rel: string, at: string, level: string[], after: boolean) {
+  const p = project!;
+  const folder = folderOf(bare(at));
+  const to = folder + nameOf(rel) + (rel.endsWith("/") ? "/" : "");
+  if (to !== rel) await moveInto(rel, folder);
+  if (!isOpen(p)) return;
+  orderFiles("mine", putBeside(myOrder(), level, to, at, after));
+  land(to);
+}
+$("filesort").onclick = () => {
+  const r = $("filesort").getBoundingClientRect();
+  const item = (label: string, by: By) => ({ label, checked: filesBy() === by, run: () => orderFiles(by) });
+  popup(r.left, r.bottom, [item("By name", "name"), item("Last changed first", "time"), item("My order: drag the files", "mine")]);
+};
 
 /** Files dropped from another program are copied into the project: into the folder they fall on or, over the text, beside
  * the main file, with the command that shows them. */

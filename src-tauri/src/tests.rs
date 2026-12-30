@@ -2889,6 +2889,7 @@ fn a_dropped_file_is_copied_in_but_never_over_another() {
     fs::write(p.join("mine.png"), "mine").unwrap();
     assert!(files::copy_in(&p, &from, "mine.png").unwrap_err().contains("already there"));
     assert_eq!(fs::read_to_string(p.join("mine.png")).unwrap(), "mine");
+    assert!(files::changed(&p, "mine.png").unwrap() > 1_600_000_000_000 && files::changed(&p, "../a b.png").is_none());
     // the project's own file is not copied
     assert_eq!(files::copy_in(&p, &p.join("figures/a b.png"), "a b.png").unwrap(), "figures/a b.png");
     assert!(!p.join("a b.png").exists());

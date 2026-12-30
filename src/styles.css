@@ -368,6 +368,8 @@ input.addtag:focus { border-style: solid; }
 #tree .tfile.main::after { content: " ★"; color: var(--accent); }
 #tree .dragging { opacity: .5; }
 #tree.drop, #tree details.drop { background: var(--accent-soft); border-radius: 4px; }
+#tree .above { box-shadow: 0 -2px var(--accent); }
+#tree .below { box-shadow: 0 2px var(--accent); }
 #tree .landed { animation: lineflash 1.3s ease-out; border-radius: 4px; }
 .dragtip { position: fixed; z-index: 40; top: 0; left: 0; max-width: 360px; padding: 4px 9px; overflow: hidden; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); box-shadow: 0 6px 18px #0005; color: var(--fg); font: 12px var(--font); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .dragtip.no { border-color: var(--border); opacity: .75; }
