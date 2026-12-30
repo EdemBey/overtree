@@ -28,7 +28,7 @@ import { CLASSES, closingEnvironment, commands, COMMON, DATA_COLUMNS, DATA_OPTIO
 import { optionDoc, valueDoc } from "./docs";
 import { commandInfo, hints, infoOf, setOwn } from "./hints";
 import { mac as isMac } from "./keys";
-import { besideMain, columnName, parseCsv, unreadable } from "./csv";
+import { besideMain, columnName, fileCode, parseCsv, unreadable } from "./csv";
 import dataSty from "./overtree-data.sty?raw";
 import { Menu } from "@tauri-apps/api/menu";
 import { getCM, vim, Vim } from "@replit/codemirror-vim";
@@ -600,8 +600,15 @@ const wroteData = (u: ViewUpdate) => {
 const besideRoot = (f: string, main: string) => main.slice(0, main.lastIndexOf("/") + 1) + f;
 export const mainFile = () => mainSel.value;
 
-/** Writes `code` on a line of its own where the cursor stands in the .tex file. */
-export async function insertData(code: string) {
+/** Whether `pos` lies before or after what the document prints. */
+function outsideText(pos: number) {
+  const text = view.state.doc.toString();
+  const [start, end] = [/^[ \t]*\\begin\{document\}.*$/m.exec(text), /^[ \t]*\\end\{document\}/m.exec(text)];
+  return /^[ \t]*\\documentclass/m.test(text) && !!start && (pos <= start.index + start[0].length || (!!end && pos > end.index));
+}
+
+/** Writes `code` on a line of its own where the cursor stands in the .tex file. `data`: it needs overtree-data.sty. */
+export async function insertData(code: string, data = true) {
   const [p, f] = [project!, file];
   const taken = (await readIndex()).labels.map((l) => l.label);
   if (mainSel.value && (await preambles(p, mainSel.value)).some((t) => OWN_PLOT.test(t))) code = code.replace("\\plot", "\\dataplot");
@@ -614,10 +621,8 @@ export async function insertData(code: string) {
   });
   if (!file.endsWith(".tex")) return status("Open the .tex file it belongs in, and put the cursor there", true);
   if (view.state.readOnly) return status("A sync is merging this file: insert in a moment", true);
-  const text = view.state.doc.toString();
-  const [start, end] = [/^[ \t]*\\begin\{document\}.*$/m.exec(text), /^[ \t]*\\end\{document\}/m.exec(text)];
   const head = view.state.selection.main.head;
-  if (/^[ \t]*\\documentclass/m.test(text) && start && (head <= start.index + start[0].length || (end && head > end.index))) {
+  if (outsideText(head)) {
     dropAsset();
     setAsset(null);
     view.focus();
@@ -630,7 +635,33 @@ export async function insertData(code: string) {
   const [from, insert] = line.text.trim() ? [line.to, `\n${code}`] : [line.from, code];
   view.dispatch({ changes: { from, to: line.text.trim() ? from : line.to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input" });
   view.focus();
-  useData("dataplot");
+  if (data) useData("dataplot");
+}
+
+/** The place in the text under a point of the window; none if the text is not what is there. */
+export function textAt(x: number, y: number) {
+  return file && !asset && view.dom.contains(document.elementFromPoint(x, y)) ? view.posAtCoords({ x, y }, false) : null;
+}
+/** Why the files cannot be written into the text at `pos`; "" if they can. */
+export function whyNotAt(rels: string[], pos: number) {
+  if (!file.endsWith(".tex")) return "Only a .tex file takes a picture, a table or a chapter";
+  if (view.state.readOnly) return "The file is being worked on: try again in a moment";
+  if (outsideText(pos)) return "Drop it in the text, after \\begin{document}";
+  for (const rel of rels) {
+    if (!fileCode(rel)) return `LaTeX cannot show ${rel} in the text: it takes .png, .jpg, .pdf, .csv, .tsv and .tex. Drop it on the list of files to add it to the project`;
+    if (unreadable(rel)) return `TeX does not take a file name with % # $ & ^ ~ \\ { } or a quote in it: rename ${rel}`;
+    if (rel === file || rel === mainSel.value) return `${rel} cannot be a part of itself`;
+  }
+  return "";
+}
+/** Writes the commands that show the project's files `rels`, from the line of `pos` on. Gives what is still to be done by hand. */
+export async function insertFiles(rels: string[], pos: number) {
+  const p = project!;
+  view.dispatch({ selection: { anchor: Math.min(pos, view.state.doc.length) } });
+  for (const rel of rels) await insertData(fileCode(besideMain(rel, mainSel.value)), /\.[ct]sv$/i.test(rel));
+  if (!rels.some((f) => /\.(png|jpe?g|pdf)$/i.test(f)) || !mainSel.value) return "";
+  const known = (await preambles(p, mainSel.value)).some((t) => /^[^%\n]*\\(?:(?:usepackage|RequirePackage)[^%\n]*\b(?:graphicx|overtree-data|tikz|pgfplots)\b|documentclass[^%\n]*\{beamer\})/m.test(t));
+  return known ? "" : "A picture needs \\usepackage{graphicx} before \\begin{document}: add it if the build does not know \\includegraphics";
 }
 
 /** The columns of a data file, by the name that TeX has for it. */
@@ -704,10 +735,11 @@ const FILLED = /^\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|begin|end|input|includ
 
 // the line a double-click in the PDF lands on lights up for a moment
 const flashLine = StateEffect.define<number | null>();
+const aimLine = StateEffect.define<number | null>(); // and the one a dragged file would be written after
 const flashField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(d, tr) {
-    for (const e of tr.effects) if (e.is(flashLine)) d = e.value === null ? Decoration.none : Decoration.set(Decoration.line({ class: "cm-flash" }).range(e.value));
+    for (const e of tr.effects) if (e.is(flashLine) || e.is(aimLine)) d = e.value === null ? Decoration.none : Decoration.set(Decoration.line({ class: e.is(aimLine) ? "cm-aim" : "cm-flash" }).range(e.value));
     return d.map(tr.changes);
   },
   provide: (f) => EditorView.decorations.from(f),
@@ -715,6 +747,13 @@ const flashField = StateField.define<DecorationSet>({
 export function flash(from: number) {
   view.dispatch({ effects: flashLine.of(from) });
   setTimeout(() => view.dispatch({ effects: flashLine.of(null) }), 1300);
+}
+
+let aimed: number | null = null;
+/** Marks the line of `pos`, where a dragged file would go; by null, none. */
+export function aim(pos: number | null) {
+  const from = pos === null ? null : view.state.doc.lineAt(pos).from;
+  if (from !== aimed) view.dispatch({ effects: aimLine.of((aimed = from)) });
 }
 
 /** Puts `text`, which is what the file `rel` holds on disk, in the editor. */

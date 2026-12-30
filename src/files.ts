@@ -1,6 +1,7 @@
 // The files tree's own work: making, renaming and deleting files and folders, by right click and by keys.
 // A folder is named here with "/" at its end, "" being the project itself.
 import { invoke } from "@tauri-apps/api/core";
+import { listen, TauriEvent } from "@tauri-apps/api/event";
 import { EditorState } from "@codemirror/state";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import type { Project } from "./types";
@@ -12,9 +13,10 @@ import { editSplit } from "./layout";
 import { agentBusy } from "./edits";
 import { afterGit, git, refreshGit, syncing } from "./sync";
 import { openAsset, SHOWN } from "./viewer";
-import { asset, file, follow, inTurn, isOpen, isPart, listed, locked, lockSlot, mainKey, openFile, part, project, readOthers, rootOf, save, setMain, setPart, showOnly, showUses, texFiles, view, vimOn } from "./editor";
+import { aim, asset, file, follow, insertFiles, inTurn, isOpen, isPart, listed, locked, lockSlot, mainKey, openFile, part, project, readOthers, rootOf, save, setMain, setPart, showOnly, showUses, texFiles, textAt, view, vimOn, whyNotAt } from "./editor";
 
 const TRASH = /Win/.test(navigator.platform) ? "Recycle Bin" : "Trash";
+const MANAGER = mac ? "Finder" : /Win/.test(navigator.platform) ? "Explorer" : "the File Manager";
 const NEW = { file: keys("⌘N"), folder: keys("⇧⌘N"), rename: mac ? "↵" : "F2", remove: mac ? "⌘⌫" : "Delete" }; // in the list, as in Finder, Explorer and VS Code
 const bare = (rel: string) => rel.replace(/\/$/, "");
 const folderOf = (rel: string) => rel.slice(0, rel.lastIndexOf("/") + 1);
@@ -33,6 +35,9 @@ export function showInFiles(rel: string) {
   row.scrollIntoView({ block: "center" });
   row.focus();
 }
+
+/** Shows a file or folder of the project in the system's file manager: without one, the file on screen. */
+export const showOnDisk = (rel = asset ?? file) => invoke("show_entry", { path: project!.path, rel: bare(rel) }).catch(fail);
 
 /** Whether a document is left once files go by the names `moved` gives: a project without one cannot be opened. */
 function leavesTex(moved: (f: string) => string) {
@@ -150,6 +155,7 @@ async function moveTo(p: Project, rel: string, to: string) {
   if (seen && asset === moved(seen) && asset !== seen) await (SHOWN.test(asset) ? openAsset(asset) : openFile(asset));
   if ((asset ?? file) === moved(rel)) view.focus();
   else showInFiles(moved(rel));
+  land(moved(rel));
   status(`${folderOf(old) === folderOf(to) ? "Renamed" : "Moved"} ${old} to ${to}. Lines that name it, such as \\input or \\includegraphics, still say the old ${folderOf(old) === folderOf(to) ? "name" : "place"}`);
 }
 
@@ -163,26 +169,56 @@ function moveInto(rel: string, folder: string) {
 /** Every folder of the project that `rel` can go into, "" (the project itself) first. */
 const placesFor = (rel: string) => ["", ...new Set(listed().flatMap((f) => [...f.matchAll(/\//g)].map((m) => f.slice(0, m.index + 1))))].sort().filter((d) => fits(rel, d));
 
+/** Lights up the row of a file that has just come to its place. */
+function land(rel: string) {
+  const row = rowOf(rel);
+  if (!row) return;
+  for (let d = row.closest("details"); d; d = d.parentElement!.closest("details")) if (row !== d.firstElementChild) d.open = true;
+  row.scrollIntoView({ block: "nearest" });
+  row.classList.add("landed");
+  row.addEventListener("animationend", () => row.classList.remove("landed"), { once: true });
+}
+
+/** Where a drop at a point of the window goes: a folder's element, the whole tree, or a place in the text. */
+const goalAt = (x: number, y: number): HTMLElement | number | null => {
+  const at = document.elementFromPoint(x, y);
+  return at?.closest<HTMLElement>("#tree details") ?? at?.closest<HTMLElement>("#tree") ?? textAt(x, y);
+};
+let lit: HTMLElement | null = null;
+/** Marks the folder or the line a drop would go to; by null, none. */
+function mark(to: HTMLElement | number | null) {
+  lit?.classList.remove("drop");
+  (lit = to instanceof HTMLElement ? to : null)?.classList.add("drop");
+  aim(typeof to === "number" ? to : null);
+}
+// what is dragged goes with the pointer, and says where it would go
+const tip = el("div", "dragtip");
+tip.setAttribute("aria-hidden", "true");
+function carry(x: number, y: number, name: string, to: HTMLElement | number | null) {
+  tip.replaceChildren(el("b", "", name), to === null ? "" : typeof to === "number" ? " → into the text" : ` → ${to.dataset.dir || "out of all folders"}`);
+  tip.classList.toggle("no", to === null);
+  if (!tip.isConnected) document.body.append(tip);
+  tip.style.translate = `${Math.min(x + 14, innerWidth - tip.offsetWidth - 8)}px ${Math.min(y + 16, innerHeight - tip.offsetHeight - 8)}px`;
+}
+
 // Dragging a row onto a folder moves it there; onto a file, into that file's folder; onto the free space, out of all
-// folders. Pointer events, as in the project list: the web view does not deliver HTML5's drag and drop here
+// folders; onto the text, it writes the command that shows the file. Pointer events, as in the project list: the web view
+// does not deliver HTML5's drag and drop here
 $("tree").addEventListener("pointerdown", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>(".tfile, summary");
   if (!row || e.button !== 0 || e.ctrlKey) return;
   const [p, rel] = [project, entryOf(row)];
   let moving = false;
-  let over: HTMLElement | null = null; // the folder under the pointer, or the whole tree
-  const mark = (to: HTMLElement | null) => {
-    over?.classList.remove("drop");
-    (over = to)?.classList.add("drop");
-  };
+  let over: HTMLElement | number | null = null;
   const move = (m: PointerEvent) => {
     if (!moving && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 5) return; // a click, not a drag
     moving = true;
     document.body.classList.add("noselect");
     row.classList.add("dragging");
-    const at = document.elementFromPoint(m.clientX, m.clientY);
-    const to = at?.closest<HTMLElement>("#tree details") ?? at?.closest<HTMLElement>("#tree") ?? null;
-    mark(to && fits(rel, to.dataset.dir ?? "") ? to : null);
+    const to = goalAt(m.clientX, m.clientY);
+    over = to === null || (typeof to === "number" ? whyNotAt([rel], to) : !fits(rel, to.dataset.dir ?? "")) ? null : to;
+    mark(over);
+    carry(m.clientX, m.clientY, nameOf(rel), over);
   };
   const end = (drop: boolean) => {
     window.removeEventListener("pointermove", move);
@@ -191,10 +227,11 @@ $("tree").addEventListener("pointerdown", (e) => {
     window.removeEventListener("keydown", key, true);
     document.body.classList.remove("noselect");
     row.classList.remove("dragging");
-    const to = over?.dataset.dir ?? "";
-    const go = drop && over && p === project;
+    tip.remove();
     mark(null);
-    if (go) attempt(() => moveInto(rel, to));
+    const to = over;
+    if (!drop || to === null || p !== project) return;
+    attempt(() => (typeof to === "number" ? insertFiles([rel], to).then((todo) => todo && status(todo)) : moveInto(rel, to.dataset.dir ?? "")));
   };
   const up = () => end(true);
   const cancel = () => end(false);
@@ -203,6 +240,40 @@ $("tree").addEventListener("pointerdown", (e) => {
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", cancel);
   window.addEventListener("keydown", key, true);
+});
+
+/** Files dropped from another program are copied into the project: into the folder they fall on or, over the text, beside
+ * the main file, with the command that shows them. */
+async function bring(paths: string[], to: HTMLElement | number) {
+  const p = project!;
+  free(p, false);
+  const folder = typeof to === "number" ? folderOf(localStorage.getItem(mainKey()) ?? "") : (to.dataset.dir ?? "");
+  // a Mac may hand over й as и and a mark, which another system takes for another name
+  const names = paths.map((f) => folder + f.slice(Math.max(f.lastIndexOf("/"), f.lastIndexOf("\\")) + 1).normalize("NFC"));
+  const no = typeof to === "number" && whyNotAt(names, to);
+  if (no) throw no;
+  const [had, got, bad]: string[][] = [listed(), [], []];
+  await change(p, async () => {
+    for (const [i, from] of paths.entries()) await invoke<string>("add_dropped", { path: p.path, from, to: names[i] }).then((rel) => got.push(rel), (e) => bad.push(String(e)));
+  });
+  if (!isOpen(p)) return;
+  const added = got.filter((f) => !had.includes(f));
+  const todo = got.length && typeof to === "number" ? await insertFiles(got, to) : "";
+  got.forEach(land);
+  if (bad.length) throw bad.join(". ");
+  if (added.length) status(`Added ${added.join(", ")}${todo && `. ${todo}`}`);
+  else if (todo) status(todo);
+  else if (typeof to !== "number") status(`${got.join(", ")}: in the project already. Drag it in this list to move it`);
+}
+const winPixels = /Win/.test(navigator.platform); // only there the point comes in the screen's own pixels
+type Dropped = { paths?: string[]; position: { x: number; y: number } };
+const goalOf = ({ position: { x, y } }: Dropped) => (project && !$("work").hidden ? goalAt(x / (winPixels ? devicePixelRatio : 1), y / (winPixels ? devicePixelRatio : 1)) : null);
+for (const e of [TauriEvent.DRAG_ENTER, TauriEvent.DRAG_OVER]) listen<Dropped>(e, (m) => mark(goalOf(m.payload)));
+listen(TauriEvent.DRAG_LEAVE, () => mark(null));
+listen<Dropped>(TauriEvent.DRAG_DROP, ({ payload }) => {
+  const to = goalOf(payload);
+  mark(null);
+  if (to !== null && payload.paths?.length) attempt(() => bring(payload.paths!, to));
 });
 
 async function remove(rel: string) {
@@ -243,6 +314,8 @@ $("tree").addEventListener("contextmenu", (e) => {
           "-",
         ] as const)),
     ...(rel && !rel.endsWith("/") ? ([{ label: "Show where it is used", run: () => attempt(() => showUses(rel)) }, "-"] as const) : []),
+    { label: `Show in ${MANAGER}`, run: () => showOnDisk(rel) },
+    "-",
     { label: "New file…", kbd: NEW.file, run: () => attempt(() => create(folderOf(rel), false)) },
     { label: "New folder…", kbd: NEW.folder, run: () => attempt(() => create(folderOf(rel), true)) },
     ...(!rel

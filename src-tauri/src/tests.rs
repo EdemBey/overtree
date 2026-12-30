@@ -2877,6 +2877,32 @@ fn the_tree_makes_and_renames_files_but_never_over_another() {
     assert_eq!(fs::read_to_string(t.0.join("out.tex")).unwrap(), "theirs");
 }
 
+#[test]
+fn a_dropped_file_is_copied_in_but_never_over_another() {
+    let t = Tmp::new("dropped");
+    let p = t.0.join("p");
+    fs::create_dir_all(p.join("figures")).unwrap();
+    let from = t.0.join("a b.png");
+    fs::write(&from, [0u8, 159, 146, 150]).unwrap();
+    assert_eq!(files::copy_in(&p, &from, "figures/a b.png").unwrap(), "figures/a b.png");
+    assert_eq!(fs::read(p.join("figures/a b.png")).unwrap(), fs::read(&from).unwrap());
+    fs::write(p.join("mine.png"), "mine").unwrap();
+    assert!(files::copy_in(&p, &from, "mine.png").unwrap_err().contains("already there"));
+    assert_eq!(fs::read_to_string(p.join("mine.png")).unwrap(), "mine");
+    // the project's own file is not copied
+    assert_eq!(files::copy_in(&p, &p.join("figures/a b.png"), "a b.png").unwrap(), "figures/a b.png");
+    assert!(!p.join("a b.png").exists());
+    assert!(files::copy_in(&p, &t.0.join("none.png"), "none.png").is_err());
+    fs::create_dir(t.0.join("folder")).unwrap();
+    assert!(files::copy_in(&p, &t.0.join("folder"), "folder").unwrap_err().contains("folder"));
+    for bad in ["../x.png", ".git/x", ".env", "a:b.png", "no/x.png", "x.log"] {
+        assert!(files::copy_in(&p, &from, bad).is_err(), "{bad}");
+    }
+    // the page can name only what was dropped
+    files::dropped(&[from.clone()]);
+    assert!(files::was_dropped(&from).is_ok() && files::was_dropped(&t.0.join("secret")).is_err());
+}
+
 /// Git on a disk that ignores case misses a rename of case alone, and Overleaf would never get it.
 #[test]
 fn a_rename_of_case_alone_reaches_git() {
