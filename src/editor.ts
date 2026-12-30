@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { basicSetup } from "codemirror";
 import { Decoration, type DecorationSet, EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult, pickedCompletion, snippet } from "@codemirror/autocomplete";
+import { acceptCompletion, autocompletion, type Completion, type CompletionContext, type CompletionResult, completionStatus, pickedCompletion, snippet } from "@codemirror/autocomplete";
 import { toggleComment } from "@codemirror/commands";
 import { StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
@@ -361,6 +361,10 @@ const keys = Prec.high(
     { any: (v, e) => (e.key === "/" || (e.code === "Slash" && !e.shiftKey && !/^[ -~]$/.test(e.key))) && (e.metaKey || e.ctrlKey) && !e.altKey && toggleComment(v) }, // a Russian layout has another sign there; a German one has - in its place, and / elsewhere
   ]),
 );
+
+// Tab takes the pick, as in an IDE; without a list it goes to the next field of a shape. A list that has just opened takes
+// no key yet: then Tab does nothing, or it would leave the editor
+const tabTakes = Prec.highest(keymap.of([{ key: "Tab", run: (v) => acceptCompletion(v) || completionStatus(v.state) === "active" }]));
 
 /** What the command at a place of the text names, and the way there: a label, a source, or a file of the project. */
 function linkAt(pos: number): { text: string; go: () => Promise<void> } | null {
@@ -739,6 +743,7 @@ export function show(rel: string, text: string) {
       extensions: [
         vimSlot.of(vimOn ? vim({ status: true }) : []),
         keys,
+        tabTakes,
         follows,
         flashField,
         basicSetup,

@@ -547,7 +547,7 @@
 <p>The editor is made for LaTeX. It colours the code, wraps long lines, marks errors in a strip at the left edge, and checks spelling with your system's spell checker. It follows the light or dark look of your system. Automatic correction is off, so it never changes a word under you.</p>
 
 <h3 id="editor-complete">Completion</h3>
-<p>Type a backslash and a list of commands opens (a few hundred). The common ones come first. Commands that you defined in the project are marked "in this project". Press <kbd>↵</kbd> to take one. Some commands fill in a shape with fields. <kbd>Tab</kbd> moves to the next field.</p>
+<p>Type a backslash and a list of commands opens (a few hundred). The common ones come first. Commands that you defined in the project are marked "in this project". Press <kbd>Tab</kbd> or <kbd>↵</kbd> to take one. Some commands fill in a shape with fields. When no list is open, <kbd>Tab</kbd> moves to the next field.</p>
 <p>Beside the list you see what the chosen command does, how it is written, an example, and the package it needs. While you type its arguments, the same stands over the line, with the argument you are at in bold. In <code>\plot[…]</code> and <code>\datatable[…]</code> it explains the option you are at. <kbd>Esc</kbd> closes it. To read about a command that is in the text already, put the pointer on it. A command that your project defines shows its definition.</p>
 <figure class="shot"><a class="shot-light" href="shots/light/complete.png"><img loading="lazy" src="shots/light/complete.png" alt="The papers of the .bib file, offered inside \citep{}" width="2880" height="1800"></a><a class="shot-dark" href="shots/dark/complete.png"><img loading="lazy" src="shots/dark/complete.png" alt="The papers of the .bib file, offered inside \citep{}" width="2880" height="1800"></a><figcaption aria-hidden="true">The papers of the .bib file, offered inside \citep{}</figcaption></figure>
 <p>Inside the braces of some commands, OverTree offers what fits there:</p>
@@ -1429,8 +1429,8 @@ The first run had a loss of \datacell{runs.csv}{loss}{1}.</pre>
   <tr><td><kbd>⌘</kbd>-click</td><td>On <code>\ref</code>, <code>\cite</code>, <code>\input</code>, <code>\includegraphics</code> and the like: go to the label, the source or the file</td></tr>
   <tr><td><kbd>⌘/</kbd></td><td>Comment out, or back</td></tr>
   <tr><td><kbd>⇧⌘C</kbd></td><td>A signed comment for co-authors</td></tr>
-  <tr><td><kbd>↵</kbd></td><td>In a completion: take the pick</td></tr>
-  <tr><td><kbd>Tab</kbd></td><td>In a shape: go to the next field</td></tr>
+  <tr><td><kbd>Tab</kbd> <kbd>↵</kbd></td><td>In a completion: take the pick</td></tr>
+  <tr><td><kbd>Tab</kbd></td><td>In a shape, with no list open: go to the next field</td></tr>
 </table>
 
 <h3 id="keys-pdf">In the PDF</h3>
