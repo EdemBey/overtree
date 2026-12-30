@@ -1,6 +1,6 @@
 [package]
 name = "overtree"
-version = "0.3.0"
+version = "0.3.1"
 description = "Write LaTeX together, on your computer"
 authors = ["Edem Beytullaev"]
 edition = "2024"
